@@ -1,5 +1,4 @@
-import { del, get, post, put } from "./client";
-import type { UserSetup } from "@/types/setup";
+import { del, get, post, put, sessionBound } from "./client";
 import type { DeviceInfo, DeviceRow } from "@/types";
 
 export interface ProfileData {
@@ -131,12 +130,12 @@ export const profileApi = {
 
     // Named sign-in devices: my list, naming one, removing one (its sessions end)
     devices: () => get<{ data: DeviceRow[] }>("/v1/admin/profile/devices"),
-    renameDevice: (deviceId: number, name: string | null) =>
-        put<{ message: string; device: DeviceInfo }>(`/v1/admin/profile/devices/${deviceId}`, { name }),
-    associateDevice: (deviceId: number, decision: 'accept' | 'decline', name?: string) =>
-        put<{ message: string; device: DeviceInfo }>(`/v1/admin/profile/devices/${deviceId}/association`, { decision, ...(name ? { name } : {}) }),
-    submitSignInLocation: (eventId: string, location: { status: 'granted' | 'denied' | 'unavailable'; latitude?: number; longitude?: number; accuracy_m?: number; captured_at?: string }) =>
-        put<{ message: string }>(`/v1/admin/profile/sign-in-location/${encodeURIComponent(eventId)}`, location),
+    renameDevice: (deviceId: number, name: string | null, token?: string) =>
+        put<{ message: string; device: DeviceInfo }>(`/v1/admin/profile/devices/${deviceId}`, { name }, token === undefined ? undefined : sessionBound(token)),
+    associateDevice: (deviceId: number, decision: 'accept' | 'decline', name: string | undefined, token: string) =>
+        put<{ message: string; device: DeviceInfo }>(`/v1/admin/profile/devices/${deviceId}/association`, { decision, ...(name ? { name } : {}) }, sessionBound(token)),
+    submitSignInLocation: (eventId: string, location: { status: 'granted' | 'denied' | 'unavailable'; latitude?: number; longitude?: number; accuracy_m?: number; captured_at?: string }, token: string) =>
+        put<{ message: string }>(`/v1/admin/profile/sign-in-location/${encodeURIComponent(eventId)}`, location, sessionBound(token)),
     removeDevice: (deviceId: number) =>
         del<{ message: string }>(`/v1/admin/profile/devices/${deviceId}`),
 

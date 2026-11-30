@@ -37,8 +37,8 @@ export function SecurityPrompts() {
             {/* One prompt at a time: the device name waits for the PIN prompt. */}
             {user && locationEventId && <SignInLocationCapture eventId={locationEventId} />}
             {!pinPromptOpen && (user?.current_device?.association_status === "pending"
-                ? <AssociateThisDevice />
-                : (!user?.current_device?.association_status || user.current_device.association_status === "legacy") && <NameThisDevice />)}
+                ? <AssociateThisDevice key={`${user.id}:${user.current_device.id}`} />
+                : (!user?.current_device?.association_status || user.current_device.association_status === "legacy") && <NameThisDevice key={`${user?.id}:${user?.current_device?.id}`} />)}
         </>
     );
 }
@@ -59,7 +59,7 @@ function SignInLocationCapture({ eventId }: { eventId: string }) {
         const userId = initial.user?.id;
         const isCurrent = () => !!token && useAuthStore.getState().token === token && useAuthStore.getState().user?.id === userId;
         const send = async (location: Parameters<typeof profileApi.submitSignInLocation>[1]) => {
-            try { if (isCurrent()) await profileApi.submitSignInLocation(eventId, location); }
+            try { if (token && isCurrent()) await profileApi.submitSignInLocation(eventId, location, token); }
             catch { /* A location outage never blocks sign-in; the event expires as unavailable. */ }
             finally { activeLocationEvents.delete(eventId); clearLocationEvent(eventId); }
         };
@@ -107,9 +107,10 @@ function AssociateThisDevice() {
         const chosen = (name.trim() || suggestion).slice(0, 60);
         const token = useAuthStore.getState().token;
         const isCurrent = () => useAuthStore.getState().token === token && useAuthStore.getState().user?.id === user.id;
+        if (!token || !isCurrent()) return;
         setSaving(true);
         try {
-            const res = await profileApi.associateDevice(device.id, decision, decision === "accept" ? chosen : undefined);
+            const res = await profileApi.associateDevice(device.id, decision, decision === "accept" ? chosen : undefined, token);
             if (isCurrent()) {
                 setUser({ ...useAuthStore.getState().user!, current_device: res.device });
                 toast.success(decision === "accept" ? "This browser is associated with your account." : "This browser was not associated with your account.");
@@ -169,9 +170,10 @@ function NameThisDevice() {
         const chosen = (name.trim() || suggestion).slice(0, 60);
         const token = useAuthStore.getState().token;
         const isCurrent = () => useAuthStore.getState().token === token && useAuthStore.getState().user?.id === user.id;
+        if (!token || !isCurrent()) return;
         setSaving(true);
         try {
-            const res = await profileApi.renameDevice(device.id, chosen);
+            const res = await profileApi.renameDevice(device.id, chosen, token);
             if (isCurrent()) {
                 setUser({ ...useAuthStore.getState().user!, current_device: res.device });
                 toast.success(`This device is now “${chosen}”.`);

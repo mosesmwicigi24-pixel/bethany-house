@@ -81,7 +81,21 @@ if (typeof window !== "undefined") {
     }
 }
 
-type RetryableConfig = InternalAxiosRequestConfig & { _securityRetries?: number };
+type RetryableConfig = InternalAxiosRequestConfig & { _securityRetries?: number; expectedSessionToken?: string };
+
+/** Bind sensitive asynchronous work to the session that initiated it. */
+export function sessionBound(token: string): AxiosRequestConfig & { expectedSessionToken: string } {
+    return { expectedSessionToken: token };
+}
+
+function sessionChanged(): ApiError {
+    return { message: "Your session changed. Please try again.", errors: {}, reason: "session_changed" };
+}
+
+function sessionIsCurrent(config?: RetryableConfig): boolean {
+    return config?.expectedSessionToken === undefined
+        || (!!config.expectedSessionToken && tokenStorage.get() === config.expectedSessionToken);
+}
 
 // ─── Client factory ───────────────────────────────────────────────────────────
 
@@ -98,10 +112,11 @@ function createApiClient(): AxiosInstance {
 
     // ── Request: inject Bearer token ──────────────────────────────────────────
     client.interceptors.request.use(
-        (config: InternalAxiosRequestConfig) => {
+        (config: RetryableConfig) => {
             const token = tokenStorage.get();
+            if (!sessionIsCurrent(config)) throw sessionChanged();
             if (token) {
-                config.headers.Authorization = `Bearer ${token}`;
+                config.headers.Authorization = `Bearer ${config.expectedSessionToken ?? token}`;
             }
             const key = deviceKey();
             if (key) {
@@ -125,8 +140,12 @@ function createApiClient(): AxiosInstance {
 
     // ── Response: normalise errors, handle 401 ────────────────────────────────
     client.interceptors.response.use(
-        (response: AxiosResponse) => response,
+        (response: AxiosResponse) => sessionIsCurrent(response.config as RetryableConfig)
+            ? response : Promise.reject(sessionChanged()),
         (error) => {
+            if (error?.reason === "session_changed") return Promise.reject(error);
+            const config = error.config as RetryableConfig | undefined;
+            if (!sessionIsCurrent(config)) return Promise.reject(sessionChanged());
             if (!error.response) {
                 // Network / timeout error
                 return Promise.reject({
@@ -136,7 +155,6 @@ function createApiClient(): AxiosInstance {
             }
 
             const { status, data } = error.response;
-            const config = error.config as RetryableConfig | undefined;
             const retries = config?._securityRetries ?? 0;
 
             // A clerk's idle session is held behind the terminal PIN. Wait for
@@ -144,6 +162,7 @@ function createApiClient(): AxiosInstance {
             // register and the sale on screen are untouched.
             if (status === 423 && config && retries < 3) {
                 return readJson(data).then(async (body) => {
+                    if (!sessionIsCurrent(config)) return Promise.reject(sessionChanged());
                     if (body?.reason !== "pin_locked") {
                         return Promise.reject({
                             status,
@@ -153,6 +172,7 @@ function createApiClient(): AxiosInstance {
                         } satisfies ApiError);
                     }
                     await waitForPinUnlock();
+                    if (!sessionIsCurrent(config)) return Promise.reject(sessionChanged());
                     config._securityRetries = retries + 1;
                     return client.request(config);
                 });
@@ -175,6 +195,7 @@ function createApiClient(): AxiosInstance {
                 // need reading first. Announce it (DownloadApprovalDialog opens)
                 // instead of flattening it into "no permission".
                 return readJson(data).then(async (body) => {
+                    if (!sessionIsCurrent(config)) return Promise.reject(sessionChanged());
                     // A privileged action needs the person to confirm it is
                     // them (Phase 4C step-up). Ask (StepUpDialog), then send
                     // the same request again; cancelling fails it quietly.
@@ -183,6 +204,7 @@ function createApiClient(): AxiosInstance {
                             (body.method ?? "password") as StepUpMethod,
                             (body.fallback ?? (body.method === "totp" ? "totp" : "password")) as Exclude<StepUpMethod, "passkey">,
                         );
+                        if (!sessionIsCurrent(config)) return Promise.reject(sessionChanged());
                         if (confirmed) {
                             config._securityRetries = retries + 1;
                             return client.request(config);

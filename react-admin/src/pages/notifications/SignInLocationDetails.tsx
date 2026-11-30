@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { get } from "@/api/client";
+import { get, sessionBound } from "@/api/client";
 import { Modal } from "@/components/ui/Modal";
 import { useAuthStore } from "@/store/auth.store";
 
@@ -27,7 +27,7 @@ export function SignInLocationDetails({ eventId, onClose }: { eventId: string; o
     useEffect(() => {
         if (!token || !userId) return;
         let active = true;
-        void get<{ data: LocationDetails }>(`/v1/admin/security/sign-in-locations/${encodeURIComponent(eventId)}`)
+        void get<{ data: LocationDetails }>(`/v1/admin/security/sign-in-locations/${encodeURIComponent(eventId)}`, sessionBound(token))
             .then((response) => { if (active) setResult({ eventId, token, roles, revision, data: response.data }); })
             .catch(() => { if (active) setResult({ eventId, token, roles, revision, error: true }); });
         return () => { active = false; };
