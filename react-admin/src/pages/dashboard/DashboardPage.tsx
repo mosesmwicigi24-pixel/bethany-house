@@ -895,13 +895,13 @@ function RoleStatGrid({
     }
 
     // ── Admin / Super Admin ──────────────────────────────────────────────────
-    // Two dense rows of small tiles instead of nine billboard cards. Row 1 is
-    // the day's trading numbers (cash leads); row 2 the operational watch-list.
-    // Small on purpose — the whole picture fits a phone above the fold.
+    // Keep related figures together so the dashboard reads as three small
+    // sections instead of one long strip of unrelated numbers.
     return (
-        <div className="space-y-2.5">
-            {/* Today's trading — tinted so each number is findable by colour. */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+            <section aria-labelledby="dashboard-trading-heading" className="rounded-2xl border border-[#eadfd5] bg-white p-4 sm:p-5 shadow-sm">
+                <h2 id="dashboard-trading-heading" className="mb-3 text-sm font-semibold text-surface-900">Today’s trading</h2>
+                <div className="grid grid-cols-2 gap-2.5">
                 {stats?.cash_today && <CashTodayCard compact cash={stats.cash_today} loading={isLoading} />}
                 <KpiTile icon="sales" label="Sales today"   value={fmtCompact(stats?.today_sales)}
                     tone="text-success-700" bg="bg-success-50"
@@ -912,6 +912,11 @@ function RoleStatGrid({
                 <KpiTile icon="order" label="Orders today"  value={stats?.today_orders}
                     tone="text-brand-700" bg="bg-brand-50"
                     loading={isLoading} href="/sales/orders" />
+                </div>
+            </section>
+            <section aria-labelledby="dashboard-activity-heading" className="rounded-2xl border border-[#eadfd5] bg-white p-4 sm:p-5 shadow-sm">
+                <h2 id="dashboard-activity-heading" className="mb-3 text-sm font-semibold text-surface-900">Business activity</h2>
+                <div className="grid grid-cols-2 gap-2.5">
                 <KpiTile icon="cart-wait" label="Carts waiting"  value={stats?.carts_waiting}
                     tone="text-surface-600" bg="bg-surface-100"
                     loading={isLoading} href="/sales/orders?status=pending" />
@@ -924,9 +929,11 @@ function RoleStatGrid({
                 <KpiTile icon="box" label="Active Products" value={stats?.total_products}
                     tone="text-accent-700" bg="bg-accent-50"
                     loading={isLoading} href="/catalogue/products" />
-            </div>
-            {/* The watch-list wraps on phones so figures remain legible. */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                </div>
+            </section>
+            <section aria-labelledby="dashboard-operations-heading" className="rounded-2xl border border-[#eadfd5] bg-white p-4 sm:p-5 shadow-sm">
+                <h2 id="dashboard-operations-heading" className="mb-3 text-sm font-semibold text-surface-900">Operations to watch</h2>
+                <div className="grid grid-cols-2 gap-2.5">
                 <KpiTile icon="low-stock" label="Low Stock"        value={stats?.low_stock_products}
                     tone="text-danger" bg="bg-danger-light"
                     loading={isLoading} href="/inventory/low-stock" />
@@ -941,7 +948,8 @@ function RoleStatGrid({
                     value={stats?.open_pos?.count}
                     tone="text-info-700" bg="bg-info-50"
                     loading={isLoading} href="/procurement/purchase-orders" />
-            </div>
+                </div>
+            </section>
         </div>
     );
 }
