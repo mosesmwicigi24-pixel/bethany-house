@@ -79,13 +79,24 @@ class VariantPriceNotificationTest extends TestCase
         $this->assertSame([10500.0, 13000.0], $seenPrices);
         Queue::assertPushed(DeliverNeemaEvent::class, 2);
 
+        // A genuine metadata-only edit remains observable after its commit.
+        Cache::flush();
+        Sanctum::actingAs($owner);
+        $this->putJson($endpoint, ['variant_name' => 'Updated variant'])->assertOk();
+        $this->assertSame([10500.0, 13000.0, 13000.0], $seenPrices);
+        Queue::assertPushed(DeliverNeemaEvent::class, 3);
+
+        // Both a metadata change and a direct price change may occur in the
+        // same transaction. Neither may notify if the outer transaction rolls back.
+        Cache::flush();
         DB::beginTransaction();
         Sanctum::actingAs($owner);
-        $this->putJson($endpoint, ['price_override' => ['mode' => 'custom', 'kes_price' => 13050]])->assertOk();
-        $this->assertSame([10500.0, 13000.0], $seenPrices);
+        $this->putJson($endpoint, ['variant_name' => 'Rolled back', 'price_override' => ['mode' => 'custom', 'kes_price' => 13050]])->assertOk();
+        $this->assertSame([10500.0, 13000.0, 13000.0], $seenPrices);
         DB::rollBack();
-        $this->assertSame([10500.0, 13000.0], $seenPrices);
-        Queue::assertPushed(DeliverNeemaEvent::class, 2);
+        $this->assertSame([10500.0, 13000.0, 13000.0], $seenPrices);
+        Queue::assertPushed(DeliverNeemaEvent::class, 3);
+        $this->assertSame('Updated variant', $variant->fresh()->variant_name);
         $this->assertEquals(13000, (float) ProductPrice::where('product_variant_id', $variant->id)->where('currency_code', 'KES')->value('regular_price'));
     }
 }

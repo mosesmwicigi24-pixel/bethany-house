@@ -1429,7 +1429,7 @@ class ProductController extends Controller
         ];
     }
 
-    private function formatDetail(Product $product): array
+    private function formatDetail(Product $product, bool $includePriceOverrideMode = true): array
     {
         return [
             'id'                  => $product->id,
@@ -1464,7 +1464,7 @@ class ProductController extends Controller
                 'is_active'    => (bool) $v->is_active,
                 'prices'       => $v->prices->values(),
                 'images'       => $v->images->values(),
-            ])->values(),
+            ] + ($includePriceOverrideMode ? ['price_override_mode' => $v->price_override_mode] : []))->values(),
             'images'              => $product->images->whereNull('product_variant_id')->sortBy('sort_order')->values(),
             // Short product clip (hover-to-play on storefront cards). Null when none.
             'video_url'           => $product->video_url,
@@ -1484,6 +1484,6 @@ class ProductController extends Controller
 
     private function formatPublic(Product $product): array
     {
-        return $this->formatDetail($product);
+        return $this->formatDetail($product, false);
     }
 }

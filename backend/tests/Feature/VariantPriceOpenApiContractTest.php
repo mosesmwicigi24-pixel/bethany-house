@@ -28,5 +28,10 @@ class VariantPriceOpenApiContractTest extends TestCase
         $this->assertContains('applied', $statuses);
         $this->assertArrayHasKey('409', $operation['responses']);
         $this->assertArrayHasKey('422', $operation['responses']);
+
+        $read = $spec['paths']['/api/v1/admin/products/{id}']['get'];
+        $readSchema = $read['responses']['200']['content']['application/json']['schema'];
+        $variantSchema = $readSchema['properties']['product']['properties']['variants']['items'];
+        $this->assertSame(['inherit', 'custom'], $variantSchema['properties']['price_override_mode']['enum']);
     }
 }

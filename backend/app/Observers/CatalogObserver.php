@@ -2,9 +2,11 @@
 
 namespace App\Observers;
 
+use App\Models\ProductVariant;
 use App\Services\Neema\NeemaEventEmitter;
 use App\Services\Storefront\StorefrontRevalidator;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 /**
  * When the catalogue changes, both downstream readers must know NOW:
@@ -40,11 +42,24 @@ class CatalogObserver
 {
     public function saved($model): void
     {
-        $this->ping();
+        $this->pingWhenVisible($model);
     }
 
     public function deleted($model): void
     {
+        $this->pingWhenVisible($model);
+    }
+
+    private function pingWhenVisible($model): void
+    {
+        // A variant edit can be part of an atomic price proposal. Announcing
+        // it before commit lets consumers cache stale prices and announces
+        // edits that may still roll back. Keep the existing debounce, but run
+        // the variant notification only once the transaction is visible.
+        if ($model instanceof ProductVariant && DB::transactionLevel() > 0) {
+            DB::afterCommit(fn () => $this->ping());
+            return;
+        }
         $this->ping();
     }
 

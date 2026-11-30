@@ -84,6 +84,10 @@ class VariantPriceOverrideTest extends TestCase
         $this->set($this->owner, ['mode' => 'custom', 'kes_price' => 10500])->assertOk()
             ->assertJsonPath('variant.price_override_mode', 'custom');
         $this->assertEquals(10500, (float) $this->price($this->variant->id, 'KES')->regular_price);
+        $reloaded = collect($this->getJson("/api/v1/admin/products/{$this->product->id}")
+            ->assertOk()->json('product.variants'))->keyBy('id');
+        $this->assertSame('custom', $reloaded[$this->variant->id]['price_override_mode']);
+        $this->assertSame('inherit', $reloaded[$this->sibling->id]['price_override_mode']);
         $this->assertEquals(105, (float) $this->price($this->variant->id, 'USD')->regular_price);
         $this->assertEquals(1470, (float) $this->price($this->variant->id, 'ZMW')->regular_price);
         $this->assertEquals(2100, (float) $this->price($this->variant->id, 'ZAR')->regular_price);
@@ -124,6 +128,9 @@ class VariantPriceOverrideTest extends TestCase
         $this->set($this->owner, ['mode' => 'inherit'])->assertOk();
         $this->assertSame('inherit', $this->variant->fresh()->price_override_mode);
         $this->assertEquals(10000, (float) $this->price($this->variant->id, 'KES')->fresh()->regular_price);
+        $reloaded = collect($this->getJson("/api/v1/admin/products/{$this->product->id}")
+            ->assertOk()->json('product.variants'))->keyBy('id');
+        $this->assertSame('inherit', $reloaded[$this->variant->id]['price_override_mode']);
         $this->assertEquals(100, (float) $this->price($this->variant->id, 'USD')->fresh()->regular_price);
         $this->assertEquals(6100, (float) $this->price($this->variant->id, 'KES')->fresh()->cost_price);
     }

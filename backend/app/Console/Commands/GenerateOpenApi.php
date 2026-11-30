@@ -248,6 +248,27 @@ class GenerateOpenApi extends Command
 
     /** Hand-written contracts for what a native client needs on day one. */
     private const OPERATIONS = [
+        'GET /api/v1/admin/products/{id}' => [
+            'summary' => 'Get product detail including variant price modes',
+            'description' => 'Each variant states whether its current selling prices inherit the product or use a custom price. Pending proposals do not change that live mode.',
+            'responses' => [
+                '200' => [
+                    'description' => 'Product detail',
+                    'content' => ['application/json' => ['schema' => [
+                        'type' => 'object', 'additionalProperties' => true, 'properties' => [
+                            'product' => ['type' => 'object', 'additionalProperties' => true, 'properties' => [
+                                'variants' => ['type' => 'array', 'items' => [
+                                    'type' => 'object', 'additionalProperties' => true, 'properties' => [
+                                        'price_override_mode' => ['type' => 'string', 'enum' => ['inherit', 'custom']],
+                                    ],
+                                ]],
+                            ]],
+                        ],
+                    ]]],
+                ],
+                '404' => ['description' => 'Product not found'],
+            ],
+        ],
         'PUT /api/v1/admin/products/{productId}/variants/{variantId}' => [
             'summary' => 'Update a product variant and optionally propose a variant-wide selling price',
             'description' => 'Omitting price_override leaves its selling-price mode untouched. A custom KES price derives all currencies using configured customer rates; inherit resets to the product prices. The live mode and prices remain unchanged while a proposal awaits approval. clear_sale acknowledges replacing a conflicting variant sale.',
@@ -264,7 +285,7 @@ class GenerateOpenApi extends Command
                         ['type' => 'object', 'required' => ['mode'], 'properties' => ['mode' => ['const' => 'inherit']]],
                     ]],
                 ],
-            ]]]]],
+            ]]]],
             'responses' => ['200' => ['description' => 'Variant updated; proposals indicate whether prices were applied or await approval',
                 'content' => ['application/json' => ['schema' => ['type' => 'object', 'properties' => [
                     'message' => ['type' => 'string'],
@@ -274,9 +295,10 @@ class GenerateOpenApi extends Command
                         'status' => ['type' => 'string', 'enum' => ['pending', 'scheduled', 'applied', 'rejected', 'expired', 'cancelled']],
                         'direct' => ['type' => 'boolean'],
                     ]]],
-                ]]]]]],
+                ]]]]],
                 '404' => ['description' => 'Product or variant not found'],
                 '409' => ['description' => 'An open proposal or changed pricing facts conflict with this request', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Error']]]],
+            ],
         ],
         'POST /api/v1/admin/auth/login' => [
             'summary'     => 'Staff sign-in',
