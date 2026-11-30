@@ -6,6 +6,7 @@ import type { PurchaseOrder, POStatus, POItemCosts } from "@/api/procurement";
 import { VariantGridPanel, type VariantPick } from "./VariantGridPanel";
 import { OwedToSuppliersChip } from "./SupplierPayments";
 import { MarkOrdersPaidButton } from "./BulkMarkPaid";
+import { ReceiveOrdersButton, ReceiveOrdersModal } from "./BulkReceive";
 import { useToastStore } from "@/store/toast.store";
 import { usePermissions } from "@/hooks/usePermissions";
 import { Modal } from "@/components/ui/Modal";
@@ -1155,6 +1156,26 @@ export default function PurchaseOrdersPage() {
     const [createOpen, setCreateOpen] = useState(poParams.get("new") === "1");
     const [detailPO, setDetailPO] = useState<PurchaseOrder | null>(null);
     const [statusPO, setStatusPO] = useState<PurchaseOrder | null>(null);
+    // Straight from the list (owner, 2026-11-30): approve a waiting order,
+    // receive an approved one.
+    const canReceive = can("procurement.receive");
+    const [receivePO, setReceivePO] = useState<PurchaseOrder | null>(null);
+    const [approvingId, setApprovingId] = useState<number | null>(null);
+    const qc = useQueryClient();
+    const toast = useToastStore();
+    const approveFromList = async (po: PurchaseOrder) => {
+        if (!window.confirm(`Approve ${po.po_number}?`)) return;
+        setApprovingId(po.id);
+        try {
+            const res = await purchaseOrderApi.approve(po.id);
+            toast.success(res.message);
+            qc.invalidateQueries({ queryKey: ["purchase-orders"] });
+        } catch (e) {
+            toast.error((e as { message?: string })?.message ?? "Could not approve the order.");
+        } finally {
+            setApprovingId(null);
+        }
+    };
 
     const params: Record<string, string | number> = {
         page: table.page,
@@ -1204,6 +1225,7 @@ export default function PurchaseOrdersPage() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                 {canAny("procurement.pay", "reports.financial") && <OwedToSuppliersChip />}
+                {canReceive && <ReceiveOrdersButton />}
                 {isSuperAdmin && <MarkOrdersPaidButton />}
                 {canCreate && (
                 <button
@@ -1528,6 +1550,23 @@ export default function PurchaseOrdersPage() {
                                                 }
                                             >
                                                 <div className="flex items-center gap-1 justify-end">
+                                                    {po.status === "pending_approval" && canApprove && (
+                                                        <button
+                                                            className="btn-secondary btn-sm"
+                                                            disabled={approvingId === po.id}
+                                                            onClick={() => void approveFromList(po)}
+                                                        >
+                                                            Approve
+                                                        </button>
+                                                    )}
+                                                    {["approved", "ordered", "partially_received"].includes(po.status) && canReceive && (
+                                                        <button
+                                                            className="btn-secondary btn-sm"
+                                                            onClick={() => setReceivePO(po)}
+                                                        >
+                                                            Receive
+                                                        </button>
+                                                    )}
                                                     {STATUS_TRANSITIONS[
                                                         po.status
                                                     ]?.length && canApprove ? (
@@ -1595,6 +1634,7 @@ export default function PurchaseOrdersPage() {
 
             {/* Modals */}
             {createOpen && <POFormModal onClose={() => setCreateOpen(false)} />}
+            {receivePO && <ReceiveOrdersModal initialIds={[receivePO.id]} onClose={() => setReceivePO(null)} />}
             {detailPO && (
                 <PODetailModal
                     po={detailPO}

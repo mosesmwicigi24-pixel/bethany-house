@@ -115,12 +115,27 @@ jobs:
         with:
           node-version: '20'
 
-      # Navigation follows permission (Role Hardening Plan §16): the sidebar,
-      # the command palette and the App.tsx route guards must agree. No
-      # dependencies — it reads the source files — so no npm install.
-      - name: Check navigation gates
+      - name: Install console dependencies
         working-directory: react-admin
-        run: node scripts/check-nav-gates.mjs
+        run: npm ci
+
+      - name: Check navigation and dashboard permissions
+        working-directory: react-admin
+        run: npm run check:nav
+
+      - name: Simulate dashboard roles
+        working-directory: react-admin
+        env:
+          NODE_ENV: production
+        run: node scripts/check-dashboard-roles.mjs
+
+      - name: Check lint regressions
+        working-directory: react-admin
+        run: npm run lint
+
+      - name: Typecheck and build console
+        working-directory: react-admin
+        run: npm run type-check && npm run build
 
   api-contract:
     name: API contract

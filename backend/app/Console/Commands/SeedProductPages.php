@@ -370,12 +370,13 @@ class SeedProductPages extends Command
         if ($s['category']) {
             $bits[] = $s['category'];
         }
+        // Never the stock status or the price: both change after this text is
+        // written, and a page that still says "In stock · KES 22,000" once the
+        // product has sold out (or been repriced) contradicts the live figures
+        // beside it. The storefront prints those from the catalogue.
         $bits[] = $s['is_producible']
             ? ($p['tailorable'] ? 'Made to order in Nairobi' : 'Made in Kenya')
-            : 'In stock · ships nationwide';
-        if ($s['price']) {
-            $bits[] = 'KES ' . number_format($s['price']);
-        }
+            : 'Ships nationwide';
         return implode('  |  ', array_slice(array_values(array_unique($bits)), 0, 4));
     }
 
@@ -461,7 +462,8 @@ class SeedProductPages extends Command
     {
         $made = $s['is_producible']
             ? ['icon' => '✂️', 'title' => 'Crafted to order', 'text' => 'Tailored and finished by hand in our Nairobi workshop.']
-            : ['icon' => '✅', 'title' => 'Ready to ship', 'text' => 'In stock and dispatched quickly from Nairobi.'];
+            // Not "in stock": stock changes after this is written (see specStrip()).
+            : ['icon' => '📦', 'title' => 'Packed with care', 'text' => 'Dispatched from our Nairobi store, packed to arrive as it left.'];
         return [
             ['icon' => '⛪', 'title' => 'Made for the Church', 'text' => 'Vestments, communion ware and church supplies from one trusted house.'],
             $made,

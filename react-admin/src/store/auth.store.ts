@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { rememberReturningUser, forgetReturningUser } from "@/lib/returningUser";
 import { authApi } from "@/api/auth";
 import { tokenStorage } from "@/api/client";
 import { registerPush, unregisterPush } from "@/lib/pushRegistration";
@@ -74,6 +75,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
                 isAuthenticated: true,
                 isLoading: false,
             });
+            rememberReturningUser(res.user);
 
             // Phase 2 - register push subscription for this device
             registerPush();
@@ -123,6 +125,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
             isAuthenticated: true,
             isLoading: false,
         });
+        rememberReturningUser(res.user);
 
         // Phase 2 - register push after login
         registerPush();
@@ -161,6 +164,8 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
             // Swallow — clear locally regardless
         } finally {
             get().clearAuth();
+            // Signing out by hand: the next person gets the ordinary sign-in.
+            forgetReturningUser();
         }
 
         if (waiting > 0) {
@@ -184,6 +189,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
         try {
             const { user } = await authApi.me();
             set({ user, isAuthenticated: true, isLoading: false, startupError: null });
+            rememberReturningUser(user);
 
             // Phase 2 - re-register on page refresh in case the subscription
             // row was cleared from the DB (e.g. after db:fresh in dev)
