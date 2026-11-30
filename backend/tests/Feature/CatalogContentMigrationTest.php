@@ -253,4 +253,186 @@ class CatalogContentMigrationTest extends TestCase
         $this->assertStringNotContainsString('22,000', $copy);
         $this->assertDoesNotMatchRegularExpression('/KES\s*\d/', $copy);
     }
+
+    // ── 2026_31_07_000005: the chalice's address, and the shop banner ──
+
+    private const CHALICE_MIGRATION = '2026_31_07_000005_chalice_address_and_shop_banner.php';
+    private const CHALICE_NEW = 'golden-chalice-cup-with-paten-set';
+
+    /** The Shop Page Hero as 2026_26_07_000001 seeded it, with the owner's own picture. */
+    private function seededShopHero(array $extra = []): int
+    {
+        return $this->pageBlock('shop', 'shop_hero', 'Is the sanctuary ready?', now()->subMonths(4), array_merge([
+            'subtitle'  => 'Communion ware, fresh hosts and seasonal vestments — order early for guaranteed delivery before Holy Week.',
+            'image_url' => 'https://hub.example.test/storage/banners/owner-upload.webp',
+            'link_text' => 'Shop the set',
+            'link_url'  => '/product/chalice-royale',
+            'styles'    => json_encode(['eyebrow' => 'Easter is coming.', 'theme' => 'light']),
+        ], $extra));
+    }
+
+    public function test_the_chalice_moves_to_its_real_name_and_everything_follows(): void
+    {
+        $chalice = $this->makeProduct('SF-CHL-01', 'chalice-royale', 'Golden Chalice Cup with Paten Set');
+        $other   = $this->makeProduct('COM-CCG-001', 'chalice-cup-gold-coated-stainless-steel', 'Chalice Cup');
+        $poster  = $this->pageBlock('product:chalice-royale', 'product_poster', 'Set for communion.', now()->subMonths(3));
+        $chapter = $this->pageBlock('product:chalice-royale', 'product_chapter', 'The matching set', now()->subDay());
+        $theirs  = $this->pageBlock('product:chalice-cup-gold-coated-stainless-steel', 'product_poster', 'Another cup', now()->subDay());
+        $hero    = $this->pageBlock('homepage', 'home_hero', 'Everything the altar calls for', now()->subMonths(4), ['link_url' => '/product/chalice-royale']);
+        $tray    = $this->pageBlock('homepage', 'home_hero', "The Lord's Table", now()->subMonths(4), ['link_url' => '/product/golden-communion-tray']);
+
+        $this->runMigration(self::CHALICE_MIGRATION);
+
+        $this->assertSame(self::CHALICE_NEW, $chalice->fresh()->slug);
+        $this->assertSame('chalice-cup-gold-coated-stainless-steel', $other->fresh()->slug);
+        $this->assertDatabaseHas('product_slug_redirects', ['old_slug' => 'chalice-royale', 'product_id' => $chalice->id]);
+
+        // Its page content came with it; another product's did not move.
+        foreach ([$poster, $chapter] as $id) {
+            $this->assertSame('product:' . self::CHALICE_NEW, DB::table('banners')->where('id', $id)->value('placement'));
+        }
+        $this->assertSame('product:chalice-cup-gold-coated-stainless-steel', DB::table('banners')->where('id', $theirs)->value('placement'));
+
+        // Links to the old address follow; other links are untouched.
+        $this->assertSame('/product/' . self::CHALICE_NEW, DB::table('banners')->where('id', $hero)->value('link_url'));
+        $this->assertSame('/product/golden-communion-tray', DB::table('banners')->where('id', $tray)->value('link_url'));
+
+        // Old links and in-flight carts still resolve.
+        $old = $this->getJson('/api/v1/products/chalice-royale')->assertOk();
+        $this->assertSame(self::CHALICE_NEW, $old->json('product.slug'));
+        $this->assertSame('chalice-royale', $old->json('product.redirected_from'));
+        $this->assertNull($this->getJson('/api/v1/products/' . self::CHALICE_NEW)->assertOk()->json('product.redirected_from'));
+
+        $cart = $this->postJson('/api/v1/storefront/orders', [
+            'items' => [['slug' => 'chalice-royale', 'quantity' => 1]],
+        ])->assertStatus(422);
+        $this->assertArrayNotHasKey('items.0.slug', $cart->json('errors'));
+    }
+
+    public function test_the_chalice_migration_twice_changes_nothing_more(): void
+    {
+        $chalice = $this->makeProduct('SF-CHL-01', 'chalice-royale', 'Golden Chalice Cup with Paten Set');
+        $this->pageBlock('product:chalice-royale', 'product_poster', 'Set for communion.', now()->subMonths(3));
+        $banner = $this->seededShopHero();
+
+        $this->runMigration(self::CHALICE_MIGRATION);
+        $after = [
+            DB::table('products')->where('id', $chalice->id)->value('slug'),
+            DB::table('product_slug_redirects')->orderBy('id')->get(['old_slug', 'product_id'])->toJson(),
+            DB::table('banners')->orderBy('id')->get(['placement', 'title', 'subtitle', 'link_url', 'link_text', 'styles'])->toJson(),
+        ];
+
+        $this->runMigration(self::CHALICE_MIGRATION);
+
+        $this->assertSame($after, [
+            DB::table('products')->where('id', $chalice->id)->value('slug'),
+            DB::table('product_slug_redirects')->orderBy('id')->get(['old_slug', 'product_id'])->toJson(),
+            DB::table('banners')->orderBy('id')->get(['placement', 'title', 'subtitle', 'link_url', 'link_text', 'styles'])->toJson(),
+        ]);
+        $this->assertSame(1, DB::table('product_slug_redirects')->where('old_slug', 'chalice-royale')->count());
+        $this->assertNotNull($banner);
+    }
+
+    public function test_the_chalice_stays_put_when_its_new_address_is_taken(): void
+    {
+        $chalice = $this->makeProduct('SF-CHL-01', 'chalice-royale', 'Golden Chalice Cup with Paten Set');
+        // A soft-deleted product still holds the slug: the unique index counts it.
+        $squatter = $this->makeProduct('OLD-1', self::CHALICE_NEW, 'An archived duplicate');
+        DB::table('products')->where('id', $squatter->id)->update(['deleted_at' => now()]);
+        $poster = $this->pageBlock('product:chalice-royale', 'product_poster', 'Set for communion.', now()->subMonths(3));
+        $hero   = $this->pageBlock('homepage', 'home_hero', 'Altar', now()->subMonths(4), ['link_url' => '/product/chalice-royale']);
+
+        $this->runMigration(self::CHALICE_MIGRATION);
+
+        $this->assertSame('chalice-royale', $chalice->fresh()->slug);
+        $this->assertDatabaseMissing('product_slug_redirects', ['old_slug' => 'chalice-royale']);
+        $this->assertSame('product:chalice-royale', DB::table('banners')->where('id', $poster)->value('placement'));
+        $this->assertSame('/product/chalice-royale', DB::table('banners')->where('id', $hero)->value('link_url'));
+    }
+
+    public function test_the_chalice_migration_is_a_no_op_on_an_empty_database(): void
+    {
+        $bystander = $this->makeProduct('COM-CCG-001', 'chalice-cup-gold-coated-stainless-steel', 'Chalice Cup');
+        $block = $this->pageBlock('shop', 'shop_hero', 'Our own headline', now()->subDay(), ['link_url' => '/shop']);
+
+        $this->runMigration(self::CHALICE_MIGRATION);
+
+        $this->assertSame('chalice-cup-gold-coated-stainless-steel', $bystander->fresh()->slug);
+        $this->assertSame(0, DB::table('product_slug_redirects')->count());
+        $this->assertSame('Our own headline', DB::table('banners')->where('id', $block)->value('title'));
+    }
+
+    public function test_the_seeded_easter_banner_becomes_evergreen_and_keeps_its_picture(): void
+    {
+        $this->makeProduct('SF-CHL-01', 'chalice-royale', 'Golden Chalice Cup with Paten Set');
+        $id = $this->seededShopHero();
+
+        $this->runMigration(self::CHALICE_MIGRATION);
+
+        $b = DB::table('banners')->where('id', $id)->first();
+        $styles = json_decode($b->styles, true);
+        $copy = "{$styles['eyebrow']} {$b->title} {$b->subtitle} {$b->link_text}";
+
+        foreach (['Easter', 'Holy Week', 'guaranteed', 'sanctuary ready'] as $stale) {
+            $this->assertStringNotContainsStringIgnoringCase($stale, $copy);
+        }
+        // No price and no stock claim typed into the new words either.
+        $this->assertDoesNotMatchRegularExpression('/KES|\d{3}|in stock/i', $copy);
+        $this->assertSame('/category/communion-elements', $b->link_url);
+        $this->assertSame('Shop communion', $b->link_text);
+        // What the owner set is kept: the uploaded picture and the theme.
+        $this->assertSame('https://hub.example.test/storage/banners/owner-upload.webp', $b->image_url);
+        $this->assertSame('light', $styles['theme']);
+
+        // The storefront reads it through the public content endpoint.
+        $res = $this->getJson('/api/v1/site/content?placement=shop')->assertOk();
+        $this->assertSame($b->title, $res->json('data.shop_hero.0.title'));
+        $this->assertSame("The Lord's Table.", $res->json('data.shop_hero.0.styles.eyebrow'));
+    }
+
+    public function test_a_shop_banner_the_owner_rewrote_is_left_exactly_as_found(): void
+    {
+        $this->makeProduct('SF-CHL-01', 'chalice-royale', 'Golden Chalice Cup with Paten Set');
+        $retitled  = $this->seededShopHero(['title' => 'Advent is here.', 'link_url' => '/shop']);
+        $newEyebrow = $this->seededShopHero(['sort_order' => 2, 'link_url' => '/shop',
+            'styles' => json_encode(['eyebrow' => 'Christmas orders close 15 December', 'theme' => 'light'])]);
+        $before = DB::table('banners')->whereIn('id', [$retitled, $newEyebrow])->orderBy('id')
+            ->get(['title', 'subtitle', 'link_url', 'link_text', 'styles'])->toJson();
+
+        $this->runMigration(self::CHALICE_MIGRATION);
+
+        $this->assertSame($before, DB::table('banners')->whereIn('id', [$retitled, $newEyebrow])->orderBy('id')
+            ->get(['title', 'subtitle', 'link_url', 'link_text', 'styles'])->toJson());
+    }
+
+    public function test_a_button_the_owner_re_pointed_is_kept_when_the_words_are_refreshed(): void
+    {
+        $id = $this->seededShopHero(['link_url' => '/category/clergy-apparel', 'link_text' => 'See the vestments']);
+
+        $this->runMigration(self::CHALICE_MIGRATION);
+
+        $b = DB::table('banners')->where('id', $id)->first();
+        $this->assertSame('Everything for Communion, in one order.', $b->title);
+        $this->assertSame('/category/clergy-apparel', $b->link_url);
+        $this->assertSame('See the vestments', $b->link_text);
+    }
+
+    public function test_rolling_back_restores_the_address_but_not_the_easter_wording(): void
+    {
+        $chalice = $this->makeProduct('SF-CHL-01', 'chalice-royale', 'Golden Chalice Cup with Paten Set');
+        $poster  = $this->pageBlock('product:chalice-royale', 'product_poster', 'Set for communion.', now()->subMonths(3));
+        $hero    = $this->pageBlock('homepage', 'home_hero', 'Altar', now()->subMonths(4), ['link_url' => '/product/chalice-royale']);
+        $banner  = $this->seededShopHero();
+
+        $migration = include database_path('migrations/' . self::CHALICE_MIGRATION);
+        $migration->up();
+        $migration->down();
+
+        $this->assertSame('chalice-royale', $chalice->fresh()->slug);
+        $this->assertDatabaseMissing('product_slug_redirects', ['old_slug' => 'chalice-royale']);
+        $this->assertSame('product:chalice-royale', DB::table('banners')->where('id', $poster)->value('placement'));
+        $this->assertSame('/product/chalice-royale', DB::table('banners')->where('id', $hero)->value('link_url'));
+        $this->assertSame('Everything for Communion, in one order.', DB::table('banners')->where('id', $banner)->value('title'));
+        $this->getJson('/api/v1/products/chalice-royale')->assertOk();
+    }
 }
