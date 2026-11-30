@@ -188,7 +188,11 @@ fun KioskScreen() {
         onDismissRequest = { leaving = false },
         title = { Text("Leave kiosk mode?") },
         text = { Text("This tablet stops being the clock-in kiosk and its kiosk key is removed from the Hub. A manager can set it up again from People › Attendance › Kiosks.") },
-        confirmButton = { TextButton(onClick = { leaving = false; scope.launch { env.kioskApi.leave() } }) { Text("Yes, leave", color = Palette.danger) } },
+        confirmButton = { TextButton(onClick = {
+            val session = env.kioskApi.captureSession()
+            leaving = false
+            if (session != null) scope.launch { env.kioskApi.leave(session) }
+        }) { Text("Yes, leave", color = Palette.danger) } },
         dismissButton = { TextButton(onClick = { leaving = false }) { Text("No") } },
     )
 }

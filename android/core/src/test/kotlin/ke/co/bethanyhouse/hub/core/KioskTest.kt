@@ -114,6 +114,15 @@ class KioskTest {
         assertEquals("new", kiosk.token.value)
     }
 
+    @Test fun staleLeaveConfirmationCannotDeleteReplacementKiosk() = runBlocking {
+        kiosk.enter("old")
+        val session = api.captureSession()!!
+        kiosk.enter("new")
+        api.leave(session)
+        assertNull(server.takeRequest(150, TimeUnit.MILLISECONDS))
+        assertEquals("new", kiosk.token.value)
+    }
+
     @Test fun delayedOldLeaveCannotClearNewKiosk() = runBlocking {
         kiosk.enter("old")
         server.enqueue(MockResponse().setResponseCode(200).setBody("{}").setBodyDelay(400, TimeUnit.MILLISECONDS))

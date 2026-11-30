@@ -146,8 +146,9 @@ class KioskApi(baseUrl: okhttp3.HttpUrl, device: DeviceIdentity, private val kio
     }
 
     /** `DELETE /kiosk/token`: the tablet leaves kiosk mode and its token dies on the Hub. */
-    suspend fun leave() {
-        val session = kiosk.capture() ?: return
+    suspend fun leave() { kiosk.capture()?.let { leave(it) } }
+
+    suspend fun leave(session: KioskStore.Binding) {
         try { send(session, ApiClient.Request(ApiClient.Method.DELETE, "$BASE/token"), clearOnUnauthorized = false) } catch (_: ApiError) { /* already gone */ }
         kiosk.clearIfCurrent(session, null)
     }
