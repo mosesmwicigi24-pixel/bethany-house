@@ -178,4 +178,43 @@ class ManagedDeviceProofFoundationTest extends TestCase
         app(ProofFoundation::class)->revokeMachine($admin, $machine);
         $this->assertNotNull(DB::table('managed_machines')->where('id', $machine)->value('revoked_at'));
     }
+
+    public function test_revocation_denies_a_manager_whose_role_was_removed(): void
+    {
+        [$user, $machine] = $this->fixture();
+        $admin = $this->staffWithRoles(['super_admin']);
+        $admin->withAccessToken($admin->createAuthToken('auth_token')->accessToken);
+        app(StepUp::class)->confirmFor($admin, $admin->currentAccessToken());
+        $admin->removeRole('super_admin');
+        try {
+            app(ProofFoundation::class)->revokeMachine($admin, $machine);
+            $this->fail('removed super-admin role still authorized revocation');
+        } catch (RuntimeException) {
+            $this->assertNull(DB::table('managed_machines')->where('id', $machine)->value('revoked_at'));
+        }
+    }
+
+    public function test_revocation_locks_role_and_assignment_before_the_machine(): void
+    {
+        if (DB::getDriverName() !== 'pgsql') $this->markTestSkipped('PostgreSQL lock assertions');
+        [$user, $machine] = $this->fixture();
+        $admin = $this->staffWithRoles(['super_admin']);
+        $admin->withAccessToken($admin->createAuthToken('auth_token')->accessToken);
+        app(StepUp::class)->confirmFor($admin, $admin->currentAccessToken());
+        $queries = [];
+        DB::listen(function ($query) use (&$queries) { $queries[] = strtolower($query->sql); });
+        app(ProofFoundation::class)->revokeMachine($admin, $machine);
+        $locked = array_values(array_filter($queries, fn ($sql) => str_contains($sql, 'for update')));
+        $roleIndex = $assignmentIndex = $machineIndex = null;
+        foreach ($locked as $index => $sql) {
+            if (str_contains($sql, '"roles"')) $roleIndex = $index;
+            if (str_contains($sql, '"model_has_roles"')) $assignmentIndex = $index;
+            if (str_contains($sql, '"managed_machines"')) $machineIndex = $index;
+        }
+        $this->assertNotNull($roleIndex, 'role definition was not row-locked');
+        $this->assertNotNull($assignmentIndex, 'role assignment was not row-locked');
+        $this->assertNotNull($machineIndex, 'machine was not row-locked');
+        $this->assertLessThan($assignmentIndex, $roleIndex);
+        $this->assertLessThan($machineIndex, $assignmentIndex);
+    }
 }

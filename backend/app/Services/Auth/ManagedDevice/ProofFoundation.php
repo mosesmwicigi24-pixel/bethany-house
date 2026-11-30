@@ -126,7 +126,9 @@ final class ProofFoundation
         DB::transaction(function () use ($actor, $machineId) {
             $token = $this->session($actor);
             $freshActor = User::query()->find($actor->id);
-            if (!$freshActor || $freshActor->status !== 'active' || !$freshActor->hasRole('super_admin')
+            if (!$freshActor || $freshActor->status !== 'active'
+                || $token->stepped_up_at === null || $token->stepped_up_at->gt(now())
+                || !app(ManagedDeviceRoleLock::class)->isSuperAdmin($freshActor)
                 || !app(StepUp::class)->isFresh($freshActor, $token)) $this->reject();
             $machine = DB::table('managed_machines')->where('id', $machineId)->lockForUpdate()->first();
             if (!$machine) $this->reject();

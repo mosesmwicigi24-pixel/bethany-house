@@ -68,13 +68,7 @@ final class EnrollmentFoundation
     /** Lock both role definition and direct assignment so concurrent removal waits. */
     private function managerRole(User $user): void
     {
-        $tables = config('permission.table_names');
-        $role = DB::table($tables['roles'])->where('name', 'super_admin')->where('guard_name', 'sanctum')->lockForUpdate()->first();
-        if (!$role) $this->reject();
-        $key = config('permission.column_names.model_morph_key', 'model_id');
-        $assignment = DB::table($tables['model_has_roles'])->where('role_id', $role->id)
-            ->where('model_type', $user->getMorphClass())->where($key, $user->id)->lockForUpdate()->first();
-        if (!$assignment) $this->reject();
+        if (!app(ManagedDeviceRoleLock::class)->isSuperAdmin($user)) $this->reject();
     }
 
     /** Parse and normalize an actual P-256 SPKI key; fingerprint its DER. */
