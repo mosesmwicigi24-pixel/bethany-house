@@ -13,6 +13,26 @@ export function usesLegacyVariantPrices(mode: VariantPriceMode, productPrices: {
     return mode === "inherit" && !hasProductPrice(productPrices);
 }
 
+type SaleRow = {
+    currency_code: string;
+    regular_price: number | string;
+    sale_price?: number | string | null;
+    sale_start_date?: string | null;
+    sale_end_date?: string | null;
+};
+
+/** Mirror the price row used for a variant decision, including legacy placeholders. */
+export function hasVariantPriceSale(variantPrices: SaleRow[], productPrices: SaleRow[], mode: VariantPriceMode): boolean {
+    const own = new Map(variantPrices.map((row) => [row.currency_code.toUpperCase(), row]));
+    const hasSale = (row: SaleRow) => (row.sale_price != null && Number(row.sale_price) > 0)
+        || Boolean(row.sale_start_date || row.sale_end_date);
+    if (variantPrices.some((row) => (mode === "custom" || Number(row.regular_price) > 0) && hasSale(row))) return true;
+    return productPrices.some((row) => {
+        const variant = own.get(row.currency_code.toUpperCase());
+        return (!variant || (mode === "inherit" && Number(variant.regular_price) <= 0)) && hasSale(row);
+    });
+}
+
 /** Parse an intentional price decision without turning a blank input into zero. */
 export function variantPriceDecision(input: {
     mode: VariantPriceMode;

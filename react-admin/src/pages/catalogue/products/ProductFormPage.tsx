@@ -49,7 +49,7 @@ import { PendingChanges, PROPOSALS_QUERY_KEY } from "@/components/approvals/Pend
 import { proposeChange, waitsForApproval } from "@/api/proposals";
 import { autoPrice, followers, convertPrice, rateOf, baseOf } from "@/lib/autoPrice";
 import { price } from "@/lib/customerMoney";
-import { hasProductPrice, usesLegacyVariantPrices, variantPriceDecision, type VariantPriceDecision, type VariantPriceMode } from "@/lib/variantPriceOverride";
+import { hasProductPrice, hasVariantPriceSale, usesLegacyVariantPrices, variantPriceDecision, type VariantPriceDecision, type VariantPriceMode } from "@/lib/variantPriceOverride";
 
 // ── Schema ────────────────────────────────────────────────────────────────────
 
@@ -1556,10 +1556,7 @@ function EditVariantModal({
     const parentKesPrice = productPrices.find((p) => p.currency_code === "KES")?.regular_price;
     const hasParentKesPrice = Number(parentKesPrice) > 0;
     const legacyVariantPricing = usesLegacyVariantPrices(originalMode, productPrices);
-    const hasVariantSale = Boolean(editing.prices?.some((p) =>
-        (p.sale_price != null && Number(p.sale_price) > 0) || p.sale_start_date || p.sale_end_date,
-    ) || productPrices.some((p) => !editing.prices?.some((v) => v.currency_code === p.currency_code)
-        && p.sale_price != null && Number(p.sale_price) > 0));
+    const hasVariantSale = hasVariantPriceSale(editing.prices ?? [], productPrices, originalMode);
     const saveVariant = (values: VariantForm) => {
         if (legacyVariantPricing) {
             setPriceError(null);

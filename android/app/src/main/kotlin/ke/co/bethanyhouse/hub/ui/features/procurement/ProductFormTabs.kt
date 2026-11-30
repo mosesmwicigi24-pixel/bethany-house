@@ -287,7 +287,7 @@ private fun ProductVariantSheet(productId: Int, existing: JsonElement?, productP
     val initialOverrideKes = remember { prices.firstOrNull { it.currency == "KES" }?.regular ?: "" }
     var overrideKes by remember { mutableStateOf(initialOverrideKes) }
     var clearSale by remember { mutableStateOf(false) }
-    val hasSale = VariantPriceGuidance.hasSale(existing["prices"].records, productPrices)
+    val hasSale = VariantPriceGuidance.hasSale(existing["prices"].records, productPrices, inherits = !initialCustom)
     val overrideChanged = useCustom != initialCustom || (useCustom && overrideKes.trim() != initialOverrideKes.trim())
     val parsedOverride = overrideKes.trim().toDoubleOrNull()
     val invalidOverride = existing != null && hasProductKesPrice && overrideChanged && useCustom &&

@@ -11,12 +11,15 @@ class VariantPriceGuidanceTest {
     @Test fun saleGuidanceUsesProductOnlyForMissingVariantCurrency() {
         val product = rows("""{"prices":[{"currency_code":"KES","sale_price":null},{"currency_code":"GBP","sale_price":"4.50"}]}""")
         val missing = rows("""{"prices":[{"currency_code":"KES","sale_price":null}]}""")
-        assertTrue(VariantPriceGuidance.hasSale(missing, product))
+        assertTrue(VariantPriceGuidance.hasSale(missing, product, inherits = true))
 
-        val explicitNoSale = rows("""{"prices":[{"currency_code":"KES","sale_price":null},{"currency_code":"gbp","sale_price":null}]}""")
-        assertFalse(VariantPriceGuidance.hasSale(explicitNoSale, product))
+        val explicitNoSale = rows("""{"prices":[{"currency_code":"KES","regular_price":100,"sale_price":null},{"currency_code":"gbp","regular_price":"9.00","sale_price":null}]}""")
+        assertFalse(VariantPriceGuidance.hasSale(explicitNoSale, product, inherits = true))
         val ownSale = rows("""{"prices":[{"currency_code":"KES","sale_price":"90.00"},{"currency_code":"GBP","sale_price":null}]}""")
-        assertTrue(VariantPriceGuidance.hasSale(ownSale, product))
+        assertTrue(VariantPriceGuidance.hasSale(ownSale, product, inherits = false))
+        val placeholder = rows("""{"prices":[{"currency_code":"gbp","regular_price":"0.00","sale_price":null}]}""")
+        assertTrue(VariantPriceGuidance.hasSale(placeholder, product, inherits = true))
+        assertFalse(VariantPriceGuidance.hasSale(placeholder, product, inherits = false))
     }
 
     @Test fun priceValidationRefusalsRemainVisible() {

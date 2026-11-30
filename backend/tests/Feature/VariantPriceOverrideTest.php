@@ -197,6 +197,47 @@ class VariantPriceOverrideTest extends TestCase
         $this->assertEquals(9600, (float) $master->fresh()->sale_price);
     }
 
+    public function test_zero_placeholder_requires_confirmation_before_clearing_an_inherited_sale(): void
+    {
+        $master = ProductPrice::where('product_id', $this->product->id)->whereNull('product_variant_id')
+            ->where('currency_code', 'KES')->firstOrFail();
+        $own = $this->price($this->variant->id, 'KES');
+
+        // Simulate a legacy placeholder without invoking model sync, which
+        // would normally keep the variant aligned with its parent.
+        DB::table('product_prices')->where('id', $own->id)->update(['regular_price' => 0, 'sale_price' => null]);
+        foreach ([now()->subDay(), now()->addDay()] as $start) {
+            DB::table('product_prices')->where('id', $master->id)->update([
+                'sale_price' => 9600, 'sale_start_date' => $start->toDateString(),
+                'sale_end_date' => now()->addDays(3)->toDateString(),
+            ]);
+            $this->set($this->owner, ['mode' => 'custom', 'kes_price' => 10500])
+                ->assertStatus(422)->assertJsonValidationErrors('price_override');
+            $this->assertSame('inherit', $this->variant->fresh()->price_override_mode);
+            $this->assertEquals(0, (float) $own->fresh()->regular_price);
+            $this->assertEquals(9600, (float) $master->fresh()->sale_price);
+        }
+
+        $this->set($this->owner, ['mode' => 'custom', 'kes_price' => 10500, 'clear_sale' => true])->assertOk();
+        $this->assertSame('custom', $this->variant->fresh()->price_override_mode);
+        $this->assertEquals(10500, (float) $own->fresh()->regular_price);
+        $this->assertNull($own->fresh()->sale_price);
+        $this->assertEquals(9600, (float) $master->fresh()->sale_price);
+    }
+
+    public function test_custom_variant_does_not_inherit_a_later_product_sale_when_its_own_price_is_set(): void
+    {
+        $this->set($this->owner, ['mode' => 'custom', 'kes_price' => 10500])->assertOk();
+        $master = ProductPrice::where('product_id', $this->product->id)->whereNull('product_variant_id')
+            ->where('currency_code', 'KES')->firstOrFail();
+        DB::table('product_prices')->where('id', $master->id)->update(['sale_price' => 9600]);
+
+        $this->set($this->owner, ['mode' => 'custom', 'kes_price' => 11000])->assertOk();
+        $this->assertEquals(11000, (float) $this->price($this->variant->id, 'KES')->fresh()->regular_price);
+        $this->assertNull($this->price($this->variant->id, 'KES')->fresh()->sale_price);
+        $this->assertEquals(9600, (float) $master->fresh()->sale_price);
+    }
+
     public function test_converted_currency_overflow_is_rejected_without_partial_change(): void
     {
         DB::table('currencies')->where('code', 'ZMW')->update(['exchange_rate' => 100000]);

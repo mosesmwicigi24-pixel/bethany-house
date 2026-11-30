@@ -4,14 +4,15 @@ import kotlinx.serialization.json.JsonElement
 
 /** UI guidance only; the server validates the latest sale and currency data. */
 object VariantPriceGuidance {
-    /** A product row is a fallback only when the variant has no row for its currency. */
-    fun hasSale(variantPrices: List<JsonElement>, productPrices: List<JsonElement>): Boolean {
-        val ownCodes = variantPrices.mapNotNull { it["currency_code"].str?.uppercase() }.toSet()
+    /** Inherited zero-price placeholders fall back to the product's row. */
+    fun hasSale(variantPrices: List<JsonElement>, productPrices: List<JsonElement>, inherits: Boolean): Boolean {
+        val own = variantPrices.mapNotNull { row -> row["currency_code"].str?.uppercase()?.let { it to row } }.toMap()
         fun hasSaleValue(row: JsonElement): Boolean = !row["sale_price"].isNull
-        if (variantPrices.any(::hasSaleValue)) return true
+        if (variantPrices.any { (!inherits || (it["regular_price"].dbl ?: 0.0) > 0.0) && hasSaleValue(it) }) return true
         return productPrices.any { row ->
             val code = row["currency_code"].str?.uppercase()
-            code != null && code !in ownCodes && hasSaleValue(row)
+            val variant = own[code]
+            code != null && (variant == null || (inherits && (variant["regular_price"].dbl ?: 0.0) <= 0.0)) && hasSaleValue(row)
         }
     }
 

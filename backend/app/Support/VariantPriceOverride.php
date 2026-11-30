@@ -90,6 +90,10 @@ final class VariantPriceOverride
         if (!in_array($mode, ['custom', 'inherit'], true)) self::fail('Choose a custom price or the product price.');
         $parent = self::prices($material, true);
         $own = self::prices($material, false);
+        // When a variant inherits, empty or zero-price rows do not override a
+        // usable product price. Use the same effective baseline for sale
+        // confirmation as for the approval decision and catalogue pricing.
+        $effective = $material['mode'] === 'inherit' ? self::state($material)['prices'] : $own;
         if (!isset($parent['KES']) || (float) $parent['KES']['regular_price'] <= 0) self::fail('Set a valid KES product price first.');
         if ($mode === 'inherit') {
             $desired = $parent;
@@ -135,7 +139,7 @@ final class VariantPriceOverride
                 if ($amount === null || !is_finite((float) $amount) || $amount <= 0 || $amount > 9999999999.99) {
                     self::fail("The custom price cannot be represented in {$code}; check its customer exchange rate.");
                 }
-                $old = $own[$code] ?? $parent[$code] ?? null;
+                $old = $effective[$code] ?? $parent[$code] ?? null;
                 $sale = $old['sale_price'] ?? null;
                 $end = $old['sale_end_date'] ?? null;
                 $activeOrFuture = $sale !== null && ($end === null || \Carbon\Carbon::parse($end)->endOfDay()->gte(now()));

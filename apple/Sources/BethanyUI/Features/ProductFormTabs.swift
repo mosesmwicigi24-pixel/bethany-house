@@ -369,7 +369,7 @@ struct ProductVariantSheet: View {
         productPrices.contains { $0["currency_code"]?.string == "KES" && (Double($0["regular_price"]?.string ?? "") ?? 0) > 0 }
     }
     private var hasSale: Bool {
-        VariantPriceGuidance.hasSale(variantPrices: existing?["prices"]?.array ?? [], productPrices: productPrices)
+        VariantPriceGuidance.hasSale(variantPrices: existing?["prices"]?.array ?? [], productPrices: productPrices, inherits: initialPriceMode == "inherit")
     }
     private var overrideChanged: Bool {
         priceMode != initialPriceMode || (priceMode == "custom" && overrideKes.trimmingCharacters(in: .whitespaces) != initialOverrideKes.trimmingCharacters(in: .whitespaces))

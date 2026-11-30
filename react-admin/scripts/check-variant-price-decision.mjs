@@ -7,7 +7,7 @@ const source = fs.readFileSync(new URL('../src/lib/variantPriceOverride.ts', imp
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 const sandbox = { exports: {} };
 vm.runInNewContext(compiled, sandbox);
-const { hasProductPrice, usesLegacyVariantPrices, variantPriceDecision } = sandbox.exports;
+const { hasProductPrice, hasVariantPriceSale, usesLegacyVariantPrices, variantPriceDecision } = sandbox.exports;
 const original = { mode: 'inherit', originalMode: 'inherit', kesText: '', originalKes: 900, hasSale: false, acknowledgeSaleRemoval: false };
 const decision = changes => JSON.parse(JSON.stringify(variantPriceDecision({ ...original, ...changes })));
 
@@ -29,6 +29,11 @@ assert.equal(usesLegacyVariantPrices('custom', []), false, 'an existing custom o
 assert.equal(hasProductPrice([]), false, 'the generator enables starting prices when no parent price exists');
 assert.equal(hasProductPrice([{ regular_price: '0.00' }]), false, 'a zero-valued product row does not lock the generator');
 assert.equal(hasProductPrice([{ regular_price: '900.00' }]), true, 'a priced product locks the generator to inherited prices');
+const productSale = [{ currency_code: 'KES', regular_price: 100, sale_price: 95 }];
+const placeholder = [{ currency_code: 'kes', regular_price: '0.00', sale_price: null }];
+assert.equal(hasVariantPriceSale(placeholder, productSale, 'inherit'), true, 'zero inherited placeholders expose the product sale acknowledgement');
+assert.equal(hasVariantPriceSale(placeholder, productSale, 'custom'), false, 'custom placeholders do not inherit a same-currency product sale');
+assert.equal(hasVariantPriceSale([{ currency_code: 'KES', regular_price: 105, sale_price: null }], productSale, 'inherit'), false, 'a usable variant price keeps its own sale state');
 const variantEditor = fs.readFileSync(new URL('../src/pages/catalogue/products/ProductFormPage.tsx', import.meta.url), 'utf8');
 assert.match(variantEditor, /priceMode === "custom"[\s\S]*?Separate product-wide promotions may still apply\./, 'custom-price form must explain separate product-wide promotions');
 console.log('Variant price decisions preserve defaults, validate KES, and require sale acknowledgement.');

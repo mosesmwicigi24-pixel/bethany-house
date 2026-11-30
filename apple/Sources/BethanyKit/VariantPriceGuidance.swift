@@ -3,17 +3,22 @@ import Foundation
 /// Presentation guidance only. The server remains authoritative for sale
 /// and currency validation, including changes that happen while a form is open.
 public enum VariantPriceGuidance {
-    /// A parent currency supplies the current sale only when the variant has
-    /// no row for that currency; a variant row with no sale must not inherit it.
-    public static func hasSale(variantPrices: [JSONValue], productPrices: [JSONValue]) -> Bool {
-        let ownCodes = Set(variantPrices.compactMap { $0["currency_code"]?.string?.uppercased() })
+    /// Inherited zero-price placeholders fall back to the product's row.
+    public static func hasSale(variantPrices: [JSONValue], productPrices: [JSONValue], inherits: Bool) -> Bool {
+        let own = Dictionary(variantPrices.compactMap { row -> (String, JSONValue)? in
+            guard let code = row["currency_code"]?.string?.uppercased() else { return nil }
+            return (code, row)
+        }, uniquingKeysWith: { first, _ in first })
         func hasSaleValue(_ row: JSONValue) -> Bool {
             guard let sale = row["sale_price"] else { return false }
             return !sale.isNull
         }
-        if variantPrices.contains(where: hasSaleValue) { return true }
+        if variantPrices.contains(where: { row in
+            (!inherits || (row["regular_price"]?.double ?? 0) > 0) && hasSaleValue(row)
+        }) { return true }
         return productPrices.contains { row in
-            guard let code = row["currency_code"]?.string?.uppercased(), !ownCodes.contains(code) else { return false }
+            guard let code = row["currency_code"]?.string?.uppercased() else { return false }
+            if let variant = own[code], !inherits || (variant["regular_price"]?.double ?? 0) > 0 { return false }
             return hasSaleValue(row)
         }
     }
