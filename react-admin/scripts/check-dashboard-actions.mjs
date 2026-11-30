@@ -26,8 +26,11 @@ for (const [href, perms] of Object.entries(gates)) {
     assert.ok(start >= 0, `route missing for ${href}`);
     const nextRoute = app.indexOf('<Route', start);
     const block = app.slice(start, nextRoute < 0 ? undefined : nextRoute);
-    const one = block.match(/<ProtectedRoute\s+permission="([^"]+)"/);
-    const any = block.match(/<ProtectedRoute\s+anyOf=\{\[([^\]]+)\]\}/);
+    const protectedRoute = block.match(/<ProtectedRoute\b([^>]*)>/);
+    const attrs = protectedRoute?.[1] ?? '';
+    const one = attrs.match(/^\s*permission="([^"]+)"\s*$/);
+    const any = attrs.match(/^\s*anyOf=\{\[((?:\s*"[^"]+"\s*,?)+)\]\}\s*$/);
+    assert.ok(!protectedRoute || one || any, `unsupported route guard for ${href}: ${attrs.trim()}`);
     const expected = one ? [one[1]] : any ? [...any[1].matchAll(/"([^"]+)"/g)].map(m => m[1]) : [];
     assert.deepEqual([...perms].sort(), expected.sort(), `route gate mismatch for ${href}`);
 }

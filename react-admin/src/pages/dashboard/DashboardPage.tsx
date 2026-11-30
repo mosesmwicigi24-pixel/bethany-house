@@ -146,6 +146,19 @@ function fmtCompact(n?: number | null): string {
     return `KES ${n.toLocaleString("en-KE", { minimumFractionDigits: 0 })}`;
 }
 
+/** Preserve a real zero while treating missing or invalid report values as unavailable. */
+function finiteReportNumber(value: unknown): number | undefined {
+    if (typeof value !== "number" && typeof value !== "string") return undefined;
+    if (typeof value === "string" && value.trim() === "") return undefined;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : undefined;
+}
+
+function reportOrderCount(value: unknown): number | undefined {
+    const count = finiteReportNumber(value);
+    return count !== undefined && Number.isSafeInteger(count) && count >= 0 ? count : undefined;
+}
+
 // ── Revenue KPI card with sparkline ──────────────────────────────────────────
 
 function RevenueCard({
@@ -175,7 +188,7 @@ function RevenueCard({
                         )}
                         {!loading && (
                             <div className="flex items-center gap-3 mt-2 flex-wrap">
-                                <span className="text-xs text-surface-500">{orders?.toLocaleString() ?? 0} orders</span>
+                                <span className="text-xs text-surface-500">{orders?.toLocaleString() ?? "—"} orders</span>
                                 <span className="text-xs text-surface-400">·</span>
                                 <span className="text-xs text-surface-500">avg {fmtCompact(avgValue)}</span>
                                 <span className="text-xs text-surface-400">·</span>
@@ -243,12 +256,17 @@ const CHANNELS = [
 
 // PostgreSQL returns numeric columns as strings over the wire — cast to numbers.
 function channelData(summary: Record<string, unknown>) {
-    const rows = CHANNELS.map((c) => ({
-        name: c.name, color: c.color,
-        value: Number(summary[`${c.key}_revenue`] ?? 0),
-        count: Number(summary[`${c.key}_count`] ?? 0),
-    }));
-    return { rows, total: rows.reduce((t, r) => t + r.value, 0) };
+    const rows: Array<{ name: string; color: string; value: number; count: number }> = [];
+    for (const c of CHANNELS) {
+        const value = finiteReportNumber(summary[`${c.key}_revenue`]);
+        const count = reportOrderCount(summary[`${c.key}_count`]);
+        if (value === undefined || count === undefined) return undefined;
+        rows.push({ name: c.name, color: c.color, value, count });
+    }
+    const total = rows.reduce((t, r) => t + r.value, 0);
+    const orders = rows.reduce((t, r) => t + r.count, 0);
+    if (!Number.isFinite(total) || !Number.isSafeInteger(orders)) return undefined;
+    return { rows, total, orders };
 }
 
 /**
@@ -258,50 +276,62 @@ function channelData(summary: Record<string, unknown>) {
  * legend carries the detail the bar chart used to.
  */
 function ChannelSplitCard({ summary, loading }: { summary: Record<string, unknown>; loading: boolean }) {
-    const { rows, total } = channelData(summary);
-    const pct = (v: number) => total > 0 ? Math.round(v / total * 100) : 0;
-    const counts: Record<string, number> = Object.fromEntries(rows.map((r) => [r.name, r.count]));
+    const data = channelData(summary);
+    const canChart = data !== undefined && data.total > 0 && data.rows.every((r) => r.value >= 0);
+    const summaryRevenue = finiteReportNumber(summary.total_revenue);
+    const summaryOrders = reportOrderCount(summary.total_orders);
+    const noChannelMessage = (summaryRevenue !== undefined && summaryRevenue !== 0) || (summaryOrders !== undefined && summaryOrders !== 0)
+        ? "Channel breakdown is inconsistent with the sales summary."
+        : summaryRevenue === 0 && summaryOrders === 0
+          ? "No sales in this period."
+          : "No channel activity reported.";
 
     return (
         <div className="card card-body border border-surface-200/70 shadow-sm">
             <div className="flex items-center justify-between gap-2 mb-3">
                 <p className="text-xs font-semibold text-surface-600">Channel split</p>
                 <span className="text-2xs text-surface-400">
-                    {rows.reduce((n, r) => n + r.count, 0).toLocaleString()} orders
+                    {!loading && data && `${data.orders.toLocaleString()} orders`}
                 </span>
             </div>
             {loading ? (
                 <div className="skeleton h-24 w-full rounded-xl" />
-            ) : total === 0 ? (
-                <p className="text-xs text-surface-400 py-6 text-center">No sales in this period.</p>
+            ) : !data ? (
+                <p className="text-xs text-surface-500 py-6 text-center">Channel breakdown is temporarily unavailable.</p>
+            ) : data.rows.every((r) => r.value === 0 && r.count === 0) ? (
+                <p className="text-xs text-surface-400 py-6 text-center">{noChannelMessage}</p>
             ) : (
-                <div className="flex items-center gap-4">
+                <div className="flex items-center gap-4 flex-wrap">
+                    {canChart ? (
                     <div className="h-28 w-28 shrink-0" role="img" aria-label="Sales share by channel">
                         <ResponsiveContainer width="100%" height="100%">
                             <PieChart>
-                                <Pie data={rows} dataKey="value" nameKey="name"
+                                <Pie data={data.rows} dataKey="value" nameKey="name"
                                     innerRadius="60%" outerRadius="100%" paddingAngle={2} stroke="none">
-                                    {rows.map((d) => <Cell key={d.name} fill={d.color} />)}
+                                    {data.rows.map((d) => <Cell key={d.name} fill={d.color} />)}
                                 </Pie>
                                 <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid var(--color-border-tertiary)" }}
                                     formatter={(v: unknown) => [fmtCompact(Number(v ?? 0)), "Revenue"]} />
                             </PieChart>
                         </ResponsiveContainer>
                     </div>
+                    ) : (
+                        <p className="w-full text-xs text-surface-500">Percentage share is unavailable for these channel totals.</p>
+                    )}
                     <div className="flex-1 min-w-0 space-y-2.5">
-                        {rows.filter((d) => d.value > 0 || d.count > 0).map((d) => (
+                        {data.rows.filter((d) => d.value !== 0 || d.count > 0).map((d) => (
                             <div key={d.name} className="min-w-0">
                                 <div className="flex items-baseline justify-between gap-2">
                                     <span className="flex items-center gap-1.5 text-xs font-medium text-surface-700">
                                         <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: d.color }} />
                                         {d.name}
                                     </span>
-                                    <span className="text-sm font-bold tabular-nums" style={{ color: d.color }}>
-                                        {pct(d.value)}%
-                                    </span>
+                                    {canChart && <span className="text-sm font-bold tabular-nums" style={{ color: d.color }}>
+                                        {Math.round(d.value / data.total * 100)}%
+                                    </span>}
                                 </div>
                                 <p className="text-2xs text-surface-400 pl-4 tabular-nums">
-                                    {fmtCompact(d.value)} · {counts[d.name]?.toLocaleString() ?? 0} orders
+                                    {fmtCompact(d.value)} · {d.count.toLocaleString()} orders
                                 </p>
                             </div>
                         ))}
@@ -785,7 +815,7 @@ function RoleStatGrid({
     return (
         <div className="space-y-2.5">
             {/* Today's trading — tinted so each number is findable by colour. */}
-            <div className="grid grid-cols-3 lg:grid-cols-6 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
                 {stats?.cash_today && <CashTodayCard compact cash={stats.cash_today} loading={isLoading} />}
                 <KpiTile label="Sales today"   value={fmtCompact(stats?.today_sales)}
                     tone="text-success-700" bg="bg-success-50"
@@ -809,9 +839,8 @@ function RoleStatGrid({
                     tone="text-accent-700" bg="bg-accent-50"
                     loading={isLoading} href="/catalogue/products" />
             </div>
-            {/* The watch-list — four across, one row, so it reads as a band
-                distinct from the trading numbers above. */}
-            <div className="grid grid-cols-4 gap-2">
+            {/* The watch-list wraps on phones so figures remain legible. */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <KpiTile label="Low Stock"        value={stats?.low_stock_products}
                     tone="text-danger" bg="bg-danger-light"
                     loading={isLoading} href="/inventory/low-stock" />
@@ -902,6 +931,13 @@ export default function DashboardPage() {
     const salesSummary = salesData as SalesSummaryResponse | undefined;
     const summary  = salesSummary?.summary ?? {};
     const trend    = salesSummary?.daily_breakdown ?? [];
+    const revenueValue = finiteReportNumber(summary.total_revenue);
+    const orderCount = reportOrderCount(summary.total_orders);
+    const averageValue = finiteReportNumber(summary.avg_order_value) ?? (
+        orderCount !== undefined && orderCount > 0 && revenueValue !== undefined
+            ? revenueValue / orderCount
+            : undefined
+    );
 
     const hour     = new Date().getHours();
     const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
@@ -952,27 +988,21 @@ export default function DashboardPage() {
                  Hidden for roles that have no business seeing financials:
                  tailors work on production tasks, procurement officers manage
                  purchasing, POS clerks see only their own till summary. */}
-            {!hideFinancials && salesError && !salesData && (
+            {!hideFinancials && salesError && (
                 <div role="alert" className="rounded-2xl border border-warning/20 bg-warning-light px-5 py-4 flex flex-wrap items-center justify-between gap-3 text-sm text-warning-dark">
-                    <span>Sales summary is temporarily unavailable.</span>
+                    <span>{salesData ? "Showing the last available sales summary. The latest update could not be loaded." : "Sales summary is temporarily unavailable."}</span>
                     <button type="button" onClick={() => void retrySales()} className="font-semibold underline underline-offset-4">Try again</button>
                 </div>
             )}
             {!hideFinancials && !(salesError && !salesData) && (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                     <RevenueCard
-                        revenue={Number(summary.total_revenue ?? 0) || undefined}
-                        collected={Number(summary.total_collected ?? 0)}
-                        orders={Number(summary.total_orders   ?? 0) || undefined}
+                        revenue={revenueValue}
+                        collected={finiteReportNumber(summary.total_collected)}
+                        orders={orderCount}
                         /* Fall back to revenue ÷ orders — the summary omits
                            avg_order_value on some periods, which rendered "avg —". */
-                        avgValue={
-                            summary.avg_order_value != null
-                                ? Number(summary.avg_order_value)
-                                : Number(summary.total_orders) > 0
-                                  ? Number(summary.total_revenue ?? 0) / Number(summary.total_orders)
-                                  : undefined
-                        }
+                        avgValue={averageValue}
                         trend={trend}
                         loading={salesLoading}
                         periodLabel={period.label.toLowerCase()}
