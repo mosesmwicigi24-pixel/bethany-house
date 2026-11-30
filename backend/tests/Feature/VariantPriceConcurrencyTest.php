@@ -118,7 +118,7 @@ class VariantPriceConcurrencyTest extends TestCase
         $this->fail('Worker did not reach the PostgreSQL product lock before the deadline.');
     }
 
-    private function result(Process $process): array
+    private function workerResult(Process $process): array
     {
         $process->wait();
         $this->assertTrue($process->isSuccessful(), $process->getErrorOutput());
@@ -147,7 +147,7 @@ class VariantPriceConcurrencyTest extends TestCase
                 $parent->regular_price = $price; $parent->save();
             }
             DB::commit();
-            $result = $this->result($process);
+            $result = $this->workerResult($process);
             $this->assertSame('refused', $result['outcome'], json_encode($result));
             $this->assertSame(409, $result['status']);
             $this->assertSame('VARIANT_PRICE_STALE', $result['body']['code']);
@@ -173,7 +173,7 @@ class VariantPriceConcurrencyTest extends TestCase
                 ['mode' => 'custom', 'kes_price' => 10500], $this->owner);
             $this->assertSame(ChangeProposal::APPLIED, $first->status);
             DB::commit();
-            $result = $this->result($process);
+            $result = $this->workerResult($process);
             $this->assertSame('refused', $result['outcome'], json_encode($result));
             $this->assertSame(409, $result['status']);
             $this->assertSame('VARIANT_PRICE_STALE', $result['body']['code']);
