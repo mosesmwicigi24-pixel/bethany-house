@@ -1,5 +1,9 @@
 # Tailors Hub audit progress
 
+### Offline task ordering fix — 30 November 2026, Codex (claimed)
+
+- Taking Android and Apple offline queue implementations, their tests, and production task mutation call sites for an ordering fix. Preserve clock and other queue behavior; test concurrent sends, replacements, retryable errors, independent store instances and restart. Play Store passkey setup is deferred by the owner. Work is isolated in `/private/tmp/bethany-tailors-queue`.
+
 ### Offline sync remediation design — 30 November 2026, Codex (claim released; unresolved)
 
 - Taking a new temporary `apple/Tests/BethanyKitTests/OfflineRaceProofTests.swift` in `/private/tmp/bethany-tailors-queue` to independently reproduce the Apple ordering issue. No shared queue, server, or production configuration changes until ordering, retry, and compatibility requirements are verified.
