@@ -134,6 +134,15 @@ jobs:
             printf '%s=' "$service"
             docker inspect --format '{{.State.Running}} {{.Config.Image}} {{.Image}}' "$service" 2>/dev/null || printf 'unavailable\n'
           done
+          for service in bethanywebsite bethany_storefront; do
+            printf '%s=' "$service"
+            if docker inspect --format '{{.State.Running}} {{.Config.Image}} {{.Image}}' "$service" 2>/dev/null; then
+              site_image=$(docker inspect --format '{{.Image}}' "$service")
+              docker image inspect --format 'site_revision={{index .Config.Labels "org.opencontainers.image.revision"}} site_digests={{range .RepoDigests}}{{.}} {{end}}' "$site_image"
+            else
+              printf 'unavailable\n'
+            fi
+          done
           docker exec -i bethany_postgres sh -c 'PGOPTIONS="-c default_transaction_read_only=on" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
           SELECT 'transaction_read_only=' || current_setting('transaction_read_only');
           SELECT 'measurement_migration=' || CASE WHEN EXISTS (
