@@ -104,6 +104,16 @@ class KioskTest {
         assertNull(kiosk.ended.value, "leaving on purpose shows no warning")
     }
 
+    @Test fun delayedPhotoPreparationCannotSendPinOrPhotoToReplacementKiosk() = runBlocking {
+        kiosk.enter("old")
+        val session = api.captureSession()!!
+        kiosk.enter("new")
+        val result = runCatching { api.punch(session, 7, "4821", true, "data:image/jpeg;base64,AAAA") }
+        assertTrue(result.isFailure)
+        assertNull(server.takeRequest(150, TimeUnit.MILLISECONDS))
+        assertEquals("new", kiosk.token.value)
+    }
+
     @Test fun delayedOldLeaveCannotClearNewKiosk() = runBlocking {
         kiosk.enter("old")
         server.enqueue(MockResponse().setResponseCode(200).setBody("{}").setBodyDelay(400, TimeUnit.MILLISECONDS))

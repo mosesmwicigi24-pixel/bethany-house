@@ -141,17 +141,22 @@ fun KioskScreen() {
     fun submit() {
         val p = picked ?: return
         if (pin.length < 4 || busy) return
+        val session = env.kioskApi.captureSession() ?: return
+        val submittedPin = pin
         busy = true
         scope.launch {
             try {
                 val photo = camera.capture()
-                val msg = env.kioskApi.punch(p.id, pin, clockIn = !p.isIn, photoDataUrl = photo)
+                val msg = env.kioskApi.punch(session, p.id, submittedPin, clockIn = !p.isIn, photoDataUrl = photo)
+                if (!env.kioskApi.isCurrentSession(session)) return@launch
                 show(true, msg)
                 picked = null; pin = ""
                 refresh()
             } catch (e: ApiError) {
-                show(false, e.message)
-                pin = ""
+                if (env.kioskApi.isCurrentSession(session)) {
+                    show(false, e.message)
+                    pin = ""
+                }
             } finally { busy = false }
         }
     }

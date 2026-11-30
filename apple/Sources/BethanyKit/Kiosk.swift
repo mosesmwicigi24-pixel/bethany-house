@@ -109,8 +109,12 @@ public final class KioskAPI: SessionAuth, @unchecked Sendable {
     private func ready() async { await client.attach(auth: self) }
 
     public func bearerToken() async -> String? { await MainActor.run { store.token } }
+    @MainActor public func captureContext() -> SessionContext? {
+        guard let token = store.token else { return nil }
+        return SessionContext(accountID: nil, token: token, generation: store.sessionGeneration)
+    }
     public func requestContext() async -> SessionContext? {
-        await MainActor.run { guard let token = store.token else { return nil }; return SessionContext(accountID: nil, token: token, generation: store.sessionGeneration) }
+        await captureContext()
     }
     public func isRequestContextCurrent(_ context: SessionContext) async -> Bool {
         await MainActor.run { store.token == context.token && store.sessionGeneration == context.generation }
@@ -134,16 +138,23 @@ public final class KioskAPI: SessionAuth, @unchecked Sendable {
     /// `POST /kiosk/punch {user_id, pin, action: in|out, photo?}`; the photo is a
     /// `data:image/jpeg;base64,…` URL (the server keeps JPEGs up to 450 KB).
     /// Returns the server's message.
-    public func punch(userId: Int, pin: String, clockIn: Bool, photoDataURL: String?) async throws -> String {
+    public func punch(userId: Int, pin: String, clockIn: Bool, photoDataURL: String?, context: SessionContext) async throws -> String {
+        guard await isRequestContextCurrent(context) else { throw APIError(status: 0, message: "Kiosk session changed") }
         var body: [String: JSONValue] = [
             "user_id": .number(Double(userId)),
             "pin": .string(pin),
             "action": .string(clockIn ? "in" : "out"),
         ]
         if let photoDataURL { body["photo"] = .string(photoDataURL) }
-        await ready()
-        let r = try await client.post("\(Self.base)/punch", json: .object(body))
-        return r.json?["message"]?.string ?? (clockIn ? "Clocked in." : "Clocked out.")
+        do {
+            let r = try await client.sendBound(.init(.post, "\(Self.base)/punch", body: .json(.object(body))), token: context.token)
+            guard await isRequestContextCurrent(context) else { throw APIError(status: 0, message: "Kiosk session changed") }
+            return r.json?["message"]?.string ?? (clockIn ? "Clocked in." : "Clocked out.")
+        } catch let error as APIError {
+            guard await isRequestContextCurrent(context) else { throw APIError(status: 0, message: "Kiosk session changed") }
+            if error.status == 401 { await expireIfCurrent(context) }
+            throw error
+        }
     }
 
     /// `DELETE /kiosk/token`: the tablet leaves kiosk mode and its token dies on the Hub.
@@ -153,7 +164,7 @@ public final class KioskAPI: SessionAuth, @unchecked Sendable {
         await leave(context: context)
     }
 
-    func leave(context: SessionContext) async {
+    public func leave(context: SessionContext) async {
         guard await isRequestContextCurrent(context) else { return }
         _ = try? await client.sendBound(.init(.delete, "\(Self.base)/token"), token: context.token)
         await MainActor.run { if store.token == context.token && store.sessionGeneration == context.generation { store.clear(reason: nil) } }

@@ -34,7 +34,7 @@ private final class BoundaryProtocol: URLProtocol, @unchecked Sendable {
         }
         let mode = Self.meMode
         if path.hasSuffix("/auth/me"), mode == "pin" { Self.meMode = "ok" }
-        if path.contains("sign-in-location") { Self.requestHeaders.append(request.value(forHTTPHeaderField: "Authorization") ?? "") }
+        if path.contains("sign-in-location") || path.hasSuffix("/kiosk/punch") { Self.requestHeaders.append(request.value(forHTTPHeaderField: "Authorization") ?? "") }
         Self.lock.unlock()
         if path.hasSuffix("/auth/login") {
             finish(status: 200, body: Self.user(id: b ? 2 : 1, token: b ? "token-b" : "token-a", role: "super_admin"))
@@ -237,6 +237,45 @@ final class NativeSessionBoundaryTests: XCTestCase {
         await task.value
         XCTAssertEqual(BoundaryProtocol.headers(), ["Bearer kiosk-b"])
         XCTAssertEqual(kioskStore.token, "kiosk-c")
+    }
+
+    func testKioskPunchAfterCameraDelayRejectsReplacedSession() async throws {
+        BoundaryProtocol.reset()
+        let keychain = Keychain(service: "ke.co.bethanyhouse.test.\(UUID().uuidString)")
+        let kioskStore = KioskStore(keychain: keychain)
+        defer { kioskStore.clear() }
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [BoundaryProtocol.self]
+        let kiosk = KioskAPI(baseURL: URL(string: "https://example.invalid/api")!, store: kioskStore, configuration: config)
+        kioskStore.enter("kiosk-a")
+        let context = try XCTUnwrap(kiosk.captureContext())
+        let camera = BoundaryGate(); let ready = expectation(description: "camera capture pending")
+        let task = Task { ready.fulfill(); await camera.wait(); return try await kiosk.punch(userId: 7, pin: "1234", clockIn: true, photoDataURL: "photo-a", context: context) }
+        await fulfillment(of: [ready], timeout: 2)
+        kioskStore.enter("kiosk-b")
+        await camera.open()
+        do { _ = try await task.value; XCTFail("Stale PIN/photo must not dispatch") } catch {}
+        XCTAssertTrue(BoundaryProtocol.headers().isEmpty)
+        XCTAssertEqual(kioskStore.token, "kiosk-b")
+    }
+
+    func testKioskPunchInFlightIsPinnedAndCannotExpireNewKiosk() async throws {
+        BoundaryProtocol.reset()
+        let keychain = Keychain(service: "ke.co.bethanyhouse.test.\(UUID().uuidString)")
+        let kioskStore = KioskStore(keychain: keychain)
+        defer { kioskStore.clear() }
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [BoundaryProtocol.self]
+        let kiosk = KioskAPI(baseURL: URL(string: "https://example.invalid/api")!, store: kioskStore, configuration: config)
+        kioskStore.enter("kiosk-a")
+        let context = try XCTUnwrap(kiosk.captureContext())
+        let ready = expectation(description: "kiosk punch dispatched")
+        BoundaryProtocol.hold("/api/v1/admin/kiosk/punch", started: ready)
+        let task = Task { try await kiosk.punch(userId: 7, pin: "1234", clockIn: true, photoDataURL: nil, context: context) }
+        await fulfillment(of: [ready], timeout: 2)
+        kioskStore.enter("kiosk-b")
+        BoundaryProtocol.release(status: 401, body: #"{"message":"expired"}"#)
+        do { _ = try await task.value; XCTFail("stale response must fail") } catch {}
+        XCTAssertEqual(BoundaryProtocol.headers(), ["Bearer kiosk-a"])
+        XCTAssertEqual(kioskStore.token, "kiosk-b")
     }
 
     func testCurrentPinAndStepUpStillSuspendAndRetry() async throws {

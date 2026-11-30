@@ -21,7 +21,7 @@ import kotlinx.serialization.json.JsonElement
 class KioskStore(private val store: SecureStore) {
     private val lock = Any()
     private var revision = 0L
-    internal class Binding(val token: String, val revision: Long) { override fun toString() = "KioskBinding([redacted])" }
+    class Binding internal constructor(internal val token: String, internal val revision: Long) { override fun toString() = "KioskBinding([redacted])" }
     private val _token = MutableStateFlow(store.get(TOKEN))
     val token: StateFlow<String?> = _token.asStateFlow()
 
@@ -121,7 +121,9 @@ class KioskApi(baseUrl: okhttp3.HttpUrl, device: DeviceIdentity, private val kio
         }
     }
 
-    private fun binding() = kiosk.capture() ?: throw ApiError(401, "Kiosk session ended.")
+    fun captureSession(): KioskStore.Binding? = kiosk.capture()
+    fun isCurrentSession(binding: KioskStore.Binding): Boolean = kiosk.isCurrent(binding)
+    private fun binding() = captureSession() ?: throw ApiError(401, "Kiosk session ended.")
 
     suspend fun board(): KioskBoard = KioskBoard.from(send(binding(), ApiClient.Request(ApiClient.Method.GET, "$BASE/board", background = true)).json)
 
@@ -130,8 +132,10 @@ class KioskApi(baseUrl: okhttp3.HttpUrl, device: DeviceIdentity, private val kio
      * a `data:image/jpeg;base64,…` URL (the server keeps JPEGs up to 450 KB).
      * Returns the server's message ("Amina clocked in at 08:02.").
      */
-    suspend fun punch(userId: Int, pin: String, clockIn: Boolean, photoDataUrl: String?): String {
-        val session = binding()
+    suspend fun punch(userId: Int, pin: String, clockIn: Boolean, photoDataUrl: String?): String =
+        punch(binding(), userId, pin, clockIn, photoDataUrl)
+
+    suspend fun punch(session: KioskStore.Binding, userId: Int, pin: String, clockIn: Boolean, photoDataUrl: String?): String {
         val r = send(session, ApiClient.Request(ApiClient.Method.POST, "$BASE/punch", body = ApiClient.Body.Json(jsonOf(
             "user_id" to userId,
             "pin" to pin,
