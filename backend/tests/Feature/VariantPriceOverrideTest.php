@@ -357,6 +357,44 @@ class VariantPriceOverrideTest extends TestCase
         $this->assertStringNotContainsString('cost_price', $response->getContent());
     }
 
+    public function test_public_chained_currency_uses_stored_variant_rows_just_like_checkout(): void
+    {
+        // The parent has USD 120 but this inherited variant only has its KES
+        // row. ZAR is priced from USD; the displayed synthetic USD row must
+        // never become the anchor, because checkout cannot see that row.
+        DB::table('product_prices')->where('product_variant_id', $this->variant->id)->where('currency_code', 'USD')->delete();
+        $usd = ProductPrice::where('product_id', $this->product->id)->whereNull('product_variant_id')->where('currency_code', 'USD')->firstOrFail();
+        $usd->regular_price = 120; $usd->save();
+        DB::table('countries')->updateOrInsert(['code' => 'ZA'], ['name' => 'South Africa', 'default_currency_code' => 'ZAR', 'is_active' => true]);
+        $this->product->update(['status' => 'active', 'published_at' => now()->subDay(), 'product_type' => 'variable']);
+        ProductTranslation::create(['product_id' => $this->product->id, 'language_code' => 'en', 'name' => 'Inherited variant']);
+        Promotion::create(['name' => 'Product promotion', 'type' => 'product_discount', 'discount_type' => 'percentage',
+            'discount_value' => 10, 'is_active' => true, 'starts_at' => now()->subDay(), 'ends_at' => now()->addDay(),
+            'conditions' => ['product_ids' => [$this->product->id]]]);
+
+        $response = $this->getJson("/api/v1/products/{$this->product->id}/variants?currency=ZAR")->assertOk();
+        $variant = collect($response->json('data'))->firstWhere('id', $this->variant->id);
+        $usdDisplay = collect($variant['prices'])->firstWhere('currency_code', 'USD');
+        $zarDisplay = collect($variant['prices'])->firstWhere('currency_code', 'ZAR');
+        $this->assertEquals(120, (float) $usdDisplay['regular_price']);
+        $this->assertEquals(2000, (float) $zarDisplay['regular_price']);
+        $this->assertEquals(1800, (float) $zarDisplay['effective_price']);
+        $this->assertStringNotContainsString('cost_price', $response->getContent());
+        $this->assertNull($this->price($this->variant->id, 'USD'));
+        $this->assertNull($this->price($this->variant->id, 'ZAR'));
+
+        $response = $this->postJson('/api/v1/storefront/orders', [
+            'customer' => ['first_name' => 'Jane', 'last_name' => 'Mwangi', 'phone' => '+254712345678'],
+            'delivery' => ['method' => 'delivery', 'address' => 'Cape Town', 'city' => 'Cape Town'],
+            'payment_method' => 'card', 'country_code' => 'ZA',
+            'items' => [['slug' => $this->product->slug, 'variant_id' => $this->variant->id, 'quantity' => 1]],
+        ])->assertStatus(201)->assertJsonPath('order.currency_code', 'ZAR');
+        $order = Order::where('order_number', $response->json('order.order_number'))->firstOrFail();
+        $this->assertEquals(2000, (float) $order->subtotal);
+        $this->assertEquals(200, (float) $order->discount_amount);
+        $this->assertEquals(1800, (float) $order->total_amount);
+    }
+
     public function test_cost_blind_approval_presentation_does_not_reveal_cost_percentage(): void
     {
         $this->set($this->admin, ['mode' => 'custom', 'kes_price' => 13000])->assertOk();
