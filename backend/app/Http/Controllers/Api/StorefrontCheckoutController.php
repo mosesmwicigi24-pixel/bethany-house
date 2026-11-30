@@ -155,6 +155,16 @@ class StorefrontCheckoutController extends Controller
                         'message' => "The selected option is no longer available for '{$item['slug']}'",
                     ], 422);
                 }
+            } elseif ($product->product_type === 'variable') {
+                // A parent price is not a substitute for the selected size,
+                // colour or design: each option can have its own approved
+                // price. Old carts must ask the customer to choose again.
+                $hasOptions = $product->variants()->where('is_active', true)->exists();
+                return response()->json([
+                    'message' => $hasOptions
+                        ? "Choose an available option for '{$item['slug']}' before checking out."
+                        : "No options are currently available for '{$item['slug']}'.",
+                ], 422);
             }
 
             $priceRows = $variant ? $variant->prices : $product->prices;

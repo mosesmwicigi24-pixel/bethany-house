@@ -12,6 +12,7 @@ use App\Models\ProductTranslation;
 use App\Mail\StorefrontOrderReceiptMail;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
@@ -297,6 +298,93 @@ class StorefrontGuestCheckoutTest extends TestCase
             'items' => [['slug' => $product->slug, 'variant_id' => 999999, 'quantity' => 1]],
         ]));
         $res->assertStatus(422);
+    }
+
+    public function test_variable_product_requires_an_available_option_before_any_order_or_customer_is_created(): void
+    {
+        $product = $this->makeProduct(['product_type' => 'variable'], ['KES' => 5000]);
+        $variant = ProductVariant::create([
+            'product_id' => $product->id, 'sku' => $product->sku . '-RED',
+            'variant_name' => 'Red', 'attributes' => ['Colour' => 'Red'], 'is_active' => true,
+        ]);
+        $customerCount = DB::table('customers')->count();
+        foreach ([[], ['variant_id' => null]] as $selection) {
+            $response = $this->postJson('/api/v1/storefront/orders', $this->payload($product, [
+                'items' => [array_merge(['slug' => $product->slug, 'quantity' => 1], $selection)],
+            ]));
+            $response->assertStatus(422);
+            $this->assertStringContainsString('Choose an available option', $response->json('message'));
+            $this->assertSame(0, Order::count());
+            $this->assertSame($customerCount, DB::table('customers')->count());
+        }
+
+        $variant->update(['is_active' => false]);
+        $response = $this->postJson('/api/v1/storefront/orders', $this->payload($product));
+        $response->assertStatus(422);
+        $this->assertStringContainsString('No options are currently available', $response->json('message'));
+        $this->assertSame(0, Order::count());
+        $this->assertSame($customerCount, DB::table('customers')->count());
+    }
+
+    public function test_inactive_or_other_products_variant_is_rejected(): void
+    {
+        $product = $this->makeProduct(['product_type' => 'variable'], ['KES' => 5000]);
+        $other = $this->makeProduct(['product_type' => 'variable'], ['KES' => 8000]);
+        $inactive = ProductVariant::create([
+            'product_id' => $product->id, 'sku' => $product->sku . '-OLD',
+            'variant_name' => 'Old', 'attributes' => [], 'is_active' => false,
+        ]);
+        $foreign = ProductVariant::create([
+            'product_id' => $other->id, 'sku' => $other->sku . '-ACTIVE',
+            'variant_name' => 'Other', 'attributes' => [], 'is_active' => true,
+        ]);
+        foreach ([$inactive->id, $foreign->id] as $variantId) {
+            $this->postJson('/api/v1/storefront/orders', $this->payload($product, [
+                'items' => [['slug' => $product->slug, 'variant_id' => $variantId, 'quantity' => 1]],
+            ]))->assertStatus(422);
+        }
+        $this->assertSame(0, Order::count());
+    }
+
+    public function test_selected_custom_variant_is_charged_in_the_customer_currency(): void
+    {
+        $product = $this->makeProduct(['product_type' => 'variable'], ['KES' => 5000, 'USD' => 50]);
+        $variant = ProductVariant::create([
+            'product_id' => $product->id, 'sku' => $product->sku . '-BLUE',
+            'variant_name' => 'Blue', 'attributes' => ['Colour' => 'Blue'], 'is_active' => true,
+        ]);
+        foreach (['KES' => 7500, 'USD' => 75] as $currency => $amount) {
+            // Build the stored result of an approved override without going
+            // through the legacy model writer, which protects custom prices.
+            DB::table('product_prices')->insert(['product_id' => $product->id, 'product_variant_id' => $variant->id,
+                'currency_code' => $currency, 'regular_price' => $amount, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        DB::table('product_variants')->where('id', $variant->id)->update(['price_override_mode' => 'custom']);
+        foreach ([['KE', 'KES', 7500], ['US', 'USD', 75]] as [$country, $currency, $expected]) {
+            $response = $this->postJson('/api/v1/storefront/orders', $this->payload($product, [
+                'country_code' => $country,
+                'items' => [['slug' => $product->slug, 'variant_id' => $variant->id, 'quantity' => 1]],
+            ]));
+            $response->assertCreated()->assertJsonPath('order.currency_code', $currency);
+            $order = Order::where('order_number', $response->json('order.order_number'))->firstOrFail();
+            $item = OrderItem::where('order_id', $order->id)->firstOrFail();
+            $this->assertSame($variant->id, $item->product_variant_id);
+            $this->assertEquals($expected, (float) $item->unit_price);
+            $this->assertEquals($expected, (float) $order->total_amount);
+        }
+    }
+
+    public function test_legacy_simple_and_made_to_order_products_can_still_checkout_without_variant(): void
+    {
+        foreach (['simple', 'made_to_order'] as $type) {
+            $product = $this->makeProduct(['product_type' => $type], ['KES' => 1500]);
+            $response = $this->postJson('/api/v1/storefront/orders', $this->payload($product));
+            $response->assertCreated();
+            $order = Order::where('order_number', $response->json('order.order_number'))->firstOrFail();
+            $item = OrderItem::where('order_id', $order->id)->firstOrFail();
+            $this->assertNull($item->product_variant_id);
+            $this->assertEquals(1500, (float) $item->unit_price);
+        }
     }
 
     public function test_unpublished_products_are_refused(): void
