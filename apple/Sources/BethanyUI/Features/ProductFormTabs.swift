@@ -198,6 +198,7 @@ struct ProductVariantsTab: View {
 
     private var canEdit: Bool { env.session.can("products.edit") }
     private var canCost: Bool { env.session.can("products.view_cost") }
+    private var canEditCost: Bool { canCost && env.session.can("products.edit_cost") }
 
     var body: some View {
         SectionCard("Variants") {
@@ -206,7 +207,7 @@ struct ProductVariantsTab: View {
             ForEach(rows) { v in
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack { Text(v.str("variant_name") ?? "").font(Theme.Font.body); if v["is_default"]?.bool == true { StatusBadge("default", tone: .info) }; if v["is_active"]?.bool == false { StatusBadge("inactive", tone: .neutral) } }
+                        HStack { Text(v.str("variant_name") ?? "").font(Theme.Font.body); if v["is_default"]?.bool == true { StatusBadge("default", tone: .info) }; if v["price_override_mode"]?.string == "custom" { StatusBadge("custom price", tone: .info) }; if v["is_active"]?.bool == false { StatusBadge("inactive", tone: .neutral) } }
                         Text("\(v.str("sku") ?? "") · \(jpairs(v["attributes"]).map { "\($0.key): \($0.value.string ?? "")" }.joined(separator: ", "))").font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
                         Text(jrows(v["prices"]).map { p in "\(fmtMoney(p["regular_price"], currency: p.str("currency_code") ?? "")) " + (p["sale_price"].flatMap { $0.isNull ? nil : "(sale \(fmtMoney($0, currency: p.str("currency_code") ?? "")))" } ?? "") }.joined(separator: " · ")).font(Theme.Font.caption)
                         if canCost, let kes = jrows(v["prices"]).first(where: { $0.str("currency_code") == "KES" }), let c = kes["cost_price"], !c.isNull { Text("Cost \(fmtMoney(c, currency: "KES"))").font(Theme.Font.caption).foregroundStyle(Theme.textTertiary) }
@@ -224,9 +225,9 @@ struct ProductVariantsTab: View {
                 HStack { Button("Add variant") { adding = true }; Button("Generate from attributes") { generating = true } }.font(Theme.Font.secondary)
             }
         }
-        .sheet(isPresented: $adding) { ProductVariantSheet(productId: productId, existing: nil, currencies: priceCurrencies, canCost: canCost) { adding = false; reload() } }
-        .sheet(item: $editing) { e in ProductVariantSheet(productId: productId, existing: e.json, currencies: priceCurrencies, canCost: canCost) { editing = nil; reload() } }
-        .sheet(isPresented: $generating) { VariantGeneratorSheet(productId: productId, productSku: product["sku"]?.string ?? "SKU", currencies: priceCurrencies, canCost: canCost) { generating = false; reload() } }
+        .sheet(isPresented: $adding) { ProductVariantSheet(productId: productId, existing: nil, productPrices: product["prices"]?.array ?? [], currencies: priceCurrencies, canCost: canEditCost) { adding = false; reload() } }
+        .sheet(item: $editing) { e in ProductVariantSheet(productId: productId, existing: e.json, productPrices: product["prices"]?.array ?? [], currencies: priceCurrencies, canCost: canEditCost) { editing = nil; reload() } }
+        .sheet(isPresented: $generating) { VariantGeneratorSheet(productId: productId, productSku: product["sku"]?.string ?? "SKU", productPrices: product["prices"]?.array ?? [], currencies: priceCurrencies, canCost: canEditCost) { generating = false; reload() } }
     }
 
     private var priceCurrencies: [String] {
@@ -256,6 +257,7 @@ struct ProductVariantSheet: View {
     @Environment(AppEnvironment.self) private var env
     let productId: Int
     let existing: JSONValue?
+    let productPrices: [JSONValue]
     let currencies: [String]
     let canCost: Bool
     let done: () -> Void
@@ -267,11 +269,16 @@ struct ProductVariantSheet: View {
     @State private var isDefault = false
     @State private var isActive = true
     @State private var prices: [VariantPrice] = []
+    @State private var priceMode = "inherit"
+    @State private var initialPriceMode = "inherit"
+    @State private var overrideKes = ""
+    @State private var initialOverrideKes = ""
+    @State private var clearSale = false
     @State private var error: APIError?
     @State private var busy = false
 
     var body: some View {
-        BHFormSheet(existing == nil ? "New variant" : "Edit variant", primary: existing == nil ? "Create" : "Save", busy: busy, disabled: sku.isEmpty || (!autoName && name.isEmpty), action: save) {
+        BHFormSheet(existing == nil ? "New variant" : "Edit variant", primary: existing == nil ? "Create" : "Save", busy: busy, disabled: sku.isEmpty || (!autoName && name.isEmpty) || invalidOverride, action: save) {
             FieldBox("SKU *", error: error?.errors["sku"]?.first) { TextField("", text: $sku).textFieldStyle(.roundedBorder) }
             if existing == nil { Toggle("Compose the name from product + attributes (server)", isOn: $autoName).font(Theme.Font.secondary) }
             if !autoName || existing != nil { FieldBox("Variant name", error: error?.errors["variant_name"]?.first) { TextField("", text: $name).textFieldStyle(.roundedBorder) } }
@@ -285,20 +292,62 @@ struct ProductVariantSheet: View {
             }
             Button { attrs.append(("", "")) } label: { Label("Add attribute", systemImage: "plus") }.font(Theme.Font.secondary)
             HStack { FieldBox("Weight (kg)") { DecimalField("", text: $weight) }; Toggle("Default", isOn: $isDefault); Toggle("Active", isOn: $isActive) }.font(Theme.Font.secondary)
-            Text("Prices").font(Theme.Font.secondary.weight(.semibold))
-            ForEach($prices) { $p in
-                HStack {
-                    Text(p.currency).frame(width: 44, alignment: .leading)
-                    DecimalField("Regular", text: $p.regular); DecimalField("Sale", text: $p.sale)
-                    if canCost && p.currency == "KES" { DecimalField("Cost", text: $p.cost) }
+            Text("Selling price").font(Theme.Font.secondary.weight(.semibold))
+            if hasProductKesPrice {
+                if existing == nil {
+                    Text("This variant uses the product price. After creating it, edit the variant to set its own price.").font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
+                } else {
+                    Picker("Price source", selection: $priceMode) {
+                        Text("Product price").tag("inherit")
+                        Text("Custom price").tag("custom")
+                    }.pickerStyle(.segmented)
+                    if priceMode == "custom" {
+                        FieldBox("Custom price (KES)") { DecimalField("KES", text: $overrideKes) }
+                        Text("Saving recalculates this variant's prices in all currencies using the current customer rates.").font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
+                        if hasSale && overrideChanged {
+                            Toggle("Remove this variant's existing sale when the price change is applied", isOn: $clearSale).font(Theme.Font.caption)
+                        }
+                    } else {
+                        Text("This variant follows the product's price and sale. Choose Custom price to enter a different amount.").font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
+                    }
+                    Text("If approval is required, current prices remain in effect until approved.").font(Theme.Font.caption).foregroundStyle(Theme.textTertiary)
                 }
-                .font(Theme.Font.secondary)
+                if canCost, let i = prices.firstIndex(where: { $0.currency == "KES" }) {
+                    FieldBox("Cost (KES)") { DecimalField("Cost", text: $prices[i].cost) }
+                }
+            } else {
+                Text("Add a KES price to the product to enable a custom variant override.").font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
+                if existing != nil {
+                    Text(prices.filter { !$0.regular.isEmpty }.map { "\($0.currency) \($0.regular)" }.joined(separator: " · ")).font(Theme.Font.caption)
+                    if canCost, let i = prices.firstIndex(where: { $0.currency == "KES" }) {
+                        FieldBox("Cost (KES)") { DecimalField("Cost", text: $prices[i].cost) }
+                    }
+                } else {
+                    ForEach($prices) { $p in
+                        HStack {
+                            Text(p.currency).frame(width: 44, alignment: .leading)
+                            DecimalField("Regular", text: $p.regular); DecimalField("Sale", text: $p.sale)
+                            if canCost && p.currency == "KES" { DecimalField("Cost", text: $p.cost) }
+                        }.font(Theme.Font.secondary)
+                    }
+                }
             }
-            if existing != nil { Text("Price and cost changes are proposals (Phase 3C): the live price stays until signed when the change is past your band.").font(Theme.Font.caption).foregroundStyle(Theme.textTertiary) }
-            if let e = error, e.errors.isEmpty { Text(e.message).font(Theme.Font.secondary).foregroundStyle(Theme.Palette.danger) }
+            if let e = error {
+                if e.errors.isEmpty {
+                    Text(e.message).font(Theme.Font.secondary).foregroundStyle(Theme.Palette.danger)
+                } else {
+                    let messages = VariantPriceGuidance.unshownErrors(e.errors)
+                    ForEach(Array(messages.enumerated()), id: \.offset) { _, message in
+                        Text(message).font(Theme.Font.secondary).foregroundStyle(Theme.Palette.danger)
+                    }
+                }
+            }
         }
         .onAppear {
-            prices = currencies.map { VariantPrice(currency: $0) }
+            prices = currencies.map { currency in
+                let p = productPrices.first { $0["currency_code"]?.string == currency }
+                return VariantPrice(currency: currency, regular: p?["regular_price"]?.string ?? "", sale: p?["sale_price"].flatMap { $0.isNull ? nil : $0.string } ?? "")
+            }
             guard let v = existing else { return }
             sku = v["sku"]?.string ?? ""; name = v["variant_name"]?.string ?? ""; autoName = false
             attrs = jpairs(v["attributes"]).map { ($0.key, $0.value.string ?? "") }
@@ -308,13 +357,41 @@ struct ProductVariantSheet: View {
                     prices[i].regular = p["regular_price"]?.string ?? ""; prices[i].sale = p["sale_price"].flatMap { $0.isNull ? nil : $0.string } ?? ""; prices[i].cost = p["cost_price"].flatMap { $0.isNull ? nil : $0.string } ?? ""
                 }
             }
+            priceMode = v["price_override_mode"]?.string == "custom" ? "custom" : "inherit"
+            initialPriceMode = priceMode
+            overrideKes = prices.first(where: { $0.currency == "KES" })?.regular ?? ""
+            initialOverrideKes = overrideKes
         }
+    }
+
+    private var hasProductKesPrice: Bool {
+        productPrices.contains { $0["currency_code"]?.string == "KES" && (Double($0["regular_price"]?.string ?? "") ?? 0) > 0 }
+    }
+    private var hasSale: Bool {
+        VariantPriceGuidance.hasSale(variantPrices: existing?["prices"]?.array ?? [], productPrices: productPrices)
+    }
+    private var overrideChanged: Bool {
+        priceMode != initialPriceMode || (priceMode == "custom" && overrideKes.trimmingCharacters(in: .whitespaces) != initialOverrideKes.trimmingCharacters(in: .whitespaces))
+    }
+    private var invalidOverride: Bool {
+        guard existing != nil, hasProductKesPrice, overrideChanged, priceMode == "custom" else { return false }
+        guard let amount = Double(overrideKes.trimmingCharacters(in: .whitespaces)), amount.isFinite, amount > 0 else { return true }
+        return hasSale && !clearSale
     }
 
     private func save() async {
         busy = true; defer { busy = false }
         error = nil
         var body: [String: JSONValue] = ["sku": .string(sku), "is_default": .bool(isDefault), "is_active": .bool(isActive), "prices": variantPricesJSON(prices, canCost: canCost)]
+        if existing != nil && hasProductKesPrice && overrideChanged {
+            if priceMode == "inherit" {
+                body["price_override"] = .object(["mode": .string("inherit")])
+            } else if let amount = jnum(overrideKes) {
+                var override: [String: JSONValue] = ["mode": .string("custom"), "kes_price": amount]
+                if clearSale { override["clear_sale"] = .bool(true) }
+                body["price_override"] = .object(override)
+            }
+        }
         body["attributes"] = .object(Dictionary(uniqueKeysWithValues: attrs.filter { !$0.0.isEmpty }.map { ($0.0, JSONValue.string($0.1)) }))
         body.put("weight", jnum(weight))
         if existing == nil && autoName { body["auto_name"] = .bool(true) } else { body.put("variant_name", jstr(name)) }
@@ -335,6 +412,7 @@ struct VariantGeneratorSheet: View {
     @Environment(AppEnvironment.self) private var env
     let productId: Int
     let productSku: String
+    let productPrices: [JSONValue]
     let currencies: [String]
     let canCost: Bool
     let done: () -> Void
@@ -363,8 +441,15 @@ struct VariantGeneratorSheet: View {
                 ForEach($combos) { $c in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack { Text(c.attrs.map { "\($0.0): \($0.1)" }.joined(separator: " · ")).font(Theme.Font.secondary.weight(.semibold)); Spacer(); TextField("SKU", text: $c.sku).textFieldStyle(.roundedBorder).frame(width: 160) }
-                        ForEach($c.prices) { $p in
-                            HStack { Text(p.currency).frame(width: 44, alignment: .leading); DecimalField("Regular", text: $p.regular); DecimalField("Sale", text: $p.sale); if canCost && p.currency == "KES" { DecimalField("Cost", text: $p.cost) } }.font(Theme.Font.secondary)
+                        if hasProductKesPrice {
+                            Text("Uses the product price in all currencies. Edit the variant after creation to set a custom price.").font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
+                            if canCost, let i = c.prices.firstIndex(where: { $0.currency == "KES" }) {
+                                FieldBox("Cost (KES)") { DecimalField("Cost", text: $c.prices[i].cost) }
+                            }
+                        } else {
+                            ForEach($c.prices) { $p in
+                                HStack { Text(p.currency).frame(width: 44, alignment: .leading); DecimalField("Regular", text: $p.regular); DecimalField("Sale", text: $p.sale); if canCost && p.currency == "KES" { DecimalField("Cost", text: $p.cost) } }.font(Theme.Font.secondary)
+                            }
                         }
                     }
                     Divider()
@@ -380,9 +465,16 @@ struct VariantGeneratorSheet: View {
         for (name, values) in cleaned { result = result.flatMap { prefix in values.map { prefix + [(name, $0)] } } }
         combos = result.map { attrs in
             let suffix = attrs.map { $0.1.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(4) }.joined(separator: "-")
-            return Combo(sku: "\(productSku)-\(suffix)", attrs: attrs, prices: currencies.map { VariantPrice(currency: $0) })
+            return Combo(sku: "\(productSku)-\(suffix)", attrs: attrs, prices: currencies.map { currency in
+                let p = productPrices.first { $0["currency_code"]?.string == currency }
+                return VariantPrice(currency: currency, regular: p?["regular_price"]?.string ?? "", sale: p?["sale_price"].flatMap { $0.isNull ? nil : $0.string } ?? "")
+            })
         }
         step = 1
+    }
+
+    private var hasProductKesPrice: Bool {
+        productPrices.contains { $0["currency_code"]?.string == "KES" && (Double($0["regular_price"]?.string ?? "") ?? 0) > 0 }
     }
 
     private func create() async {

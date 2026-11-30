@@ -1,0 +1,245 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\ApprovalRequest;
+use App\Models\ChangeProposal;
+use App\Models\Product;
+use App\Models\ProductPrice;
+use App\Models\ProductVariant;
+use App\Models\User;
+use App\Services\CurrencyPricing;
+use App\Support\ReportingCurrency;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
+use Laravel\Sanctum\Sanctum;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+class VariantPriceOverrideTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $owner;
+    private User $admin;
+    private User $finance;
+    private Product $product;
+    private ProductVariant $variant;
+    private ProductVariant $sibling;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Notification::fake();
+        Artisan::call('permission:sync');
+        DB::table('currencies')->update(['is_active' => false]);
+        foreach ([['KES',1,1,true,null], ['USD',0.01,128,false,null], ['ZMW',0.14,6.5,false,null], ['ZAR',0.20,7,false,'USD']] as [$code,$rate,$reporting,$base,$from]) {
+            DB::table('currencies')->updateOrInsert(['code' => $code], ['name' => $code, 'symbol' => $code,
+                'exchange_rate' => $rate, 'reporting_rate_to_kes' => $reporting, 'is_base' => $base, 'is_active' => true, 'priced_from' => $from]);
+        }
+        CurrencyPricing::forget(); ReportingCurrency::forget();
+        $this->owner = $this->person('super_admin');
+        $this->admin = $this->person('admin');
+        $this->finance = $this->person('finance_manager');
+        $this->product = Product::factory()->create();
+        $this->row(null, 'KES', 10000, 6000);
+        $this->row(null, 'USD', 100);
+        $this->variant = $this->variant('T-OVERRIDE-A');
+        $this->sibling = $this->variant('T-OVERRIDE-B');
+        $this->row($this->variant->id, 'KES', 10000, 6000);
+        $this->row($this->variant->id, 'USD', 100);
+        $this->row($this->sibling->id, 'KES', 10000, 6400);
+        $this->row($this->sibling->id, 'USD', 100);
+    }
+
+    private function person(string $role): User
+    {
+        $user = User::factory()->create(['status' => 'active', 'user_type' => 'staff']);
+        $user->assignRole(Role::findByName($role, 'sanctum'));
+        return $user->fresh();
+    }
+    private function variant(string $sku): ProductVariant
+    {
+        return ProductVariant::create(['product_id' => $this->product->id, 'sku' => $sku, 'variant_name' => $sku, 'attributes' => [], 'is_active' => true]);
+    }
+    private function row(?int $variantId, string $code, float $regular, ?float $cost = null): ProductPrice
+    {
+        return ProductPrice::create(['product_id' => $this->product->id, 'product_variant_id' => $variantId,
+            'currency_code' => $code, 'regular_price' => $regular, 'cost_price' => $cost]);
+    }
+    private function price(int $id, string $code): ?ProductPrice
+    {
+        return ProductPrice::where('product_variant_id', $id)->where('currency_code', $code)->first();
+    }
+    private function set(User $user, array $override)
+    {
+        Sanctum::actingAs($user);
+        return $this->putJson("/api/v1/admin/products/{$this->product->id}/variants/{$this->variant->id}", ['price_override' => $override]);
+    }
+
+    public function test_custom_kes_price_updates_all_customer_currencies_and_survives_parent_changes(): void
+    {
+        $this->set($this->owner, ['mode' => 'custom', 'kes_price' => 10500])->assertOk()
+            ->assertJsonPath('variant.price_override_mode', 'custom');
+        $this->assertEquals(10500, (float) $this->price($this->variant->id, 'KES')->regular_price);
+        $this->assertEquals(105, (float) $this->price($this->variant->id, 'USD')->regular_price);
+        $this->assertEquals(1470, (float) $this->price($this->variant->id, 'ZMW')->regular_price);
+        $this->assertEquals(2100, (float) $this->price($this->variant->id, 'ZAR')->regular_price);
+        $this->assertEquals(6000, (float) $this->price($this->variant->id, 'KES')->cost_price);
+        $this->assertEquals(105, CurrencyPricing::catalogue($this->product->id, $this->variant->id, 'USD')['effective_price']);
+        $master = ProductPrice::where('product_id', $this->product->id)->whereNull('product_variant_id')->where('currency_code', 'KES')->firstOrFail();
+        $master->regular_price = 11000; $master->save();
+        $this->assertEquals(10500, (float) $this->price($this->variant->id, 'KES')->fresh()->regular_price);
+        $this->assertEquals(11000, (float) $this->price($this->sibling->id, 'KES')->fresh()->regular_price);
+        Artisan::call('prices:align-variants', ['--apply' => true, '--actor' => $this->owner->id]);
+        $this->assertEquals(10500, (float) $this->price($this->variant->id, 'KES')->fresh()->regular_price);
+    }
+
+    public function test_pending_custom_price_does_not_change_any_live_currency_until_approved(): void
+    {
+        $this->set($this->admin, ['mode' => 'custom', 'kes_price' => 13000])->assertOk();
+        $this->assertSame('inherit', $this->variant->fresh()->price_override_mode);
+        $this->assertEquals(10000, (float) $this->price($this->variant->id, 'KES')->regular_price);
+        $this->assertEquals(100, (float) $this->price($this->variant->id, 'USD')->regular_price);
+        $p = ChangeProposal::where('event', 'variant_price_override')->latest('id')->firstOrFail();
+        $request = ApprovalRequest::where('event', $p->event)->where('approvable_id', $p->id)->latest('version')->firstOrFail();
+        Sanctum::actingAs($this->finance);
+        $this->postJson("/api/v1/admin/approvals/{$request->id}/sign", ['approvable_id' => $request->approvable_id, 'version' => $request->version])->assertOk();
+        $this->assertSame('custom', $this->variant->fresh()->price_override_mode);
+        $this->assertEquals(13000, (float) $this->price($this->variant->id, 'KES')->fresh()->regular_price);
+        $this->assertEquals(130, (float) $this->price($this->variant->id, 'USD')->fresh()->regular_price);
+    }
+
+    public function test_legacy_form_does_not_erase_custom_prices_and_reset_restores_parent(): void
+    {
+        $this->set($this->owner, ['mode' => 'custom', 'kes_price' => 10500])->assertOk();
+        Sanctum::actingAs($this->owner);
+        $this->putJson("/api/v1/admin/products/{$this->product->id}/variants/{$this->variant->id}", [
+            'variant_name' => 'Renamed', 'prices' => [['currency_code' => 'KES', 'regular_price' => 500, 'cost_price' => 6100]],
+        ])->assertOk();
+        $this->assertEquals(10500, (float) $this->price($this->variant->id, 'KES')->fresh()->regular_price);
+        $this->assertEquals(6100, (float) $this->price($this->variant->id, 'KES')->fresh()->cost_price);
+        $this->set($this->owner, ['mode' => 'inherit'])->assertOk();
+        $this->assertSame('inherit', $this->variant->fresh()->price_override_mode);
+        $this->assertEquals(10000, (float) $this->price($this->variant->id, 'KES')->fresh()->regular_price);
+        $this->assertEquals(100, (float) $this->price($this->variant->id, 'USD')->fresh()->regular_price);
+        $this->assertEquals(6100, (float) $this->price($this->variant->id, 'KES')->fresh()->cost_price);
+    }
+
+    public function test_pending_proposal_is_stale_if_parent_or_exchange_rate_changes(): void
+    {
+        $this->set($this->admin, ['mode' => 'custom', 'kes_price' => 13000])->assertOk();
+        $p = ChangeProposal::where('event', 'variant_price_override')->latest('id')->firstOrFail();
+        $request = ApprovalRequest::where('event', $p->event)->where('approvable_id', $p->id)->latest('version')->firstOrFail();
+        DB::table('currencies')->where('code', 'USD')->update(['exchange_rate' => 0.02]);
+        CurrencyPricing::forget();
+        Sanctum::actingAs($this->finance);
+        $this->postJson("/api/v1/admin/approvals/{$request->id}/sign", ['approvable_id' => $request->approvable_id, 'version' => $request->version])->assertStatus(422)->assertJsonPath('code', 'APPROVAL_STALE');
+        $this->assertSame('inherit', $this->variant->fresh()->price_override_mode);
+        $this->assertEquals(10000, (float) $this->price($this->variant->id, 'KES')->regular_price);
+        $this->assertEquals(100, (float) $this->price($this->variant->id, 'USD')->regular_price);
+    }
+
+    public function test_legacy_product_price_model_cannot_overwrite_an_approved_custom_price(): void
+    {
+        $this->set($this->owner, ['mode' => 'custom', 'kes_price' => 10500])->assertOk();
+        $own = $this->price($this->variant->id, 'KES');
+        $own->regular_price = 1; $own->cost_price = 6200; $own->save();
+        $this->assertEquals(10500, (float) $own->fresh()->regular_price);
+        $this->assertEquals(6200, (float) $own->fresh()->cost_price);
+    }
+
+    public function test_legacy_missing_parent_currency_cannot_create_an_unapproved_direct_price(): void
+    {
+        // The product has no ZMW direct row. The legacy payload must not
+        // bypass the variant-wide approval by creating a direct ZMW quote.
+        Sanctum::actingAs($this->owner);
+        $this->putJson("/api/v1/admin/products/{$this->product->id}/variants/{$this->variant->id}", [
+            'prices' => [['currency_code' => 'ZMW', 'regular_price' => 0.01]],
+        ])->assertOk();
+        $this->assertNull($this->price($this->variant->id, 'ZMW'));
+        $this->assertEquals(1400, CurrencyPricing::catalogue($this->product->id, $this->variant->id, 'ZMW')['effective_price']);
+
+        $this->postJson("/api/v1/admin/products/{$this->product->id}/variants", [
+            'sku' => 'T-OVERRIDE-NEW', 'variant_name' => 'New variant',
+            'prices' => [['currency_code' => 'ZMW', 'regular_price' => 0.01]],
+        ])->assertStatus(201);
+        $created = ProductVariant::where('sku', 'T-OVERRIDE-NEW')->firstOrFail();
+        $this->assertEquals(0, (float) $this->price($created->id, 'ZMW')->regular_price);
+        $this->assertEquals(1400, CurrencyPricing::catalogue($this->product->id, $created->id, 'ZMW')['effective_price']);
+    }
+
+    public function test_missing_rate_and_unacknowledged_sale_refuse_without_partial_change(): void
+    {
+        DB::table('currencies')->where('code', 'ZMW')->update(['exchange_rate' => 1]); CurrencyPricing::forget();
+        $this->set($this->owner, ['mode' => 'custom', 'kes_price' => 10500])->assertStatus(422);
+        $this->assertSame('inherit', $this->variant->fresh()->price_override_mode);
+        $this->assertEquals(10000, (float) $this->price($this->variant->id, 'KES')->regular_price);
+        DB::table('currencies')->where('code', 'ZMW')->update(['exchange_rate' => 0.14]); CurrencyPricing::forget();
+        $master = ProductPrice::where('product_id', $this->product->id)->whereNull('product_variant_id')->where('currency_code','KES')->firstOrFail();
+        Sanctum::actingAs($this->owner); $master->sale_price = 9600; $master->save();
+        $this->set($this->owner, ['mode' => 'custom', 'kes_price' => 10500])->assertStatus(422);
+        $this->assertEquals(9600, (float) $this->price($this->variant->id, 'KES')->fresh()->sale_price);
+        $this->set($this->owner, ['mode' => 'custom', 'kes_price' => 10500, 'clear_sale' => true])->assertOk();
+        $this->assertNull($this->price($this->variant->id, 'KES')->fresh()->sale_price);
+        $this->assertEquals(9600, (float) $master->fresh()->sale_price);
+    }
+
+    public function test_converted_currency_overflow_is_rejected_without_partial_change(): void
+    {
+        DB::table('currencies')->where('code', 'ZMW')->update(['exchange_rate' => 100000]);
+        CurrencyPricing::forget();
+        $this->set($this->owner, ['mode' => 'custom', 'kes_price' => 110000])->assertStatus(422);
+        $this->assertSame('inherit', $this->variant->fresh()->price_override_mode);
+        $this->assertEquals(10000, (float) $this->price($this->variant->id, 'KES')->regular_price);
+        $this->assertEquals(100, (float) $this->price($this->variant->id, 'USD')->regular_price);
+        $this->assertNull($this->price($this->variant->id, 'ZMW'));
+    }
+
+    public function test_parent_change_then_variant_change_cannot_split_the_direct_band(): void
+    {
+        Sanctum::actingAs($this->admin);
+        $this->putJson("/api/v1/admin/products/{$this->product->id}", [
+            'prices' => [['currency_code' => 'KES', 'regular_price' => 11000], ['currency_code' => 'USD', 'regular_price' => 110]],
+        ])->assertOk();
+        $this->assertEquals(11000, (float) $this->price($this->variant->id, 'KES')->fresh()->regular_price);
+        $this->assertEquals(110, (float) $this->price($this->variant->id, 'USD')->fresh()->regular_price);
+        $this->set($this->admin, ['mode' => 'custom', 'kes_price' => 12100])->assertOk();
+        $this->assertSame('inherit', $this->variant->fresh()->price_override_mode);
+        $proposal = ChangeProposal::where('event', 'variant_price_override')->latest('id')->firstOrFail();
+        $this->assertSame(ChangeProposal::PENDING, $proposal->status);
+    }
+
+    public function test_unknown_override_mode_is_rejected_by_postgres(): void
+    {
+        if (DB::getDriverName() !== 'pgsql') $this->markTestSkipped('PostgreSQL check constraint');
+        $this->expectException(\Illuminate\Database\QueryException::class);
+        DB::table('product_variants')->where('id', $this->variant->id)->update(['price_override_mode' => 'mystery']);
+    }
+
+    public function test_duplicate_product_currency_is_refused_without_repricing(): void
+    {
+        // PostgreSQL's nullable composite unique key can admit two parent
+        // rows. Never guess which one an approval intended.
+        DB::table('product_prices')->insert(['product_id' => $this->product->id, 'product_variant_id' => null,
+            'currency_code' => 'KES', 'regular_price' => 12000, 'created_at' => now(), 'updated_at' => now()]);
+        $this->set($this->owner, ['mode' => 'custom', 'kes_price' => 10500])->assertStatus(422);
+        $this->assertSame('inherit', $this->variant->fresh()->price_override_mode);
+        $this->assertEquals(10000, (float) $this->price($this->variant->id, 'KES')->regular_price);
+    }
+
+    public function test_cost_blind_approval_presentation_does_not_reveal_cost_percentage(): void
+    {
+        $this->set($this->admin, ['mode' => 'custom', 'kes_price' => 13000])->assertOk();
+        $p = ChangeProposal::where('event', 'variant_price_override')->latest('id')->firstOrFail();
+        $request = ApprovalRequest::where('event', $p->event)->where('approvable_id', $p->id)->latest('version')->firstOrFail();
+        $blind = $this->person('outlet_manager');
+        $presented = app(\App\Services\Approvals\ApprovalEngine::class)->present($request, $blind);
+        $this->assertNull($presented['amount']);
+        $this->assertNull($presented['amount_kes']);
+        $this->assertNull($presented['basis_kes']);
+        $this->assertStringNotContainsString('below cost', json_encode($presented['summary'], JSON_THROW_ON_ERROR));
+    }
+}

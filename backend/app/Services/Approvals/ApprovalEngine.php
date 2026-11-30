@@ -68,6 +68,7 @@ final class ApprovalEngine
             Handlers\PosRefundHandler::class,
             // Phase 3C: proposals — a guarded value changes only once signed.
             Handlers\SellingPriceChangeHandler::class,
+            Handlers\VariantPriceOverrideHandler::class,
             Handlers\ProductCostChangeHandler::class,
             Handlers\SupplierCostChangeHandler::class,
             Handlers\TaxRateChangeHandler::class,
@@ -878,6 +879,10 @@ final class ApprovalEngine
         }
         $name = fn (?User $u) => $u ? (trim("{$u->first_name} {$u->last_name}") ?: $u->email) : null;
 
+        $hideVariantCost = $r->event === 'variant_price_override'
+            && (!$viewer || !\App\Support\CostVisibility::allows($viewer));
+        $summary = $record ? $handler->summary($record, $r->payload) : null;
+
         return [
             'id'              => $r->id,
             'event'           => $r->event,
@@ -887,10 +892,10 @@ final class ApprovalEngine
             'status'          => $r->status,
             'maker'           => $r->maker ? ['id' => $r->maker->id, 'name' => $name($r->maker)] : null,
             'counterparty'    => $r->counterparty,
-            'amount'          => $r->amount === null ? null : (float) $r->amount,
+            'amount'          => $hideVariantCost || $r->amount === null ? null : (float) $r->amount,
             'currency_code'   => $r->currency_code,
-            'amount_kes'      => $r->amount_kes === null ? null : (float) $r->amount_kes,
-            'basis_kes'       => $r->basis_kes === null ? null : (float) $r->basis_kes,
+            'amount_kes'      => $hideVariantCost || $r->amount_kes === null ? null : (float) $r->amount_kes,
+            'basis_kes'       => $hideVariantCost || $r->basis_kes === null ? null : (float) $r->basis_kes,
             'value_unknown'   => $r->value_unknown,
             'bands'           => collect($r->bands)->map(function ($b) use ($r) {
                 $sig = $r->signatures->first(fn ($s) => in_array((int) $b['order'], array_map('intval', $s->covers ?? [$s->band_order]), true));
@@ -916,7 +921,7 @@ final class ApprovalEngine
             'expires_at'      => $r->expires_at?->toIso8601String(),
             'decided_at'      => $r->decided_at?->toIso8601String(),
             'created_at'      => $r->created_at?->toIso8601String(),
-            'summary'         => $record ? $handler->summary($record, $r->payload) : null,
+            'summary'         => $summary,
             'can_sign'        => $viewer ? $this->canSignNow($viewer, $r) : false,
             'can_resubmit'    => $viewer && in_array($r->status, [ApprovalRequest::REJECTED, ApprovalRequest::EXPIRED], true)
                 && (int) $r->maker_id === (int) $viewer->id

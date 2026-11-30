@@ -8,7 +8,7 @@ use App\Services\ActivityLogService;
 use Illuminate\Support\Facades\DB;
 
 /**
- * A product's variants are sold at the product's price (owner, 2026-11-26).
+ * Variants inherit product prices until an approved custom price is set.
  *
  * A variant line is priced from the variant's OWN price rows
  * (CurrencyPricing::rowsFor), and those rows were a copy taken when the
@@ -16,10 +16,9 @@ use Illuminate\Support\Facades\DB;
  * KES 13,000 on its Pricing tab left every colour and size selling at the
  * old 10,000 — at the till, in chat and on the website.
  *
- * The rule now: the product-level row is the master. For each currency, every
- * variant's row carries the product row's regular price, sale price and sale
- * window. The sale price when one is set, otherwise the regular price — the
- * same effective price everywhere.
+ * Inherited variants follow the product-level row's regular price, sale price
+ * and window. An approved custom variant is excluded; its currency prices
+ * stand until another approved custom decision or a reset to inheritance.
  *
  * COST IS NEVER TOUCHED: a variant's cost_price feeds COGS and the cost
  * bands, and stays whatever it is.
@@ -34,20 +33,33 @@ final class VariantPriceSync
     private const FOLLOWED = ['regular_price', 'sale_price', 'sale_start_date', 'sale_end_date'];
 
     /**
-     * Bring every variant's row in this currency to the product-level row.
+     * Bring inherited variants' rows in this currency to the product-level row.
      * A no-op for a variant row, a product with no variants, or rows already
      * in step. A variant with no row in the currency is given one unless
      * $createMissing is false. Returns how many variant rows were written.
      */
     public static function follow(ProductPrice $productRow, ?User $by = null, string $via = 'price_change', bool $createMissing = true): int
     {
+        // Keep the inheritance decision locked until all rows are written.
+        // Otherwise a parent save can observe "inherit", wait behind a custom
+        // approval, and then overwrite the just-approved custom amount.
+        return DB::transaction(fn () => self::followLocked($productRow, $by, $via, $createMissing));
+    }
+
+    private static function followLocked(ProductPrice $productRow, ?User $by, string $via, bool $createMissing): int
+    {
         if ($productRow->product_variant_id !== null) {
             return 0;
         }
 
+        DB::table('products')->where('id', $productRow->product_id)->lockForUpdate()->first(['id']);
+        $stored = DB::table('product_prices')->where('id', $productRow->id)->lockForUpdate()->first();
+        if (!$stored) return 0;
+
         $variantIds = DB::table('product_variants')
             ->where('product_id', $productRow->product_id)
-            ->orderBy('id')->pluck('id');
+            ->where('price_override_mode', 'inherit')
+            ->orderBy('id')->lockForUpdate()->pluck('id');
         if ($variantIds->isEmpty()) {
             return 0;
         }
@@ -55,10 +67,6 @@ final class VariantPriceSync
         $currency = (string) $productRow->currency_code;
         // Read as stored: the sale window is a timestamp, and the model's
         // date cast would drop a time of day (found live, 2026-11-28).
-        $stored = DB::table('product_prices')->where('id', $productRow->id)->first();
-        if (!$stored) {
-            return 0;
-        }
         $target   = self::figures($stored);
         $existing = DB::table('product_prices')
             ->where('product_id', $productRow->product_id)
@@ -128,6 +136,7 @@ final class VariantPriceSync
     {
         return DB::table('product_prices as p')
             ->join('product_variants as v', 'v.product_id', '=', 'p.product_id')
+            ->where('v.price_override_mode', 'inherit')
             ->join('products as pr', fn ($j) => $j->on('pr.id', '=', 'p.product_id')->whereNull('pr.deleted_at'))
             ->leftJoin('product_prices as vp', fn ($j) => $j->on('vp.product_variant_id', '=', 'v.id')
                 ->on('vp.currency_code', '=', 'p.currency_code'))

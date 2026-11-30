@@ -248,6 +248,36 @@ class GenerateOpenApi extends Command
 
     /** Hand-written contracts for what a native client needs on day one. */
     private const OPERATIONS = [
+        'PUT /api/v1/admin/products/{productId}/variants/{variantId}' => [
+            'summary' => 'Update a product variant and optionally propose a variant-wide selling price',
+            'description' => 'Omitting price_override leaves its selling-price mode untouched. A custom KES price derives all currencies using configured customer rates; inherit resets to the product prices. The live mode and prices remain unchanged while a proposal awaits approval. clear_sale acknowledges replacing a conflicting variant sale.',
+            'requestBody' => ['content' => ['application/json' => ['schema' => [
+                'type' => 'object', 'additionalProperties' => true, 'properties' => [
+                    'price_override' => ['oneOf' => [
+                        ['type' => 'object', 'required' => ['mode', 'kes_price'], 'properties' => [
+                            'mode' => ['const' => 'custom'], 'kes_price' => ['description' => 'Positive KES amount, at most 9999999999.99. Numeric strings are accepted as well as numbers.', 'oneOf' => [
+                                ['type' => 'number', 'exclusiveMinimum' => 0, 'maximum' => 9999999999.99],
+                                ['type' => 'string'],
+                            ]],
+                            'clear_sale' => ['type' => 'boolean'],
+                        ]],
+                        ['type' => 'object', 'required' => ['mode'], 'properties' => ['mode' => ['const' => 'inherit']]],
+                    ]],
+                ],
+            ]]]]],
+            'responses' => ['200' => ['description' => 'Variant updated; proposals indicate whether prices were applied or await approval',
+                'content' => ['application/json' => ['schema' => ['type' => 'object', 'properties' => [
+                    'message' => ['type' => 'string'],
+                    'variant' => ['type' => 'object', 'additionalProperties' => true, 'properties' => ['price_override_mode' => ['type' => 'string', 'enum' => ['inherit', 'custom']]]],
+                    'proposals' => ['type' => 'array', 'items' => ['type' => 'object', 'additionalProperties' => true, 'properties' => [
+                        'id' => ['type' => 'integer'], 'event' => ['type' => 'string'],
+                        'status' => ['type' => 'string', 'enum' => ['pending', 'scheduled', 'applied', 'rejected', 'expired', 'cancelled']],
+                        'direct' => ['type' => 'boolean'],
+                    ]]],
+                ]]]]]],
+                '404' => ['description' => 'Product or variant not found'],
+                '409' => ['description' => 'An open proposal or changed pricing facts conflict with this request', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Error']]]],
+        ],
         'POST /api/v1/admin/auth/login' => [
             'summary'     => 'Staff sign-in',
             'description' => 'Password step. Answers with a session, a 2FA challenge, or a forced 2FA setup token. Locked accounts answer 423.',

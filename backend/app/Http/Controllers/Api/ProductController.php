@@ -1099,10 +1099,17 @@ class ProductController extends Controller
             'prices.*.regular_price'    => 'required|numeric|min:0',
             'prices.*.sale_price'       => 'nullable|numeric|min:0',
             'prices.*.cost_price'       => 'nullable|numeric|min:0',
+            'price_override'             => 'sometimes|array',
+            'price_override.mode'        => 'required_with:price_override|in:custom,inherit',
+            'price_override.kes_price'   => 'required_if:price_override.mode,custom|numeric|gt:0|max:9999999999.99',
+            'price_override.clear_sale'  => 'sometimes|boolean',
         ]);
 
         DB::beginTransaction();
         try {
+            // Serialize a variant price decision with new parent-currency
+            // rows and price synchronization for this product.
+            DB::table('products')->where('id', $productId)->lockForUpdate()->first(['id']);
             if (isset($validated['is_default']) && $validated['is_default']) {
                 ProductVariant::where('product_id', $productId)->update(['is_default' => false]);
             }
@@ -1114,7 +1121,9 @@ class ProductController extends Controller
                 $updateData['sku'] = strtoupper($validated['sku']);
             }
 
-            $variant->update($updateData);
+            if ($updateData !== []) {
+                $variant->update($updateData);
+            }
 
             // Same rule as update() (Phase 3C): price and cost changes are proposals.
             $proposals = [];
@@ -1123,6 +1132,12 @@ class ProductController extends Controller
                     array_push($proposals, ...app(\App\Services\Approvals\PriceRowWriter::class)
                         ->write((int) $productId, $variant->id, $price, $request->user(), false));
                 }
+            }
+
+            if (isset($validated['price_override'])) {
+                $proposal = app(\App\Services\Approvals\ProposalService::class)
+                    ->propose('variant_price_override', (int) $variant->id, $validated['price_override'], $request->user());
+                if ($proposal) $proposals[] = $proposal;
             }
 
             DB::commit();

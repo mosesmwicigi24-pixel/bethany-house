@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import ke.co.bethanyhouse.hub.LocalEnv
 import ke.co.bethanyhouse.hub.core.ApiClient
 import ke.co.bethanyhouse.hub.core.ApiError
+import ke.co.bethanyhouse.hub.core.VariantPriceGuidance
 import ke.co.bethanyhouse.hub.core.bool
 import ke.co.bethanyhouse.hub.core.get
 import ke.co.bethanyhouse.hub.core.int
@@ -189,6 +190,7 @@ internal fun ProductVariantsTab(productId: Int, product: JsonElement, currencies
     val env = LocalEnv.current
     val canEdit = env.session.current.can("products.edit")
     val canCost = env.session.current.can("products.view_cost")
+    val canEditCost = canCost && env.session.current.can("products.edit_cost")
     var editing by remember { mutableStateOf<JsonElement?>(null) }
     var adding by remember { mutableStateOf(false) }
     var generating by remember { mutableStateOf(false) }
@@ -207,6 +209,7 @@ internal fun ProductVariantsTab(productId: Int, product: JsonElement, currencies
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
                     Text(v.str("variant_name") ?: "", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f, fill = false))
                     if (v["is_default"].bool == true) StatusBadge("default", StatusTone.INFO)
+                    if (v["price_override_mode"].str == "custom") StatusBadge("custom price", StatusTone.INFO)
                     if (v["is_active"].bool == false) StatusBadge("inactive", StatusTone.NEUTRAL)
                 }
                 Text("${v.str("sku") ?: ""} · ${jpairs(v["attributes"]).joinToString(", ") { "${it.key}: ${it.value.str ?: ""}" }}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.hub.textSecondary)
@@ -229,9 +232,10 @@ internal fun ProductVariantsTab(productId: Int, product: JsonElement, currencies
         }
     }
 
-    if (adding) ProductVariantSheet(productId, null, priceCurrencies, canCost, onDismiss = { adding = false }) { reload() }
-    editing?.let { e -> ProductVariantSheet(productId, e, priceCurrencies, canCost, onDismiss = { editing = null }) { reload() } }
-    if (generating) VariantGeneratorSheet(productId, product["sku"].str ?: "SKU", priceCurrencies, canCost, onDismiss = { generating = false }) { reload() }
+    val productPrices = product["prices"].records
+    if (adding) ProductVariantSheet(productId, null, productPrices, priceCurrencies, canEditCost, onDismiss = { adding = false }) { reload() }
+    editing?.let { e -> ProductVariantSheet(productId, e, productPrices, priceCurrencies, canEditCost, onDismiss = { editing = null }) { reload() } }
+    if (generating) VariantGeneratorSheet(productId, product["sku"].str ?: "SKU", productPrices, priceCurrencies, canEditCost, onDismiss = { generating = false }) { reload() }
 }
 
 internal data class VariantPrice(val id: Long = System.nanoTime(), val currency: String, val regular: String = "", val sale: String = "", val cost: String = "")
@@ -255,7 +259,7 @@ private fun VariantPriceRows(prices: androidx.compose.runtime.snapshots.Snapshot
 }
 
 @Composable
-private fun ProductVariantSheet(productId: Int, existing: JsonElement?, currencies: List<String>, canCost: Boolean, onDismiss: () -> Unit, done: () -> Unit) {
+private fun ProductVariantSheet(productId: Int, existing: JsonElement?, productPrices: List<JsonElement>, currencies: List<String>, canCost: Boolean, onDismiss: () -> Unit, done: () -> Unit) {
     val env = LocalEnv.current
     var sku by remember { mutableStateOf(existing["sku"].str ?: "") }
     var name by remember { mutableStateOf(existing["variant_name"].str ?: "") }
@@ -272,15 +276,31 @@ private fun ProductVariantSheet(productId: Int, existing: JsonElement?, currenci
     val prices = remember {
         mutableStateListOf<VariantPrice>().apply {
             currencies.forEach { c ->
-                val p = existing["prices"].records.firstOrNull { it["currency_code"].str == c }
-                add(VariantPrice(currency = c, regular = p["regular_price"].str ?: "", sale = p["sale_price"].takeIf { !it.isNull }?.str ?: "", cost = p["cost_price"].takeIf { !it.isNull }?.str ?: ""))
+                val p = if (existing != null) existing["prices"].records.firstOrNull { it["currency_code"].str == c } else productPrices.firstOrNull { it["currency_code"].str == c }
+                add(VariantPrice(currency = c, regular = p["regular_price"].str ?: "", sale = p["sale_price"].takeIf { !it.isNull }?.str ?: "", cost = if (existing != null) (p["cost_price"].takeIf { !it.isNull }?.str ?: "") else ""))
             }
         }
     }
+    val hasProductKesPrice = productPrices.any { it["currency_code"].str == "KES" && (it["regular_price"].str?.toDoubleOrNull() ?: 0.0) > 0.0 }
+    val initialCustom = existing["price_override_mode"].str == "custom"
+    var useCustom by remember { mutableStateOf(initialCustom) }
+    val initialOverrideKes = remember { prices.firstOrNull { it.currency == "KES" }?.regular ?: "" }
+    var overrideKes by remember { mutableStateOf(initialOverrideKes) }
+    var clearSale by remember { mutableStateOf(false) }
+    val hasSale = VariantPriceGuidance.hasSale(existing["prices"].records, productPrices)
+    val overrideChanged = useCustom != initialCustom || (useCustom && overrideKes.trim() != initialOverrideKes.trim())
+    val parsedOverride = overrideKes.trim().toDoubleOrNull()
+    val invalidOverride = existing != null && hasProductKesPrice && overrideChanged && useCustom &&
+        (parsedOverride == null || !parsedOverride.isFinite() || parsedOverride <= 0.0 || (hasSale && !clearSale))
 
-    FormSheet(if (existing == null) "New variant" else "Edit variant", onDismiss, saveLabel = if (existing == null) "Create" else "Save", canSave = sku.isNotEmpty() && (autoName || name.isNotEmpty()), save = {
+    FormSheet(if (existing == null) "New variant" else "Edit variant", onDismiss, saveLabel = if (existing == null) "Create" else "Save", canSave = sku.isNotEmpty() && (autoName || name.isNotEmpty()) && !invalidOverride, save = {
+        val priceOverride = if (existing != null && hasProductKesPrice && overrideChanged) {
+            if (useCustom) J.obj("mode" to JsonPrimitive("custom"), "kes_price" to J.decimal(overrideKes), "clear_sale" to (if (clearSale) JsonPrimitive(true) else null))
+            else J.obj("mode" to JsonPrimitive("inherit"))
+        } else null
         val body = J.obj(
             "sku" to JsonPrimitive(sku), "is_default" to JsonPrimitive(isDefault), "is_active" to JsonPrimitive(isActive), "prices" to variantPricesJson(prices, canCost),
+            "price_override" to priceOverride,
             "attributes" to JsonObject(attrs.filter { it.key.isNotEmpty() }.associate { it.key to JsonPrimitive(it.value) }),
             "weight" to J.decimal(weight),
             "auto_name" to (if (existing == null && autoName) JsonPrimitive(true) else null),
@@ -307,9 +327,34 @@ private fun ProductVariantSheet(productId: Int, existing: JsonElement?, currenci
         DecimalField("Weight (kg)", weight, { weight = it })
         ToggleRow("Default", isDefault, { isDefault = it })
         ToggleRow("Active", isActive, { isActive = it })
-        Text("Prices", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-        VariantPriceRows(prices, canCost)
-        if (existing != null) ProcCaption("Price and cost changes are proposals (Phase 3C): the live price stays until signed when the change is past your band.")
+        Text("Selling price", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+        if (hasProductKesPrice) {
+            if (existing == null) {
+                ProcCaption("This variant uses the product price. After creating it, edit the variant to set its own price.")
+            } else {
+                ToggleRow("Use custom price", useCustom, { useCustom = it })
+                if (useCustom) {
+                    DecimalField("Custom price (KES)", overrideKes, { overrideKes = it })
+                    ProcCaption("Saving recalculates this variant's prices in all currencies using the current customer rates.")
+                    if (hasSale && overrideChanged) ToggleRow("Remove this variant's existing sale when the price change is applied", clearSale, { clearSale = it })
+                } else ProcCaption("This variant follows the product's price and sale. Choose a custom price to enter a different amount.")
+                ProcCaption("If approval is required, current prices remain in effect until approved.")
+            }
+            if (canCost) prices.indexOfFirst { it.currency == "KES" }.takeIf { it >= 0 }?.let { i ->
+                DecimalField("Cost (KES)", prices[i].cost, { prices[i] = prices[i].copy(cost = it) })
+            }
+        } else {
+            ProcCaption("Add a KES price to the product to enable a custom variant override.")
+            if (existing != null) {
+                Text(prices.filter { it.regular.isNotEmpty() }.joinToString(" · ") { "${it.currency} ${it.regular}" }, style = MaterialTheme.typography.labelSmall)
+                if (canCost) prices.indexOfFirst { it.currency == "KES" }.takeIf { it >= 0 }?.let { i ->
+                    DecimalField("Cost (KES)", prices[i].cost, { prices[i] = prices[i].copy(cost = it) })
+                }
+            } else VariantPriceRows(prices, canCost)
+        }
+        error?.let { VariantPriceGuidance.unshownErrors(it.errors) }?.forEach { message ->
+                Text(message, style = MaterialTheme.typography.bodySmall, color = Palette.danger)
+            }
     }
 }
 
@@ -320,7 +365,7 @@ private fun ProductVariantSheet(productId: Int, existing: JsonElement?, currenci
 private class Combo(val id: Long = System.nanoTime(), var sku: String, val attrs: List<Pair<String, String>>, val prices: androidx.compose.runtime.snapshots.SnapshotStateList<VariantPrice>)
 
 @Composable
-private fun VariantGeneratorSheet(productId: Int, productSku: String, currencies: List<String>, canCost: Boolean, onDismiss: () -> Unit, done: () -> Unit) {
+private fun VariantGeneratorSheet(productId: Int, productSku: String, productPrices: List<JsonElement>, currencies: List<String>, canCost: Boolean, onDismiss: () -> Unit, done: () -> Unit) {
     val env = LocalEnv.current
     val scope = rememberCoroutineScope()
     val groups = remember { mutableStateListOf(AttrPair(key = "Size", value = ""), AttrPair(key = "Colour", value = "")) }
@@ -329,6 +374,7 @@ private fun VariantGeneratorSheet(productId: Int, productSku: String, currencies
     val skus = remember { mutableStateMapOf<Long, String>() }
     var progress by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    val hasProductKesPrice = productPrices.any { it["currency_code"].str == "KES" && (it["regular_price"].str?.toDoubleOrNull() ?: 0.0) > 0.0 }
 
     fun generate() {
         val cleaned = groups.map { g -> g.key.trim() to g.value.split(",").map { it.trim() }.filter { it.isNotEmpty() } }.filter { it.first.isNotEmpty() && it.second.isNotEmpty() }
@@ -338,7 +384,12 @@ private fun VariantGeneratorSheet(productId: Int, productSku: String, currencies
         combos.clear(); skus.clear()
         result.forEach { attrs ->
             val suffix = attrs.joinToString("-") { it.second.uppercase().filter { c -> c.isLetterOrDigit() }.take(4) }
-            val c = Combo(sku = "$productSku-$suffix", attrs = attrs, prices = mutableStateListOf<VariantPrice>().apply { currencies.forEach { add(VariantPrice(currency = it)) } })
+            val c = Combo(sku = "$productSku-$suffix", attrs = attrs, prices = mutableStateListOf<VariantPrice>().apply {
+                currencies.forEach { currency ->
+                    val p = productPrices.firstOrNull { it["currency_code"].str == currency }
+                    add(VariantPrice(currency = currency, regular = p["regular_price"].str ?: "", sale = p["sale_price"].takeIf { !it.isNull }?.str ?: ""))
+                }
+            })
             combos += c; skus[c.id] = c.sku
         }
         step = 1
@@ -385,7 +436,12 @@ private fun VariantGeneratorSheet(productId: Int, productSku: String, currencies
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                     Text(c.attrs.joinToString(" · ") { "${it.first}: ${it.second}" }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                     Field("SKU", skus[c.id] ?: c.sku, { skus[c.id] = it }, mono = true)
-                    VariantPriceRows(c.prices, canCost)
+                    if (hasProductKesPrice) {
+                        ProcCaption("Uses the product price in all currencies. Edit the variant after creation to set a custom price.")
+                        if (canCost) c.prices.indexOfFirst { it.currency == "KES" }.takeIf { it >= 0 }?.let { i ->
+                            DecimalField("Cost (KES)", c.prices[i].cost, { c.prices[i] = c.prices[i].copy(cost = it) })
+                        }
+                    } else VariantPriceRows(c.prices, canCost)
                 }
                 HorizontalDivider(color = MaterialTheme.hub.line)
             }
