@@ -12,10 +12,12 @@ export function requestInitialSignInLocationPermission(): void {
     pendingRequest = new Promise<void>((resolve) => {
         // Permission only: discard this pre-auth position. The authenticated
         // sign-in capture obtains a fresh reading and sends it to our server.
+        const timeout = window.setTimeout(resolve, 12000);
+        const finish = () => { window.clearTimeout(timeout); resolve(); };
         try {
-            navigator.geolocation.getCurrentPosition(() => resolve(), () => resolve(),
+            navigator.geolocation.getCurrentPosition(finish, finish,
                 { enableHighAccuracy: false, timeout: 10000, maximumAge: 0 });
-        } catch { resolve(); }
+        } catch { finish(); }
     });
 }
 

@@ -347,7 +347,7 @@ export default function LoginPage() {
 
                                 <form onSubmit={(event) => {
                                     const values = credForm.getValues();
-                                    if (values.email.trim() && values.password) requestInitialSignInLocationPermission();
+                                    if (loginSchema.safeParse(values).success) requestInitialSignInLocationPermission();
                                     void credForm.handleSubmit(onLoginSubmit)(event);
                                 }} noValidate className="space-y-5">
                                     {returning ? (

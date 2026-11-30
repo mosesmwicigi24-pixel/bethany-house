@@ -58,7 +58,7 @@ class SignInLocation
             'accuracy_m' => $status === 'granted' ? (float) $row->accuracy_m : null,
             'captured_at' => $status === 'granted' ? \Carbon\Carbon::parse($row->captured_at)->toIso8601String() : null,
             'recorded_at' => $row->recorded_at ? \Carbon\Carbon::parse($row->recorded_at)->toIso8601String() : null,
-            'source' => 'browser-reported',
+            'source' => 'device-reported',
             'device' => $row->device_facts,
             // Joined at read time; these are the account's current details,
             // not a historical identity snapshot from when it signed in.
