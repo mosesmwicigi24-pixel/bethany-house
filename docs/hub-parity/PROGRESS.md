@@ -1,8 +1,9 @@
 # Tailors Hub audit progress
 
-### Offline task replay review — 30 November 2026, Codex (claimed)
+### Offline task replay review — 30 November 2026, Codex (claim released; release blocked)
 
 - Investigating the independent review finding that replacement task updates can overtake an in-flight replay. Taking Android `core/OfflineStore.kt`, `core/OfflineStoreTest.kt`, and task replay call sites if needed; inspect Apple parity and clock sending before changing shared queue behavior. Work is isolated in `/private/tmp/bethany-tailors-queue`; production release is blocked pending review.
+- Independent review requested changes: replacing a queued task update while it is in flight can allow a newer update to complete first, after which the older cumulative count may overwrite it and affect production/QC status. An isolated deferred-transport test reproduced the out-of-order completion. A replay-only mutex is insufficient across store instances, direct sends, clock send-now, retries and ambiguous network outcomes; Apple has a similar actor-reentrancy risk. No queue or server behavior was changed. A safe fix needs coordinated client ordering, explicit retry semantics and assessment of server idempotency/versioning, with corresponding tests and independent re-review. Android passkey enrollment also remains unverified and needs valid hosted association and signing fingerprints.
 
 ### Invoice PDF pagination — 28 November 2026, Codex (claim released)
 
