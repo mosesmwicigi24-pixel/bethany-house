@@ -169,16 +169,6 @@ jobs:
       # docs/api/openapi.json is generated from the routes (native apps Step 2)
       # and is the contract the Swift and Kotlin clients are built from. A
       # route change without a regenerated file fails here.
-      - name: Generate contract for review
-        working-directory: backend
-        run: php artisan openapi:generate --out=/tmp/bethany-openapi.json
-
-      - name: Upload generated contract
-        uses: actions/upload-artifact@v4
-        with:
-          name: generated-api-contract
-          path: /tmp/bethany-openapi.json
-
       - name: OpenAPI contract is current
         working-directory: backend
         run: php artisan openapi:generate --check

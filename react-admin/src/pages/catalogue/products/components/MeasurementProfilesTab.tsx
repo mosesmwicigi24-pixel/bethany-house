@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { put } from "@/api/client";
 import { productsApi } from "@/api/products";
 import { useToastStore } from "@/store/toast.store";
@@ -46,12 +46,13 @@ function MeasurementIcon({ name, className = "" }: { name: string; className?: s
     return <svg aria-hidden="true" className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">{path}</svg>;
 }
 
-export default function MeasurementProfilesTab({ productId, profiles, versions, legacyFields, canEdit }: {
+export default function MeasurementProfilesTab({ productId, profiles, versions, legacyFields, canEdit, onDirtyChange }: {
     productId: number | null;
     profiles: Profiles | null | undefined;
     versions: Partial<Versions> | undefined;
     legacyFields: MeasurementField[];
     canEdit: boolean;
+    onDirtyChange: (dirty: boolean) => void;
 }) {
     const toast = useToastStore();
     const [active, setActive] = useState<ProfileName>("men");
@@ -71,6 +72,7 @@ export default function MeasurementProfilesTab({ productId, profiles, versions, 
     const anyDirty = (sheets.men.saved !== null && !same(sheets.men.draft, sheets.men.saved)) || (sheets.ladies.saved !== null && !same(sheets.ladies.draft, sheets.ladies.saved)) || (sheets.men.saved === null && !same(sheets.men.draft, defaults("men"))) || (sheets.ladies.saved === null && !same(sheets.ladies.draft, defaults("ladies"))) || !!customFields.men.name.trim() || !!customFields.ladies.name.trim();
 
     useUnsavedGuard(anyDirty, "You have unsaved measurement changes. Leave without saving?");
+    useEffect(() => { onDirtyChange(anyDirty); }, [anyDirty, onDirtyChange]);
 
     const setDraft = (profile: ProfileName, update: (fields: MeasurementField[]) => MeasurementField[]) => {
         setSheets((current) => ({ ...current, [profile]: { ...current[profile], draft: update(current[profile].draft) } }));

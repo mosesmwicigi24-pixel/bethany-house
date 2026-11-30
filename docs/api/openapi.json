@@ -35203,6 +35203,161 @@
                 }
             }
         },
+        "/api/v1/admin/products/{id}/measurement-profiles/{profile}": {
+            "put": {
+                "operationId": "put_v1_admin_products_by_id_measurement_profiles_by_profile",
+                "summary": "Save one measurement sheet independently",
+                "tags": [
+                    "products"
+                ],
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "profile",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "bearer": []
+                    }
+                ],
+                "x-permissions": [
+                    "products.view",
+                    "products.edit"
+                ],
+                "x-staff-only": true,
+                "x-throttle": [
+                    "api",
+                    "admin-api"
+                ],
+                "description": "profile is men or ladies. expected_version is the version last read for that sheet. An empty fields list is deliberately configured; an unconfigured sheet is null. A stale version returns 409. Existing flat product measurements remain unchanged.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "fields",
+                                    "expected_version"
+                                ],
+                                "properties": {
+                                    "expected_version": {
+                                        "type": "string",
+                                        "pattern": "^[a-f0-9]{64}$"
+                                    },
+                                    "fields": {
+                                        "type": "array",
+                                        "maxItems": 30,
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "name",
+                                                "required"
+                                            ],
+                                            "properties": {
+                                                "name": {
+                                                    "type": "string",
+                                                    "maxLength": 100
+                                                },
+                                                "unit": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ],
+                                                    "maxLength": 30
+                                                },
+                                                "required": {
+                                                    "type": "boolean"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Saved sheet and current versions",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "profile",
+                                        "fields",
+                                        "version",
+                                        "measurement_profiles",
+                                        "measurement_profile_versions"
+                                    ],
+                                    "properties": {
+                                        "profile": {
+                                            "type": "string",
+                                            "enum": [
+                                                "men",
+                                                "ladies"
+                                            ]
+                                        },
+                                        "fields": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object"
+                                            }
+                                        },
+                                        "version": {
+                                            "type": "string",
+                                            "pattern": "^[a-f0-9]{64}$"
+                                        },
+                                        "measurement_profiles": {
+                                            "type": "object",
+                                            "additionalProperties": true
+                                        },
+                                        "measurement_profile_versions": {
+                                            "type": "object",
+                                            "additionalProperties": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthenticated"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/Forbidden"
+                    },
+                    "409": {
+                        "description": "This sheet changed since it was read"
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/ValidationError"
+                    },
+                    "423": {
+                        "$ref": "#/components/responses/Locked"
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/RateLimited"
+                    }
+                }
+            }
+        },
         "/api/v1/admin/products/{id}/publish": {
             "put": {
                 "operationId": "put_v1_admin_products_by_id_publish",

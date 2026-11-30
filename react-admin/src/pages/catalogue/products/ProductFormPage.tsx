@@ -2773,6 +2773,7 @@ export default function ProductFormPage() {
     const canEditImagesAndVariants = can("products.edit");
 
     const [activeTab, setActiveTab] = useState<Tab>("content");
+    const [measurementDirty, setMeasurementDirty] = useState(false);
     const [images, setImages] = useState<ProductImage[]>([]);
     const [zoomedIndex, setZoomedIndex] = useState<number | null>(null);
     const [variantGenerator, setVariantGenerator] = useState(false);
@@ -3378,7 +3379,9 @@ export default function ProductFormPage() {
             <div className="flex flex-col gap-3 mb-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-3 min-w-0">
                     <button
-                        onClick={() => navigate("/catalogue/products")}
+                        onClick={() => {
+                            if (!measurementDirty || window.confirm("You have unsaved measurement changes. Leave without saving?")) navigate("/catalogue/products");
+                        }}
                         className="text-surface-400 hover:text-surface-600 transition-colors shrink-0"
                     >
                         <svg
@@ -4611,6 +4614,7 @@ export default function ProductFormPage() {
                             versions={(product as typeof product & { measurement_profile_versions?: Partial<Record<ProfileName, string>> })?.measurement_profile_versions}
                             legacyFields={watch("measurements") ?? []}
                             canEdit={canEditImagesAndVariants}
+                            onDirtyChange={setMeasurementDirty}
                         />
                         <details className="mt-5 rounded-2xl border border-surface-200 bg-white p-4">
                             <summary className="cursor-pointer text-sm font-semibold text-surface-800">Existing shared measurement fields</summary>
