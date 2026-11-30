@@ -1700,7 +1700,7 @@ function EditVariantModal({
                                         onChange={(e) => { setCustomKesPrice(e.target.value); setPriceError(null); }}
                                         placeholder="Enter price in KES" />
                                 </Field>
-                                <p className="text-xs text-surface-500">Other currencies update using the configured exchange rates when this change takes effect. Current prices remain in place while approval is pending.</p>
+                                <p className="text-xs text-surface-500">Other currencies update using the configured exchange rates when this change takes effect. Current prices remain in place while approval is pending. Separate product-wide promotions may still apply.</p>
                                 {hasVariantSale && (
                                     <label className="flex items-start gap-2 text-xs text-surface-700">
                                         <input type="checkbox" checked={acknowledgeSaleRemoval} onChange={(e) => setAcknowledgeSaleRemoval(e.target.checked)} />

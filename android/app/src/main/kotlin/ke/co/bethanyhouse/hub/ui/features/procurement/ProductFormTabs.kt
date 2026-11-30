@@ -336,6 +336,7 @@ private fun ProductVariantSheet(productId: Int, existing: JsonElement?, productP
                 if (useCustom) {
                     DecimalField("Custom price (KES)", overrideKes, { overrideKes = it })
                     ProcCaption("Saving recalculates this variant's prices in all currencies using the current customer rates.")
+                    ProcCaption("Separate product-wide promotions may still apply.")
                     if (hasSale && overrideChanged) ToggleRow("Remove this variant's existing sale when the price change is applied", clearSale, { clearSale = it })
                 } else ProcCaption("This variant follows the product's price and sale. Choose a custom price to enter a different amount.")
                 ProcCaption("If approval is required, current prices remain in effect until approved.")

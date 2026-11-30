@@ -7,6 +7,9 @@ use App\Models\ChangeProposal;
 use App\Models\Product;
 use App\Models\ProductPrice;
 use App\Models\ProductVariant;
+use App\Models\ProductTranslation;
+use App\Models\Promotion;
+use App\Models\Order;
 use App\Models\User;
 use App\Services\CurrencyPricing;
 use App\Support\ReportingCurrency;
@@ -203,6 +206,31 @@ class VariantPriceOverrideTest extends TestCase
         $this->assertEquals(10000, (float) $this->price($this->variant->id, 'KES')->regular_price);
         $this->assertEquals(100, (float) $this->price($this->variant->id, 'USD')->regular_price);
         $this->assertNull($this->price($this->variant->id, 'ZMW'));
+    }
+
+    public function test_storefront_product_promotion_still_discounts_the_custom_variant_base_price(): void
+    {
+        $this->set($this->owner, ['mode' => 'custom', 'kes_price' => 10500])->assertOk();
+        $this->product->update(['status' => 'active', 'published_at' => now()->subDay(), 'product_type' => 'variable']);
+        ProductTranslation::create(['product_id' => $this->product->id, 'language_code' => 'en', 'name' => 'Test variant']);
+        Promotion::create(['name' => 'Product promotion', 'type' => 'product_discount', 'discount_type' => 'percentage',
+            'discount_value' => 5, 'is_active' => true, 'starts_at' => now()->subDay(), 'ends_at' => now()->addDay(),
+            'conditions' => ['product_ids' => [$this->product->id]]]);
+        $variants = $this->getJson("/api/v1/products/{$this->product->id}/variants")->assertOk()->json('data');
+        $shown = collect(collect($variants)->firstWhere('id', $this->variant->id)['prices'])->firstWhere('currency_code', 'KES');
+        $this->assertEquals(10500, (float) $shown['regular_price']);
+        $this->assertEquals(9975, (float) $shown['sale_price']);
+        $response = $this->postJson('/api/v1/storefront/orders', [
+            'customer' => ['first_name' => 'Jane', 'last_name' => 'Mwangi', 'phone' => '+254712345678'],
+            'delivery' => ['method' => 'delivery', 'address' => 'Moi Ave', 'city' => 'Nairobi'],
+            'payment_method' => 'mpesa', 'country_code' => 'KE',
+            'items' => [['slug' => $this->product->slug, 'variant_id' => $this->variant->id, 'quantity' => 1]],
+        ])->assertStatus(201);
+        $order = Order::where('order_number', $response->json('order.order_number'))->firstOrFail();
+        $this->assertEquals(10500, (float) $order->subtotal);
+        $this->assertEquals(525, (float) $order->discount_amount);
+        $this->assertEquals(9975, (float) $order->total_amount);
+        $this->assertEquals(10500, (float) $this->price($this->variant->id, 'KES')->fresh()->regular_price);
     }
 
     public function test_parent_change_then_variant_change_cannot_split_the_direct_band(): void

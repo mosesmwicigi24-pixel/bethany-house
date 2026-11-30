@@ -29,4 +29,6 @@ assert.equal(usesLegacyVariantPrices('custom', []), false, 'an existing custom o
 assert.equal(hasProductPrice([]), false, 'the generator enables starting prices when no parent price exists');
 assert.equal(hasProductPrice([{ regular_price: '0.00' }]), false, 'a zero-valued product row does not lock the generator');
 assert.equal(hasProductPrice([{ regular_price: '900.00' }]), true, 'a priced product locks the generator to inherited prices');
+const variantEditor = fs.readFileSync(new URL('../src/pages/catalogue/products/ProductFormPage.tsx', import.meta.url), 'utf8');
+assert.match(variantEditor, /priceMode === "custom"[\s\S]*?Separate product-wide promotions may still apply\./, 'custom-price form must explain separate product-wide promotions');
 console.log('Variant price decisions preserve defaults, validate KES, and require sale acknowledgement.');

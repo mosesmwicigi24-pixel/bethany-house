@@ -304,6 +304,7 @@ struct ProductVariantSheet: View {
                     if priceMode == "custom" {
                         FieldBox("Custom price (KES)") { DecimalField("KES", text: $overrideKes) }
                         Text("Saving recalculates this variant's prices in all currencies using the current customer rates.").font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
+                        Text("Separate product-wide promotions may still apply.").font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
                         if hasSale && overrideChanged {
                             Toggle("Remove this variant's existing sale when the price change is applied", isOn: $clearSale).font(Theme.Font.caption)
                         }
