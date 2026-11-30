@@ -128,4 +128,129 @@ class CatalogContentMigrationTest extends TestCase
 
         $this->assertArrayNotHasKey('items.0.slug', $res->json('errors'));
     }
+
+    // ── 2026_31_07_000004: page content + links follow the renamed product ──
+
+    /** One page block, created $at, at the given placement. */
+    private function pageBlock(string $placement, string $position, string $title, $at, array $extra = []): int
+    {
+        return DB::table('banners')->insertGetId(array_merge([
+            'placement' => $placement, 'position' => $position, 'sort_order' => 1,
+            'title' => $title, 'is_active' => true, 'created_at' => $at, 'updated_at' => $at,
+        ], $extra));
+    }
+
+    /**
+     * The production case in miniature: the tray lived at
+     * silver-communion-cups; the cleanup moved it to golden-communion-tray
+     * and gave the vacated slug to the cups.
+     */
+    private function seedTrayAndCupsAfterCleanup(): array
+    {
+        $tray = $this->makeProduct('XYULGK29K-5D98', 'golden-communion-tray', 'Golden Communion Tray');
+        $cups = $this->makeProduct('COM-SCC-001', 'silver-communion-cups', 'Silver Communion Cups');
+        // The cleanup ran yesterday (its redirect rows carry the time).
+        DB::table('product_slug_redirects')->insert([
+            'old_slug' => 'silver-communion-cups-1', 'product_id' => $cups->id, 'created_at' => now()->subDay(),
+        ]);
+
+        return [$tray, $cups];
+    }
+
+    public function test_page_content_moves_to_the_product_it_was_written_for(): void
+    {
+        $this->seedTrayAndCupsAfterCleanup();
+        $before = now()->subDays(5);
+        // Written for the tray while it lived at the cups' present address…
+        $poster = $this->pageBlock('product:silver-communion-cups', 'product_poster', 'Golden Communion Tray for the Lord\'s Table', $before);
+        $pillar = $this->pageBlock('product:silver-communion-cups', 'product_pillar', 'Ready to ship', $before);
+        // …and the cups' own, written at the address that then died.
+        $cupsPoster = $this->pageBlock('product:silver-communion-cups-1', 'product_poster', 'Silver Communion Cups', $before);
+
+        $this->runMigration('2026_31_07_000004_product_pages_follow_slug_renames.php');
+
+        $at = fn (int $id) => DB::table('banners')->where('id', $id)->value('placement');
+        $this->assertSame('product:golden-communion-tray', $at($poster));
+        $this->assertSame('product:golden-communion-tray', $at($pillar));
+        $this->assertSame('product:silver-communion-cups', $at($cupsPoster));
+
+        // The storefront now gets each product's own story.
+        $cups = $this->getJson('/api/v1/site/content?placement=' . urlencode('product:silver-communion-cups'))
+            ->assertOk()->json('data');
+        $this->assertSame('Silver Communion Cups', $cups['product_poster'][0]['title']);
+        $this->assertArrayNotHasKey('product_pillar', $cups);
+        $tray = $this->getJson('/api/v1/site/content?placement=' . urlencode('product:golden-communion-tray'))
+            ->assertOk()->json('data');
+        $this->assertStringStartsWith('Golden Communion Tray', $tray['product_poster'][0]['title']);
+    }
+
+    public function test_links_written_before_the_cleanup_follow_the_product(): void
+    {
+        $this->seedTrayAndCupsAfterCleanup();
+        // The homepage slide advertises the tray; its link was typed when the
+        // tray's address was /product/silver-communion-cups.
+        $slide = $this->pageBlock('homepage', 'home_hero', "The Lord's Table, complete", now()->subDays(5), [
+            'sort_order' => 2, 'link_url' => '/product/silver-communion-cups',
+        ]);
+        // A link typed AFTER the cleanup means today's cups, and stays.
+        $later = $this->pageBlock('homepage', 'home_promo', 'Cups for every tray', now(), [
+            'link_url' => '/product/silver-communion-cups',
+        ]);
+
+        $this->runMigration('2026_31_07_000004_product_pages_follow_slug_renames.php');
+
+        $this->assertSame('/product/golden-communion-tray', DB::table('banners')->where('id', $slide)->value('link_url'));
+        $this->assertSame('/product/silver-communion-cups', DB::table('banners')->where('id', $later)->value('link_url'));
+    }
+
+    public function test_content_created_since_the_cleanup_and_pages_with_their_own_content_are_left_alone(): void
+    {
+        $this->seedTrayAndCupsAfterCleanup();
+        // Staff wrote the cups a page AFTER the cleanup, at its real address.
+        $fresh = $this->pageBlock('product:silver-communion-cups', 'product_poster', 'Silver cups, stack of forty', now());
+        // The tray already has a page of its own; an old stranded block must
+        // not be merged into it.
+        $own = $this->pageBlock('product:golden-communion-tray', 'product_poster', 'The golden tray', now());
+        $old = $this->pageBlock('product:silver-communion-cups', 'product_feature', 'Stackable', now()->subDays(5));
+
+        $this->runMigration('2026_31_07_000004_product_pages_follow_slug_renames.php');
+
+        $at = fn (int $id) => DB::table('banners')->where('id', $id)->value('placement');
+        $this->assertSame('product:silver-communion-cups', $at($fresh));
+        $this->assertSame('product:golden-communion-tray', $at($own));
+        $this->assertSame('product:silver-communion-cups', $at($old)); // logged, not moved
+    }
+
+    public function test_page_content_migration_is_a_no_op_where_the_cleanup_renamed_nothing(): void
+    {
+        // No redirect rows = the cleanup had nothing to rename in this database.
+        $this->makeProduct('XYULGK29K-5D98', 'golden-communion-tray', 'Golden Communion Tray');
+        $block = $this->pageBlock('product:silver-communion-cups', 'product_poster', 'Something', now()->subDays(5));
+
+        $this->runMigration('2026_31_07_000004_product_pages_follow_slug_renames.php');
+
+        $this->assertSame('product:silver-communion-cups', DB::table('banners')->where('id', $block)->value('placement'));
+    }
+
+    public function test_generated_page_copy_never_states_stock_or_price(): void
+    {
+        $product = $this->makeProduct('SKU-TRAY', 'test-tray', 'Test Communion Tray');
+        DB::table('product_images')->insert([
+            'product_id' => $product->id, 'image_url' => 'https://example.test/tray.jpg',
+            'is_primary' => true, 'sort_order' => 1, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('product_prices')->insert([
+            'product_id' => $product->id, 'currency_code' => 'KES', 'regular_price' => 22000,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->artisan('products:seed-pages', ['--apply' => true, '--slug' => 'test-tray'])->assertSuccessful();
+
+        $copy = DB::table('banners')->where('placement', 'product:test-tray')->get()
+            ->map(fn ($b) => "{$b->title} {$b->subtitle}")->implode(' ');
+        $this->assertNotSame('', trim($copy));
+        $this->assertStringNotContainsStringIgnoringCase('in stock', $copy);
+        $this->assertStringNotContainsString('22,000', $copy);
+        $this->assertDoesNotMatchRegularExpression('/KES\s*\d/', $copy);
+    }
 }
