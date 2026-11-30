@@ -6,6 +6,7 @@ use App\Models\Customer;
 use App\Models\Order;
 use App\Services\Neema\NeemaEventEmitter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Queue\WorkerOptions;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -29,12 +30,14 @@ class NeemaOrderEventsTest extends TestCase
 {
     use RefreshDatabase;
 
+    private array $responseStatuses = [];
+
     protected function setUp(): void
     {
         parent::setUp();
         config(['services.neema.events_secret' => 'test-secret',
                 'services.neema.url'           => 'https://neema.test']);
-        Http::fake(['*' => Http::response(['ok' => true], 200)]);
+        Http::fake(fn () => Http::response(['ok' => true], array_shift($this->responseStatuses) ?? 200));
     }
 
     private function order(array $attrs = []): Order
@@ -47,10 +50,12 @@ class NeemaOrderEventsTest extends TestCase
 
     private function work(): void
     {
-        Artisan::call('queue:work', [
-            'connection' => 'database', '--queue' => NeemaEventEmitter::QUEUE,
-            '--stop-when-empty' => true, '--sleep' => 0, '--max-time' => 5,
-        ]);
+        $ready = DB::table('jobs')->where('queue', NeemaEventEmitter::QUEUE)
+            ->whereNull('reserved_at')->where('available_at', '<=', now()->timestamp)->count();
+        $worker = app('queue.worker');
+        for ($processed = 0; $processed < $ready; $processed++) {
+            $worker->runNextJob('database', NeemaEventEmitter::QUEUE, new WorkerOptions(sleep: 0));
+        }
     }
 
     /** @return array<int,array> every event payload the hub sent */
@@ -142,13 +147,14 @@ class NeemaOrderEventsTest extends TestCase
 
     public function test_an_unreachable_neema_never_breaks_an_order_save(): void
     {
-        Http::fake(['*' => Http::sequence()->push('down', 503)->push(['ok' => true])]);
+        $this->responseStatuses = [503, 200];
         $order = $this->order();
         $order->update(['status' => 'confirmed']);
 
         Http::assertNothingSent();
         $this->assertSame('confirmed', $order->fresh()->status);
         $this->work();
+        $this->assertSame(503, Http::recorded()->sole()[1]->status());
         $job = DB::table('jobs')->where('queue', NeemaEventEmitter::QUEUE)->sole();
         $this->assertSame(1, (int) $job->attempts);
         DB::table('jobs')->where('id', $job->id)->update(['available_at' => now()->subSecond()->timestamp]);
@@ -183,6 +189,7 @@ class NeemaOrderEventsTest extends TestCase
         $order->shipments()->create(['tracking_number' => 'TRACK-100']);
         $order->update(['status' => 'shipped']);
 
+        $this->assertDatabaseCount('jobs', 4);
         $events = collect($this->sent());
         $this->assertCount(4, $events);
         $partial = $events->firstWhere('type', 'payment.partial');

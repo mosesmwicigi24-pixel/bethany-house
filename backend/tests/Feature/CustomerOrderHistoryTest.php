@@ -215,7 +215,7 @@ class CustomerOrderHistoryTest extends TestCase
         $this->assertSame('INV-T-1', $rows['T-HIST-I']['invoice_number']);
         $this->assertSame(
             ['id', 'order_number', 'customer_id', 'status', 'payment_status', 'order_type', 'channel', 'invoice_number',
-             'total_amount', 'subtotal', 'currency_code', 'created_at', 'items'],
+             'total_amount', 'subtotal', 'amount_paid', 'balance_due', 'currency_code', 'created_at', 'items'],
             array_keys($rows['T-HIST-C']),
         );
         $this->assertSame(['product_name', 'quantity', 'unit_price', 'total_price'], array_keys($rows['T-HIST-C']['items'][0]));
