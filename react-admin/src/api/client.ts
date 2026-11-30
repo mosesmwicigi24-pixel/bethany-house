@@ -81,11 +81,11 @@ if (typeof window !== "undefined") {
     }
 }
 
-type RetryableConfig = InternalAxiosRequestConfig & { _securityRetries?: number; expectedSessionToken?: string };
+type RetryableConfig = InternalAxiosRequestConfig & { _securityRetries?: number; expectedSessionToken?: string; dispatchedSessionToken?: string | null; skipSecurityPrompts?: boolean };
 
 /** Bind sensitive asynchronous work to the session that initiated it. */
-export function sessionBound(token: string): AxiosRequestConfig & { expectedSessionToken: string } {
-    return { expectedSessionToken: token };
+export function sessionBound(token: string, options?: { nonInteractive?: boolean }): AxiosRequestConfig & { expectedSessionToken: string; skipSecurityPrompts?: boolean } {
+    return { expectedSessionToken: token, ...(options?.nonInteractive ? { skipSecurityPrompts: true } : {}) };
 }
 
 function sessionChanged(): ApiError {
@@ -93,8 +93,9 @@ function sessionChanged(): ApiError {
 }
 
 function sessionIsCurrent(config?: RetryableConfig): boolean {
-    return config?.expectedSessionToken === undefined
-        || (!!config.expectedSessionToken && tokenStorage.get() === config.expectedSessionToken);
+    if (config?.expectedSessionToken !== undefined)
+        return !!config.expectedSessionToken && tokenStorage.get() === config.expectedSessionToken;
+    return config?.dispatchedSessionToken === undefined || tokenStorage.get() === config.dispatchedSessionToken;
 }
 
 // ─── Client factory ───────────────────────────────────────────────────────────
@@ -115,6 +116,7 @@ function createApiClient(): AxiosInstance {
         (config: RetryableConfig) => {
             const token = tokenStorage.get();
             if (!sessionIsCurrent(config)) throw sessionChanged();
+            config.dispatchedSessionToken = token;
             if (token) {
                 config.headers.Authorization = `Bearer ${config.expectedSessionToken ?? token}`;
             }
@@ -160,7 +162,7 @@ function createApiClient(): AxiosInstance {
             // A clerk's idle session is held behind the terminal PIN. Wait for
             // the PIN (PinLockOverlay), then send the same request again. The
             // register and the sale on screen are untouched.
-            if (status === 423 && config && retries < 3) {
+            if (status === 423 && config && !config.skipSecurityPrompts && retries < 3) {
                 return readJson(data).then(async (body) => {
                     if (!sessionIsCurrent(config)) return Promise.reject(sessionChanged());
                     if (body?.reason !== "pin_locked") {
@@ -171,7 +173,7 @@ function createApiClient(): AxiosInstance {
                             reason: body?.reason,
                         } satisfies ApiError);
                     }
-                    await waitForPinUnlock();
+                    await waitForPinUnlock(config.expectedSessionToken ?? config.dispatchedSessionToken ?? undefined);
                     if (!sessionIsCurrent(config)) return Promise.reject(sessionChanged());
                     config._securityRetries = retries + 1;
                     return client.request(config);
@@ -179,6 +181,9 @@ function createApiClient(): AxiosInstance {
             }
 
             if (status === 401) {
+                // A late response from any old request must not sign out the
+                // account that replaced it while the request was in flight.
+                if (config && config.dispatchedSessionToken !== tokenStorage.get()) return Promise.reject(sessionChanged());
                 tokenStorage.remove();
                 // Redirect to login without hard reload to preserve SPA history
                 window.dispatchEvent(new CustomEvent("auth:expired"));
@@ -199,10 +204,11 @@ function createApiClient(): AxiosInstance {
                     // A privileged action needs the person to confirm it is
                     // them (Phase 4C step-up). Ask (StepUpDialog), then send
                     // the same request again; cancelling fails it quietly.
-                    if (body?.code === "step_up_required" && config && retries < 2) {
+                    if (body?.code === "step_up_required" && config && !config.skipSecurityPrompts && retries < 2) {
                         const confirmed = await waitForStepUp(
                             (body.method ?? "password") as StepUpMethod,
                             (body.fallback ?? (body.method === "totp" ? "totp" : "password")) as Exclude<StepUpMethod, "passkey">,
+                            config.expectedSessionToken ?? config.dispatchedSessionToken ?? undefined,
                         );
                         if (!sessionIsCurrent(config)) return Promise.reject(sessionChanged());
                         if (confirmed) {

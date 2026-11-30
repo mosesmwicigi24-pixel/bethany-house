@@ -1,15 +1,15 @@
-import { get, post, put } from './client'
+import { get, post, put, sessionBound } from './client'
 import type { LoginCredentials, LoginResponse, User } from '@/types'
 
 export const authApi = {
   login: (credentials: LoginCredentials) =>
     post<LoginResponse>('/v1/admin/auth/login', credentials),
 
-  logout: () =>
-    post<{ message: string }>('/v1/admin/auth/logout'),
+  logout: (token: string) =>
+    post<{ message: string }>('/v1/admin/auth/logout', undefined, sessionBound(token, { nonInteractive: true })),
 
-  me: () =>
-    get<{ user: User; location_capture?: { event_id: string } | null }>('/v1/admin/auth/me'),
+  me: (token: string) =>
+    get<{ user: User; location_capture?: { event_id: string } | null }>('/v1/admin/auth/me', sessionBound(token)),
 
   // `challenge` is the one-time proof the password step returned; the server
   // refuses the code without it. A recovery code may stand in for the code.
@@ -26,19 +26,19 @@ export const authApi = {
     post<LoginResponse>('/v1/admin/auth/2fa/setup/confirm', { user_id: userId, setup_token: setupToken, code }),
 
   // Re-confirm identity for a privileged action (password, or the 2FA code).
-  stepUp: (payload: { password?: string; code?: string }) =>
-    post<{ confirmed_until: string }>('/v1/admin/auth/step-up', payload),
+  stepUp: (payload: { password?: string; code?: string }, token: string) =>
+    post<{ confirmed_until: string }>('/v1/admin/auth/step-up', payload, sessionBound(token, { nonInteractive: true })),
 
   // Re-confirm identity with a passkey (Touch ID / Face ID / security key):
   // the server's options for the device, then its signed answer.
-  passkeyStepUpOptions: () =>
-    post<{ options: Record<string, any> }>('/v1/admin/auth/step-up/passkey/options'),
-  passkeyStepUp: (credential: Record<string, unknown>) =>
-    post<{ confirmed_until: string; passkey: string }>('/v1/admin/auth/step-up/passkey', { credential }),
+  passkeyStepUpOptions: (token: string) =>
+    post<{ options: Record<string, unknown> }>('/v1/admin/auth/step-up/passkey/options', undefined, sessionBound(token, { nonInteractive: true })),
+  passkeyStepUp: (credential: Record<string, unknown>, token: string) =>
+    post<{ confirmed_until: string; passkey: string }>('/v1/admin/auth/step-up/passkey', { credential }, sessionBound(token, { nonInteractive: true })),
 
   // Release a PIN-locked session.
-  unlockWithPin: (pin: string) =>
-    post<{ message: string; unlocked: boolean }>('/v1/admin/auth/pin/unlock', { pin }),
+  unlockWithPin: (pin: string, token: string) =>
+    post<{ message: string; unlocked: boolean }>('/v1/admin/auth/pin/unlock', { pin }, sessionBound(token, { nonInteractive: true })),
 
   regenerateRecoveryCodes: () =>
     post<{ recovery_codes: string[] }>('/v1/admin/auth/2fa/recovery-codes'),

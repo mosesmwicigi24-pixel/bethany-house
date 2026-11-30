@@ -542,7 +542,7 @@ export default function LoginPage() {
                                 </div>
                                 <RecoveryCodes
                                     codes={pendingSession.recovery_codes ?? []}
-                                    onDone={() => { completeLogin(pendingSession); navigate(from, { replace: true }); }}
+                                    onDone={() => { if (completeLogin(pendingSession)) navigate(from, { replace: true }); else toast.error("Your sign-in changed. Please sign in again."); }}
                                 />
                             </>
                         )}

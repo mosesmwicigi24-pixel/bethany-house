@@ -1,4 +1,4 @@
-import { get, post, del, api } from "./client";
+import { get, post, del, api, tokenStorage } from "./client";
 import { waitForStepUp } from "@/store/security.store";
 
 // Download approval (App\Http\Middleware\DownloadGate on the server).
@@ -146,12 +146,12 @@ export function announceHeld(body: HeldDownload): void {
  * the person to confirm it is them, open the dialog and resolve true once they
  * have — the caller sends the request again. False for any other response.
  */
-export async function steppedUpFromFetch(res: Response): Promise<boolean> {
+export async function steppedUpFromFetch(res: Response, initiatingToken: string): Promise<boolean> {
     if (res.status !== 403) return false;
     try {
         const body = await res.clone().json();
         if (body?.code === "step_up_required") {
-            return await waitForStepUp(body.method === "totp" ? "totp" : "password");
+            return await waitForStepUp(body.method === "totp" ? "totp" : "password", "password", initiatingToken);
         }
     } catch {
         /* not JSON — an ordinary refusal */
@@ -160,11 +160,11 @@ export async function steppedUpFromFetch(res: Response): Promise<boolean> {
 }
 
 /** For fetch()-based downloads: true (and the dialog opens) when the gate held it. */
-export async function heldFromFetch(res: Response): Promise<boolean> {
+export async function heldFromFetch(res: Response, initiatingToken?: string): Promise<boolean> {
     if (res.status !== 403) return false;
     try {
         const body = await res.clone().json();
-        if (body?.code === "download_approval_required") {
+        if (body?.code === "download_approval_required" && (!initiatingToken || tokenStorage.get() === initiatingToken)) {
             announceHeld(body as HeldDownload);
             return true;
         }

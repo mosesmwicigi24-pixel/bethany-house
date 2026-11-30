@@ -4,6 +4,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { profileApi } from '@/api/profile'
+import { tokenStorage } from '@/api/client'
 import { currenciesApi, languagesApi } from '@/api/setup'
 import { useAuthStore } from '@/store/auth.store'
 import { useToastStore } from '@/store/toast.store'
@@ -77,13 +78,28 @@ function timeAgo(dateStr: string): string {
 // ── Tab type ──────────────────────────────────────────────────────────────────
 
 type Tab = 'profile' | 'employment' | 'password' | 'security' | 'sessions' | 'preferences' | 'activity'
+type SecuritySession = { token: string; userId: number }
 
 // ── Component ──────────────────────────────────────────────────────────────────
 
 export default function ProfilePage() {
+  const sessionScope = useAuthStore((s) => s.sessionScope)
+  return <ProfileContent key={sessionScope} />
+}
+
+function ProfileContent() {
   const qc    = useQueryClient()
   const toast = useToastStore()
-  const { user: authUser, logout } = useAuthStore()
+  const { user: authUser, token: authToken, sessionScope } = useAuthStore()
+  const belongsToSession = (session: SecuritySession) => {
+    const current = useAuthStore.getState()
+    return current.token === session.token && tokenStorage.get() === session.token && current.user?.id === session.userId
+  }
+  const securitySession = (): SecuritySession | null => {
+    if (!authToken || !authUser?.id) return null
+    const session = { token: authToken, userId: authUser.id }
+    return belongsToSession(session) ? session : null
+  }
 
   const [activeTab, setActiveTab]       = useState<Tab>('profile')
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null)
@@ -98,27 +114,28 @@ export default function ProfilePage() {
 
   // ── Data ─────────────────────────────────────────────────────────────────────
 
-  const { data: profileData, isLoading } = useQuery({
-    queryKey: ['profile'],
-    queryFn:  () => profileApi.get(),
+  const { data: profileData, isLoading, refetch: refetchProfile } = useQuery({
+    queryKey: ['profile', sessionScope],
+    queryFn:  () => profileApi.get(authToken!),
+    enabled:  !!authToken && !!authUser,
   })
 
   const { data: sessionsData, refetch: refetchSessions } = useQuery({
-    queryKey: ['profile-sessions'],
-    queryFn:  () => profileApi.sessions(),
-    enabled:  activeTab === 'sessions',
+    queryKey: ['profile-sessions', sessionScope],
+    queryFn:  () => profileApi.sessions(authToken!),
+    enabled:  activeTab === 'sessions' && !!authToken && !!authUser,
   })
 
   const { data: devicesData, isLoading: devicesLoading, refetch: refetchDevices } = useQuery({
-    queryKey: ['profile-devices'],
-    queryFn:  () => profileApi.devices(),
-    enabled:  activeTab === 'sessions',
+    queryKey: ['profile-devices', sessionScope],
+    queryFn:  () => profileApi.devices(authToken!),
+    enabled:  activeTab === 'sessions' && !!authToken && !!authUser,
   })
 
   const { data: activityData } = useQuery({
-    queryKey: ['profile-activity'],
-    queryFn:  () => profileApi.myActivity({ per_page: '20' }),
-    enabled:  activeTab === 'activity',
+    queryKey: ['profile-activity', sessionScope],
+    queryFn:  () => profileApi.myActivity(authToken!, { per_page: '20' }),
+    enabled:  activeTab === 'activity' && !!authToken && !!authUser,
   })
 
   const { data: currenciesData } = useQuery({
@@ -236,41 +253,44 @@ export default function ProfilePage() {
   })
 
   const revokeSessionMutation = useMutation({
-    mutationFn: (tokenId: string) => profileApi.revokeSession(tokenId),
-    onSuccess: () => {
+    mutationFn: ({ id, session }: { id: string; session: SecuritySession }) => profileApi.revokeSession(id, session.token),
+    onSuccess: (_, { session }) => {
+      if (!belongsToSession(session)) return
       refetchSessions()
       toast.success('Session revoked.')
     },
-    onError: (err: ApiError) => toast.error(err.message),
+    onError: (err: ApiError, { session }) => { if (belongsToSession(session)) toast.error(err.message) },
   })
 
   // Named sign-in devices: naming mine, removing a lost one (its sessions end).
   const setUser = useAuthStore((s) => s.setUser)
   const renameDeviceMutation = useMutation({
-    mutationFn: ({ id, name }: { id: number; name: string | null }) => profileApi.renameDevice(id, name),
-    onSuccess: (res) => {
+    mutationFn: ({ id, name, session }: { id: number; name: string | null; session: SecuritySession }) => profileApi.renameDevice(id, name, session.token),
+    onSuccess: (res, { session }) => {
+      if (!belongsToSession(session)) return
       refetchDevices()
       refetchSessions()
       const me = useAuthStore.getState().user
       if (me?.current_device?.id === res.device.id) setUser({ ...me, current_device: res.device })
       toast.success(res.message)
     },
-    onError: (err: ApiError) => toast.error(err.message),
+    onError: (err: ApiError, { session }) => { if (belongsToSession(session)) toast.error(err.message) },
   })
   const removeDeviceMutation = useMutation({
-    mutationFn: (id: number) => profileApi.removeDevice(id),
-    onSuccess: (res) => { refetchDevices(); refetchSessions(); toast.success(res.message) },
-    onError: (err: ApiError) => toast.error(err.message),
+    mutationFn: ({ id, session }: { id: number; session: SecuritySession }) => profileApi.removeDevice(id, session.token),
+    onSuccess: (res, { session }) => { if (belongsToSession(session)) { refetchDevices(); refetchSessions(); toast.success(res.message) } },
+    onError: (err: ApiError, { session }) => { if (belongsToSession(session)) toast.error(err.message) },
   })
 
   const revokeAllMutation = useMutation({
-    mutationFn: () => profileApi.revokeAllSessions(),
-    onSuccess: () => {
+    mutationFn: (session: SecuritySession) => profileApi.revokeAllSessions(session.token),
+    onSuccess: (_, session) => {
+      if (!belongsToSession(session)) return
       toast.success('All other sessions revoked.')
       setRevokeAllModal(false)
       refetchSessions()
     },
-    onError: (err: ApiError) => toast.error(err.message),
+    onError: (err: ApiError, session) => { if (belongsToSession(session)) toast.error(err.message) },
   })
 
   // ── Initials ──────────────────────────────────────────────────────────────────
@@ -297,6 +317,12 @@ export default function ProfilePage() {
 
   if (isLoading) return (
     <div className="flex items-center justify-center h-64"><Spinner size="lg" /></div>
+  )
+
+  if (!profile) return (
+    <div className="card p-6 text-sm text-surface-600" role="alert">
+      Your profile is unavailable. <button type="button" className="text-brand-600 underline" onClick={() => void refetchProfile()}>Try again</button>
+    </div>
   )
 
   return (
@@ -637,7 +663,7 @@ export default function ProfilePage() {
                       </div>
                       {!s.is_current && (
                         <button
-                          onClick={() => revokeSessionMutation.mutate(s.id)}
+                          onClick={() => { const session = securitySession(); if (session) revokeSessionMutation.mutate({ id: s.id, session }) }}
                           disabled={revokeSessionMutation.isPending}
                           className="btn-ghost btn-sm text-xs text-danger"
                         >
@@ -662,8 +688,8 @@ export default function ProfilePage() {
                     loading={devicesLoading}
                     asAdmin={false}
                     busy={renameDeviceMutation.isPending || removeDeviceMutation.isPending}
-                    onRename={(id, name) => renameDeviceMutation.mutate({ id, name })}
-                    onRemove={(id) => removeDeviceMutation.mutate(id)}
+                    onRename={(id, name) => { const session = securitySession(); if (session) renameDeviceMutation.mutate({ id, name, session }) }}
+                    onRemove={(id) => { const session = securitySession(); if (session) removeDeviceMutation.mutate({ id, session }) }}
                   />
                 </div>
               </div>
@@ -820,7 +846,7 @@ export default function ProfilePage() {
       <Modal open={revokeAllModal} onClose={() => setRevokeAllModal(false)} title="Revoke All Other Sessions" size="sm"
         footer={<>
           <button onClick={() => setRevokeAllModal(false)} className="btn-secondary btn-sm">Cancel</button>
-          <button onClick={() => revokeAllMutation.mutate()} disabled={revokeAllMutation.isPending} className="btn-danger btn-sm">
+          <button onClick={() => { const session = securitySession(); if (session) revokeAllMutation.mutate(session) }} disabled={revokeAllMutation.isPending} className="btn-danger btn-sm">
             {revokeAllMutation.isPending && <Spinner size="xs" className="border-white/30 border-t-white" />}
             Revoke All
           </button>

@@ -21,7 +21,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { clsx } from "clsx";
 import { PriorityBadge, DueBadge, daysUntil, orderMeasurements } from "@/components/production/productionUi";
 import { businessToday } from "@/lib/businessDate";
-import { get, put, post } from "@/api/client";
+import { get, put, post, sessionBound, tokenStorage } from "@/api/client";
+import { useAuthStore } from "@/store/auth.store";
 import { useToastStore } from "@/store/toast.store";
 import { Spinner } from "@/components/ui/Spinner";
 import { PullRefreshIndicator } from "@/components/pwa/PullRefreshIndicator";
@@ -361,6 +362,7 @@ const countKey = (taskId: number, batchId?: number) => `${taskId}:${batchId ?? 0
 
 function usePieceCounts(onRefused: (message: string) => void, onQueued: () => void) {
     const qc = useQueryClient();
+    const sessionScope = useAuthStore((s) => s.sessionScope);
     const [overlay, setOverlay] = useState<Record<string, number>>({});
     const wanted = useRef<Record<string, number>>({});
     const sending = useRef<Set<string>>(new Set());
@@ -373,16 +375,18 @@ function usePieceCounts(onRefused: (message: string) => void, onQueued: () => vo
         });
     };
 
-    const flush = async (key: string, taskId: number, batchId?: number) => {
+    const flush = async (key: string, taskId: number, token: string, batchId?: number) => {
+        const current = () => useAuthStore.getState().sessionScope === sessionScope
+            && useAuthStore.getState().token === token && tokenStorage.get() === token;
         sending.current.add(key);
         try {
             let sent: number | undefined;
             while (wanted.current[key] !== undefined && wanted.current[key] !== sent) {
                 sent = wanted.current[key];
-                await post(`/v1/tailor/tasks/${taskId}/progress`, { quantity_done: sent, batch_id: batchId });
+                await post(`/v1/tailor/tasks/${taskId}/progress`, { quantity_done: sent, batch_id: batchId }, sessionBound(token));
                 // Refresh before letting go of the shown number, so the card
                 // never flashes back to the stale count.
-                if (wanted.current[key] === sent) {
+                if (current() && wanted.current[key] === sent) {
                     await qc.invalidateQueries({ queryKey: ["my-tasks"] });
                 }
             }
@@ -397,9 +401,11 @@ function usePieceCounts(onRefused: (message: string) => void, onQueued: () => vo
                         url: `/api/v1/tailor/tasks/${taskId}/progress`,
                         method: "POST",
                         body: { quantity_done: wanted.current[key], batch_id: batchId },
-                        dedupeKey: `progress:${key}`,
-                    });
-                    onQueued();
+                        // Stable across page reloads; enqueueOffline partitions
+                        // deduplication by the captured account token.
+                        dedupeKey: `progress:${countKey(taskId, batchId)}`,
+                    }, token);
+                    if (current()) onQueued();
                     return;
                 } catch {
                     // Could not even store it: fall through to the refusal.
@@ -408,24 +414,28 @@ function usePieceCounts(onRefused: (message: string) => void, onQueued: () => vo
             // Refused (gate, ceiling, order closed) or failed: show the
             // server's own reason and fall back to the true count.
             forget(key);
-            onRefused(e?.message ?? "Could not record progress");
-            qc.invalidateQueries({ queryKey: ["my-tasks"] });
+            if (current()) {
+                onRefused(e?.message ?? "Could not record progress");
+                qc.invalidateQueries({ queryKey: ["my-tasks"] });
+            }
         } finally {
             sending.current.delete(key);
         }
     };
 
     const record = (task: MyTask, next: number, batchId?: number) => {
-        const key = countKey(task.id, batchId);
+        const auth = useAuthStore.getState();
+        if (!auth.token || auth.sessionScope !== sessionScope || tokenStorage.get() !== auth.token) return;
+        const key = `${sessionScope}:${countKey(task.id, batchId)}`;
         wanted.current[key] = next;
         setOverlay((o) => ({ ...o, [key]: next }));
         navigator.vibrate?.(30);
-        if (!sending.current.has(key)) void flush(key, task.id, batchId);
+        if (!sending.current.has(key)) void flush(key, task.id, auth.token, batchId);
     };
 
     /** The count to show: the tailor's latest tap, else the server's. */
     const shown = (taskId: number, batchId: number | undefined, server: number) =>
-        overlay[countKey(taskId, batchId)] ?? server;
+        overlay[`${sessionScope}:${countKey(taskId, batchId)}`] ?? server;
 
     /** After an offline sync: let the refreshed server counts show again. */
     const clearSettled = () => {
@@ -1659,8 +1669,15 @@ function QueueOrderGroup({
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function TailorWorkspacePage() {
+    const sessionScope = useAuthStore((s) => s.sessionScope);
+    return <TailorWorkspaceContent key={sessionScope} />;
+}
+
+function TailorWorkspaceContent() {
     const toast = useToastStore();
     const qc = useQueryClient();
+    const authToken = useAuthStore((s) => s.token);
+    const sessionScope = useAuthStore((s) => s.sessionScope);
 
     const [activeTab, setActiveTab] = useState<TabId>("focus");
     // focusIndex now refers to an index into activeGroups (order groups)
@@ -1686,13 +1703,15 @@ export default function TailorWorkspacePage() {
     // ── Data ─────────────────────────────────────────────────────────────────
 
     const { data: rawTasks = [], isLoading } = useQuery<MyTask[]>({
-        queryKey: ["my-tasks", queueFilter],
+        queryKey: ["my-tasks", sessionScope, queueFilter],
         queryFn: () =>
             get<MyTask[]>(
                 queueFilter === "all"
                     ? "/v1/tailor/tasks?include_completed=true"
-                    : "/v1/tailor/tasks?include_order_context=true"
+                    : "/v1/tailor/tasks?include_order_context=true",
+                sessionBound(authToken!)
             ),
+        enabled: !!authToken,
         staleTime: 20_000,
         refetchInterval: 30_000,
     });
@@ -1781,12 +1800,16 @@ export default function TailorWorkspacePage() {
         mutationFn: ({
             taskId,
             action,
+            token,
         }: {
             taskId: number;
             action: "start" | "complete" | "pause";
+            token: string;
+            scope: number;
         }) =>
-            put(`/v1/tailor/tasks/${taskId}/status`, { action }),
+            put(`/v1/tailor/tasks/${taskId}/status`, { action }, sessionBound(token)),
         onSuccess: (_, vars) => {
+            if (useAuthStore.getState().sessionScope !== vars.scope || useAuthStore.getState().token !== vars.token || tokenStorage.get() !== vars.token) return;
             if (vars.action === "complete") {
                 const done =
                     rawTasks.find((t) => t.id === vars.taskId) ?? null;
@@ -1802,21 +1825,23 @@ export default function TailorWorkspacePage() {
             qc.invalidateQueries({ queryKey: ["my-tasks"] });
         },
         onError: async (e: ApiError, vars) => {
+            if (e.reason === "session_changed") return;
             if (!isOnline || isNetworkFailure(e)) {
                 try {
                     await enqueueOffline({
                         url: `/api/v1/tailor/tasks/${vars.taskId}/status`,
                         method: "PUT",
                         body: { action: vars.action },
-                    });
-                    toast.info(
-                        "You're offline – update queued and will sync when reconnected."
-                    );
+                    }, vars.token);
+                    if (useAuthStore.getState().sessionScope === vars.scope && useAuthStore.getState().token === vars.token && tokenStorage.get() === vars.token)
+                        toast.info("You're offline – update queued and will sync when reconnected.");
                 } catch {
-                    toast.error("Failed to queue update. Please try again.");
+                    if (useAuthStore.getState().sessionScope === vars.scope && useAuthStore.getState().token === vars.token && tokenStorage.get() === vars.token)
+                        toast.error("Failed to queue update. Please try again.");
                 }
             } else {
-                toast.error(e.message ?? "Something went wrong.");
+                if (useAuthStore.getState().sessionScope === vars.scope && useAuthStore.getState().token === vars.token && tokenStorage.get() === vars.token)
+                    toast.error(e.message ?? "Something went wrong.");
             }
         },
     });
@@ -1864,9 +1889,11 @@ export default function TailorWorkspacePage() {
 
     const handleAction = useCallback(
         (task: MyTask, action: "start" | "complete" | "pause") => {
-            mutation.mutate({ taskId: task.id, action });
+            const auth = useAuthStore.getState();
+            if (auth.token && auth.sessionScope === sessionScope && tokenStorage.get() === auth.token)
+                mutation.mutate({ taskId: task.id, action, token: auth.token, scope: sessionScope });
         },
-        [mutation]
+        [mutation, sessionScope]
     );
 
     // ── Navigation ────────────────────────────────────────────────────────────

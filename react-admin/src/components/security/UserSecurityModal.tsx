@@ -5,9 +5,12 @@ import { Spinner } from "@/components/ui/Spinner";
 import { useToastStore } from "@/store/toast.store";
 import { useAuthStore } from "@/store/auth.store";
 import { userSecurityApi, tierOf } from "@/api/userSecurity";
+import { tokenStorage } from "@/api/client";
 import { DeviceList } from "./DeviceList";
 import type { UserSetup } from "@/types/setup";
 import type { ApiError } from "@/types";
+
+type SecurityContext = { token: string; actorId: number; targetId: number };
 
 export function lockLabel(u: Pick<UserSetup, "locked_at" | "locked_until">): string | null {
     if (u.locked_at) return "Locked";
@@ -38,9 +41,16 @@ export function canResetClerkPin(actorRoles: string[], actorId: number | undefin
  * sessions), see and end their sessions, clear a clerk's terminal PIN.
  */
 export function UserSecurityModal({ user, onClose }: { user: UserSetup | null; onClose: () => void }) {
+    const sessionScope = useAuthStore((s) => s.sessionScope);
+    return <UserSecurityModalContent key={sessionScope} user={user} onClose={onClose} />;
+}
+
+function UserSecurityModalContent({ user, onClose }: { user: UserSetup | null; onClose: () => void }) {
     const toast = useToastStore();
     const qc = useQueryClient();
     const me = useAuthStore((s) => s.user);
+    const token = useAuthStore((s) => s.token);
+    const sessionScope = useAuthStore((s) => s.sessionScope);
     const myRoles = (me?.roles ?? []).map((r) => r.name);
     const [reason, setReason] = useState("");
 
@@ -48,24 +58,34 @@ export function UserSecurityModal({ user, onClose }: { user: UserSetup | null; o
     const pinReset = !!user && canResetClerkPin(myRoles, me?.id, me?.outlet?.id, user);
 
     const sessions = useQuery({
-        queryKey: ["user-sessions", user?.id],
-        queryFn: () => userSecurityApi.sessions(user!.id),
-        enabled: !!user && administer,
+        queryKey: ["user-sessions", user?.id, sessionScope],
+        queryFn: () => userSecurityApi.sessions(user!.id, token!),
+        enabled: !!user && !!token && administer,
     });
 
     const devices = useQuery({
-        queryKey: ["user-devices", user?.id],
-        queryFn: () => userSecurityApi.devices(user!.id),
-        enabled: !!user && administer,
+        queryKey: ["user-devices", user?.id, sessionScope],
+        queryFn: () => userSecurityApi.devices(user!.id, token!),
+        enabled: !!user && !!token && administer,
     });
 
-    const done = (msg: string) => {
+    const done = (msg: string, targetId = user?.id) => {
         toast.success(msg);
         qc.invalidateQueries({ queryKey: ["admin-users"] });
-        qc.invalidateQueries({ queryKey: ["user-sessions", user?.id] });
-        qc.invalidateQueries({ queryKey: ["user-devices", user?.id] });
+        qc.invalidateQueries({ queryKey: ["user-sessions", targetId] });
+        qc.invalidateQueries({ queryKey: ["user-devices", targetId] });
     };
     const failed = (err: ApiError) => { if (err.reason !== "step_up_cancelled") toast.error(err.message); };
+
+    const contextIsCurrent = (context: SecurityContext) => {
+        const current = useAuthStore.getState();
+        return current.token === context.token && tokenStorage.get() === context.token && current.user?.id === context.actorId;
+    };
+    const securityContext = (): SecurityContext | null => {
+        if (!token || !me || !user || !administer) return null;
+        const context = { token, actorId: me.id, targetId: user.id };
+        return contextIsCurrent(context) ? context : null;
+    };
 
     const unlock = useMutation({ mutationFn: () => userSecurityApi.unlock(user!.id), onSuccess: (r) => done(r.message), onError: failed });
     const reset2fa = useMutation({
@@ -73,13 +93,13 @@ export function UserSecurityModal({ user, onClose }: { user: UserSetup | null; o
         onSuccess: (r) => { setReason(""); done(r.message); },
         onError: failed,
     });
-    const endOne = useMutation({ mutationFn: (id: string) => userSecurityApi.revokeSession(user!.id, id), onSuccess: (r) => done(r.message), onError: failed });
-    const endAll = useMutation({ mutationFn: () => userSecurityApi.revokeAllSessions(user!.id), onSuccess: (r) => done(r.message), onError: failed });
+    const endOne = useMutation({ mutationFn: ({ id, context }: { id: string; context: SecurityContext }) => userSecurityApi.revokeSession(context.targetId, id, context.token), onSuccess: (r, { context }) => { if (contextIsCurrent(context)) done(r.message, context.targetId); }, onError: (err: ApiError, { context }) => { if (contextIsCurrent(context)) failed(err); } });
+    const endAll = useMutation({ mutationFn: (context: SecurityContext) => userSecurityApi.revokeAllSessions(context.targetId, context.token), onSuccess: (r, context) => { if (contextIsCurrent(context)) done(r.message, context.targetId); }, onError: (err: ApiError, context) => { if (contextIsCurrent(context)) failed(err); } });
     const renameDevice = useMutation({
-        mutationFn: ({ id, name }: { id: number; name: string | null }) => userSecurityApi.renameDevice(user!.id, id, name),
-        onSuccess: (r) => done(r.message), onError: failed,
+        mutationFn: ({ id, name, context }: { id: number; name: string | null; context: SecurityContext }) => userSecurityApi.renameDevice(context.targetId, id, name, context.token),
+        onSuccess: (r, { context }) => { if (contextIsCurrent(context)) done(r.message, context.targetId); }, onError: (err: ApiError, { context }) => { if (contextIsCurrent(context)) failed(err); },
     });
-    const removeDevice = useMutation({ mutationFn: (id: number) => userSecurityApi.removeDevice(user!.id, id), onSuccess: (r) => done(r.message), onError: failed });
+    const removeDevice = useMutation({ mutationFn: ({ id, context }: { id: number; context: SecurityContext }) => userSecurityApi.removeDevice(context.targetId, id, context.token), onSuccess: (r, { context }) => { if (contextIsCurrent(context)) done(r.message, context.targetId); }, onError: (err: ApiError, { context }) => { if (contextIsCurrent(context)) failed(err); } });
     const resetPin = useMutation({ mutationFn: () => userSecurityApi.resetTerminalPin(user!.id), onSuccess: (r) => done(r.message), onError: failed });
 
     const lock = user ? lockLabel(user) : null;
@@ -130,7 +150,7 @@ export function UserSecurityModal({ user, onClose }: { user: UserSetup | null; o
                             <div className="flex items-center justify-between">
                                 <h4 className="text-xs font-semibold uppercase tracking-wider text-surface-500">Sessions</h4>
                                 {rows.length > 0 && (
-                                    <button onClick={() => endAll.mutate()} disabled={endAll.isPending} className="btn-secondary btn-sm text-danger">End all</button>
+                                    <button onClick={() => { const context = securityContext(); if (context) endAll.mutate(context); }} disabled={endAll.isPending} className="btn-secondary btn-sm text-danger">End all</button>
                                 )}
                             </div>
                             {sessions.isLoading ? <Spinner size="sm" /> : rows.length === 0 ? (
@@ -143,7 +163,7 @@ export function UserSecurityModal({ user, onClose }: { user: UserSetup | null; o
                                                 <p className="font-medium text-surface-800 truncate">{s.device?.label ?? s.agent}{s.locked && <span className="badge badge-neutral text-2xs ml-2">PIN-locked</span>}</p>
                                                 <p className="text-xs text-surface-500">{s.ip} · signed in {new Date(s.signed_in).toLocaleString()} · last used {new Date(s.last_used).toLocaleString()}</p>
                                             </div>
-                                            <button onClick={() => endOne.mutate(s.id)} disabled={endOne.isPending} className="btn-ghost btn-sm text-danger shrink-0">End</button>
+                                            <button onClick={() => { const context = securityContext(); if (context) endOne.mutate({ id: s.id, context }); }} disabled={endOne.isPending} className="btn-ghost btn-sm text-danger shrink-0">End</button>
                                         </li>
                                     ))}
                                 </ul>
@@ -163,8 +183,8 @@ export function UserSecurityModal({ user, onClose }: { user: UserSetup | null; o
                                 loading={devices.isLoading}
                                 asAdmin
                                 busy={renameDevice.isPending || removeDevice.isPending}
-                                onRename={(id, name) => renameDevice.mutate({ id, name })}
-                                onRemove={(id) => removeDevice.mutate(id)}
+                                onRename={(id, name) => { const context = securityContext(); if (context) renameDevice.mutate({ id, name, context }); }}
+                                onRemove={(id) => { const context = securityContext(); if (context) removeDevice.mutate({ id, context }); }}
                             />
                         </section>
                     )}

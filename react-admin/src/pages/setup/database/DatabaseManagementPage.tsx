@@ -157,22 +157,32 @@ function BackupsTab({ pgDumpAvailable }: { pgDumpAvailable: boolean }) {
     });
 
     const handleDownload = async (backup: DatabaseBackup) => {
+        const initiatingToken = tokenStorage.get();
+        if (!initiatingToken) return;
+        const isCurrent = () => tokenStorage.get() === initiatingToken;
         setDownloadingId(backup.id);
         try {
-            const fetchBackup = () => fetch(databaseApi.downloadBackupUrl(backup.id), {
-                headers: { Authorization: `Bearer ${tokenStorage.get() ?? ""}` },
-            });
+            const fetchBackup = () => {
+                if (!isCurrent()) throw new Error("Session changed");
+                return fetch(databaseApi.downloadBackupUrl(backup.id), {
+                    headers: { Authorization: `Bearer ${initiatingToken}` },
+                });
+            };
             let res = await fetchBackup();
+            if (!isCurrent()) return;
             // A full backup is a bulk export: confirm it's you first (step-up).
-            if (await steppedUpFromFetch(res)) res = await fetchBackup();
+            if (await steppedUpFromFetch(res, initiatingToken)) res = await fetchBackup();
+            if (!isCurrent()) return;
             // A backup is a download like any other: the owner approves it.
-            if (await heldFromFetch(res)) return;
+            if (await heldFromFetch(res, initiatingToken)) return;
+            if (!isCurrent()) return;
             if (!res.ok) {
                 const err = await res.json().catch(() => ({ message: "Download failed." }));
-                toast.error(err.message ?? "Download failed.");
+                if (isCurrent()) toast.error(err.message ?? "Download failed.");
                 return;
             }
             const blob = await res.blob();
+            if (!isCurrent()) return;
             const url = URL.createObjectURL(blob);
             const a = document.createElement("a");
             a.href = url;
@@ -182,7 +192,7 @@ function BackupsTab({ pgDumpAvailable }: { pgDumpAvailable: boolean }) {
             document.body.removeChild(a);
             setTimeout(() => URL.revokeObjectURL(url), 5000);
         } catch {
-            toast.error("An error occurred while downloading the backup.");
+            if (isCurrent()) toast.error("An error occurred while downloading the backup.");
         } finally {
             setDownloadingId(null);
         }
