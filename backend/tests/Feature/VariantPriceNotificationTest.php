@@ -11,7 +11,7 @@ use App\Models\ProductVariant;
 use App\Models\User;
 use App\Services\CurrencyPricing;
 use App\Support\ReportingCurrency;
-use Illuminate\Foundation\Testing\DatabaseMigrations;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -24,9 +24,37 @@ use Tests\TestCase;
 
 class VariantPriceNotificationTest extends TestCase
 {
+    private bool $isolatedDatabaseReady = false;
+
     // Real commits are essential: RefreshDatabase wraps the test in a
     // transaction, hiding bugs in the after-commit notification contract.
-    use DatabaseMigrations;
+    // DatabaseMigrations is also unsuitable here: rolling back the entire
+    // history invokes legacy down migrations and can leave a partial schema.
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $database = (string) DB::connection()->getDatabaseName();
+        if (!app()->environment('testing') || !preg_match('/^(test(?:ing)?|test_.+|.+_test(?:ing)?)$/i', $database)) {
+            throw new \RuntimeException('Refusing to reset a database that is not explicitly named for tests.');
+        }
+        Artisan::call('migrate:fresh', ['--force' => true]);
+        $this->isolatedDatabaseReady = true;
+    }
+
+    protected function tearDown(): void
+    {
+        try {
+            // Leave even following non-transactional tests a clean database.
+            if ($this->isolatedDatabaseReady) {
+                Artisan::call('migrate:fresh', ['--force' => true]);
+            }
+        } finally {
+            // Previous RefreshDatabase users may have set this static flag;
+            // ensure the next one rebuilds and owns its transaction normally.
+            RefreshDatabaseState::$migrated = false;
+            parent::tearDown();
+        }
+    }
 
     public function test_direct_and_approved_changes_notify_after_commit_but_pending_and_rollback_do_not(): void
     {
