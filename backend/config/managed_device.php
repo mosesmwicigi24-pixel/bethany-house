@@ -1,7 +1,8 @@
 <?php
 
-// Experimental foundation only. There are deliberately no routes, enrollment
-// handlers or sign-in integrations. Turning this on does not enable the feature.
+// Experimental internal-only foundation. There are no routes, production
+// enrollment handlers, or sign-in integrations. Turning this on does not
+// install the helper or enable the feature for users.
 return [
     'enabled' => false,
     'issuer_key_id' => null,
