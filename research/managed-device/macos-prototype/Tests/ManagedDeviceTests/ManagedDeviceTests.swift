@@ -86,6 +86,66 @@ final class ManagedDeviceTests: XCTestCase {
         XCTAssertEqual(DeviceKeySelection.error(for: errSecItemNotFound), .notFound)
         XCTAssertEqual(DeviceKeySelection.error(for: -999999), .operationFailed)
     }
+    final class MockEnrollment: AuthenticatedEnrollmentStore {
+        var calls = 0; var allowed = true; var fingerprint = Data()
+        func lookup(_ c: Challenge, browser: ExpectedContext.Browser) throws -> HostEnrollment {
+            calls += 1; guard allowed else { throw DeviceProofError.invalid }
+            return HostEnrollment(device:c.device, account:c.account, session:c.session, association:c.association, browser:browser, expectedSPKISHA256:fingerprint)
+        }
+    }
+    final class MockProvider: HostSignerProvider {
+        var calls = 0; let signer: InMemoryDeviceSigner
+        init(_ signer: InMemoryDeviceSigner) { self.signer = signer }
+        func open(_ enrollment: HostEnrollment) throws -> DeviceSigner { calls += 1; return signer }
+    }
+    func testResearchHostAuthenticationOrderRevocationAndReplay() throws {
+        let (v,raw) = try fixture(); let c = v.challenge
+        let signer = InMemoryDeviceSigner(deviceID:c.device), store = MockEnrollment(), provider = MockProvider(signer)
+        store.fingerprint = Data(SHA256.hash(data:signer.publicKeySPKI))
+        let engine = try ResearchHostEngine(issuerSPKI:[c.issuerKeyId:Base64URL.decode(v.issuerPublicKeySpki)], enrollmentStore:store, signerProvider:provider)
+        func roundtrip(_ body:Data, browser:ExpectedContext.Browser = .safari) throws -> Bool {
+            let output = try engine.receive(NativeFrameDecoder.encode(body), browser:browser, nowMillis:c.issuedAt+1)
+            var parser = NativeFrameDecoder(); let data = try parser.consume(output[0])[0]
+            return (try JSONSerialization.jsonObject(with:data) as! [String:Any])["ok"] as! Bool
+        }
+        XCTAssertFalse(try roundtrip(request(raw) { $0["id"] = "tampered" }))
+        XCTAssertEqual(store.calls,0); XCTAssertEqual(provider.calls,0)
+        XCTAssertFalse(try roundtrip(request(raw),browser:.chrome)); XCTAssertEqual(store.calls,0)
+        store.allowed = false; XCTAssertFalse(try roundtrip(request(raw))); XCTAssertEqual(provider.calls,0)
+        store.allowed = true; store.fingerprint = Data(repeating:7,count:32)
+        XCTAssertFalse(try roundtrip(request(raw))); XCTAssertEqual(provider.calls,1)
+        store.fingerprint = Data(SHA256.hash(data:signer.publicKeySPKI))
+        XCTAssertTrue(try roundtrip(request(raw))); XCTAssertEqual(provider.calls,2)
+        XCTAssertFalse(try roundtrip(request(raw))); XCTAssertEqual(provider.calls,2)
+        store.allowed = false; XCTAssertFalse(try roundtrip(request(raw))); XCTAssertEqual(provider.calls,2)
+        try engine.finish()
+    }
+    func testHostCacheEvictsOnlyExpiredChallengesAndRejectsClockRollback() throws {
+        let (v, raw) = try fixture(); let base = v.challenge.issuedAt
+        let issuer = Curve25519.Signing.PrivateKey(), signer = InMemoryDeviceSigner(deviceID:v.challenge.device)
+        let prefix = Data([0x30,0x2a,0x30,0x05,0x06,0x03,0x2b,0x65,0x70,0x03,0x21,0x00])
+        let store = MockEnrollment(), provider = MockProvider(signer)
+        store.fingerprint = Data(SHA256.hash(data:signer.publicKeySPKI))
+        let engine = try ResearchHostEngine(issuerSPKI:["issuer-test":prefix+issuer.publicKey.rawRepresentation], enrollmentStore:store, signerProvider:provider)
+        func message(_ index:Int, issued:Int64) throws -> Data {
+            var fields = raw["challenge"] as! [String:Any]
+            fields["issuerKeyId"] = "issuer-test"; fields["id"] = "id-\(index)"; fields["session"] = "session-\(index)"
+            fields["issuedAt"] = issued; fields["expiresAt"] = issued + 30_000
+            let c = try JSONDecoder().decode(Challenge.self, from:JSONSerialization.data(withJSONObject:fields))
+            let signature = try issuer.signature(for:c.canonicalBytes())
+            return try JSONSerialization.data(withJSONObject:["type":"sign_challenge","challenge":fields,"serverSignature":Base64URL.encode(signature)])
+        }
+        func roundtrip(_ msg:Data, now:Int64) throws -> Bool {
+            let response = try engine.receive(NativeFrameDecoder.encode(msg), browser:.safari, nowMillis:now)
+            var parser = NativeFrameDecoder(); let body = try parser.consume(response[0])[0]
+            return (try JSONSerialization.jsonObject(with:body) as! [String:Any])["ok"] as! Bool
+        }
+        for i in 0..<100 { XCTAssertTrue(try roundtrip(message(i,issued:base),now:base+1)) }
+        XCTAssertFalse(try roundtrip(message(100,issued:base),now:base+1))
+        XCTAssertFalse(try roundtrip(message(0,issued:base),now:base+1))
+        XCTAssertTrue(try roundtrip(message(100,issued:base+30_001),now:base+30_001))
+        XCTAssertFalse(try roundtrip(message(0,issued:base),now:base+1))
+    }
     func testIssuerRotation() throws {
         let (v,raw) = try fixture(); let c = v.challenge; let svc = try service(v).0
         let next = Curve25519.Signing.PrivateKey(); let prefix = Data([0x30,0x2a,0x30,0x05,0x06,0x03,0x2b,0x65,0x70,0x03,0x21,0x00])
