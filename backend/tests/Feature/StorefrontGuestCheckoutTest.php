@@ -300,7 +300,7 @@ class StorefrontGuestCheckoutTest extends TestCase
         $res->assertStatus(422);
     }
 
-    public function test_variable_product_requires_an_available_option_before_any_order_or_customer_is_created(): void
+    public function test_quoted_variable_product_requires_an_available_option_before_any_write(): void
     {
         $product = $this->makeProduct(['product_type' => 'variable'], ['KES' => 5000]);
         $variant = ProductVariant::create([
@@ -310,6 +310,7 @@ class StorefrontGuestCheckoutTest extends TestCase
         $customerCount = DB::table('customers')->count();
         foreach ([[], ['variant_id' => null]] as $selection) {
             $response = $this->postJson('/api/v1/storefront/orders', $this->payload($product, [
+                'preview' => true,
                 'items' => [array_merge(['slug' => $product->slug, 'quantity' => 1], $selection)],
             ]));
             $response->assertStatus(422);
@@ -318,12 +319,39 @@ class StorefrontGuestCheckoutTest extends TestCase
             $this->assertSame($customerCount, DB::table('customers')->count());
         }
 
+        $validPreview = $this->postJson('/api/v1/storefront/orders', $this->payload($product, [
+            'preview' => true,
+            'items' => [['slug' => $product->slug, 'variant_id' => $variant->id, 'quantity' => 1]],
+        ]))->assertOk();
+        $response = $this->postJson('/api/v1/storefront/orders', $this->payload($product, [
+            'quote_token' => $validPreview->json('quote_token'),
+        ]));
+        $response->assertStatus(422);
+        $this->assertStringContainsString('Choose an available option', $response->json('message'));
+        $this->assertSame(0, Order::count());
+        $this->assertSame($customerCount, DB::table('customers')->count());
+
         $variant->update(['is_active' => false]);
-        $response = $this->postJson('/api/v1/storefront/orders', $this->payload($product));
+        $response = $this->postJson('/api/v1/storefront/orders', $this->payload($product, ['preview' => true]));
         $response->assertStatus(422);
         $this->assertStringContainsString('No options are currently available', $response->json('message'));
         $this->assertSame(0, Order::count());
         $this->assertSame($customerCount, DB::table('customers')->count());
+    }
+
+    public function test_legacy_variable_order_without_option_retains_parent_price_during_rollout(): void
+    {
+        $product = $this->makeProduct(['product_type' => 'variable'], ['KES' => 5000]);
+        ProductVariant::create(['product_id' => $product->id, 'sku' => $product->sku . '-LEGACY',
+            'variant_name' => 'Different price', 'attributes' => ['Colour' => 'Red'], 'is_active' => true]);
+        \Illuminate\Support\Facades\Log::spy();
+        $response = $this->postJson('/api/v1/storefront/orders', $this->payload($product))->assertCreated();
+        $order = Order::where('order_number', $response->json('order.order_number'))->firstOrFail();
+        $item = OrderItem::where('order_id', $order->id)->firstOrFail();
+        $this->assertNull($item->product_variant_id);
+        $this->assertEquals(5000, (float) $item->unit_price);
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')->once()
+            ->with('storefront_legacy_variable_without_variant_attempt', ['product_id' => $product->id]);
     }
 
     public function test_inactive_or_other_products_variant_is_rejected(): void

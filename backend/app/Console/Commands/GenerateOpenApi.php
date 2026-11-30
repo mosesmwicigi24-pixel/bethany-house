@@ -252,7 +252,7 @@ class GenerateOpenApi extends Command
     private const OPERATIONS = [
         'POST /api/v1/storefront/orders' => [
             'summary' => 'Preview or place a storefront guest order',
-            'description' => 'Set preview to true to calculate a read-only quote and a token valid for five minutes. Submit the same order details and quote_token after the customer reviews the server total. A changed, expired or invalid quote returns PRICE_CHANGED before order writes. Legacy requests omitting quote_token retain existing behavior; clients should not retry an ambiguous submission with a new request ID.',
+            'description' => 'Set preview to true to calculate a read-only quote and a token valid for five minutes. Submit the same order details and quote_token after the customer reviews the server total. A changed, expired or invalid quote returns PRICE_CHANGED before order writes. Quoted variable products require a selected variant. During rollout legacy requests omitting quote_token retain existing parent-price behavior even when no variant is selected; this may bypass variant-specific pricing. Clients should not retry an ambiguous submission with a new request ID.',
             'requestBody' => ['content' => ['application/json' => ['schema' => [
                 'type' => 'object', 'additionalProperties' => true,
                 'required' => ['customer', 'delivery', 'payment_method', 'items'],

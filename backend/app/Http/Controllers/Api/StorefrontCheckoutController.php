@@ -158,15 +158,24 @@ class StorefrontCheckoutController extends Controller
                     ], 422);
                 }
             } elseif ($product->product_type === 'variable') {
-                // A parent price is not a substitute for the selected size,
-                // colour or design: each option can have its own approved
-                // price. Old carts must ask the customer to choose again.
-                $hasOptions = $product->variants()->where('is_active', true)->exists();
-                return response()->json([
-                    'message' => $hasOptions
-                        ? "Choose an available option for '{$item['slug']}' before checking out."
-                        : "No options are currently available for '{$item['slug']}'.",
-                ], 422);
+                // New quoted clients must select an option. During the staged
+                // rollout, old open storefront tabs still invent a successful
+                // order on any 422, so retain their preexisting parent-price
+                // behavior until legacy clients have drained. This is a
+                // temporary compatibility risk, not variant-price parity.
+                if (!empty($validated['preview']) || !empty($validated['quote_token'])) {
+                    $hasOptions = $product->variants()->where('is_active', true)->exists();
+                    return response()->json([
+                        'message' => $hasOptions
+                            ? "Choose an available option for '{$item['slug']}' before checking out."
+                            : "No options are currently available for '{$item['slug']}'.",
+                    ], 422);
+                }
+                // Attempt counter for rollout monitoring; never log customer
+                // details, request bodies, addresses or payment identifiers.
+                \Illuminate\Support\Facades\Log::notice('storefront_legacy_variable_without_variant_attempt', [
+                    'product_id' => $product->id,
+                ]);
             }
 
             $priceRows = $variant ? $variant->prices : $product->prices;
