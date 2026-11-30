@@ -431,6 +431,62 @@ class VariantPriceOverrideTest extends TestCase
         $this->assertNull($this->price($this->variant->id, 'ZMW'));
     }
 
+    public function test_public_variant_price_rows_remain_json_arrays_after_multiple_placeholder_replacements(): void
+    {
+        // Multiple zero rows in the middle reproduce the sparse-key pattern
+        // seen in production (e.g. 0, 2, 3, 4, 5). Public projections must
+        // replace them without ever serializing a JSON object as `prices`.
+        DB::table('product_prices')->where('product_variant_id', $this->variant->id)->delete();
+        foreach ([['KES', 10000], ['USD', 0], ['ZMW', 1400], ['ZAR', 0], ['GBP', 12]] as [$currency, $amount]) {
+            DB::table('product_prices')->insert(['product_id' => $this->product->id, 'product_variant_id' => $this->variant->id,
+                'currency_code' => $currency, 'regular_price' => $amount, 'cost_price' => 4,
+                'created_at' => now(), 'updated_at' => now()]);
+        }
+        $empty = $this->variant('T-OVERRIDE-EMPTY');
+        DB::table('product_variants')->where('id', $empty->id)->update(['price_override_mode' => 'custom']);
+        $this->product->update(['status' => 'active', 'published_at' => now()->subDay(), 'product_type' => 'variable']);
+        ProductTranslation::create(['product_id' => $this->product->id, 'language_code' => 'en', 'name' => 'Price list regression']);
+        $storedBefore = DB::table('product_prices')->where('product_variant_id', $this->variant->id)
+            ->orderBy('id')->get(['id', 'currency_code', 'regular_price', 'cost_price'])->toArray();
+
+        foreach (['', '?currency=USD', '?currency=ZAR', ''] as $query) {
+            $response = $this->getJson("/api/v1/products/{$this->product->id}/variants{$query}")->assertOk();
+            // Decode as objects to distinguish a JSON object with numeric
+            // keys from a genuine JSON array (associative decoding can hide it).
+            $body = json_decode($response->getContent(), false, 512, JSON_THROW_ON_ERROR);
+            $variants = collect($body->data)->keyBy('id');
+            foreach ([$this->variant->id, $this->sibling->id, $empty->id] as $id) {
+                $this->assertIsArray($variants[$id]->prices, "Variant {$id} prices must be a JSON array.");
+            }
+            $rows = collect($variants[$this->variant->id]->prices)->keyBy('currency_code');
+            $this->assertCount(5, $rows);
+            $this->assertEquals(100, (float) $rows['USD']->regular_price);
+            $this->assertEquals(2000, (float) $rows['ZAR']->regular_price);
+            $this->assertEquals(1400, (float) $rows['ZMW']->regular_price);
+            $this->assertEquals(12, (float) $rows['GBP']->regular_price);
+            $this->assertTrue($rows['USD']->is_computed);
+            $this->assertTrue($rows['ZAR']->is_computed);
+            $this->assertSame([], $variants[$empty->id]->prices);
+            $this->assertStringNotContainsString('cost_price', $response->getContent());
+        }
+
+        $detail = $this->getJson("/api/v1/products/{$this->product->slug}")->assertOk();
+        $public = json_decode($detail->getContent(), false, 512, JSON_THROW_ON_ERROR);
+        foreach ($public->product->variants as $variant) $this->assertIsArray($variant->prices);
+        $this->assertStringNotContainsString('cost_price', $detail->getContent());
+
+        // Admin and native editors use adminShow/formatDetail, which serializes
+        // the real stored rows rather than the public computed projections.
+        Sanctum::actingAs($this->owner);
+        $admin = $this->getJson("/api/v1/admin/products/{$this->product->id}")->assertOk();
+        $adminBody = json_decode($admin->getContent(), false, 512, JSON_THROW_ON_ERROR);
+        $adminVariant = collect($adminBody->product->variants)->firstWhere('id', $this->variant->id);
+        $this->assertIsArray($adminVariant->prices);
+        $this->assertEquals(0, (float) collect($adminVariant->prices)->firstWhere('currency_code', 'USD')->regular_price);
+        $this->assertEquals($storedBefore, DB::table('product_prices')->where('product_variant_id', $this->variant->id)
+            ->orderBy('id')->get(['id', 'currency_code', 'regular_price', 'cost_price'])->toArray());
+    }
+
     public function test_public_chained_currency_uses_stored_variant_rows_just_like_checkout(): void
     {
         // The parent has USD 120 but this inherited variant only has its KES

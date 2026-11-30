@@ -264,7 +264,7 @@ class ProductController extends Controller
                 if ($resolved === null) continue;
                 // Drop a zero placeholder for this currency so it cannot mask
                 // the computed figure for clients that pick the first row.
-                $prices = $variant->prices->reject(fn ($row) => strtoupper((string) $row->currency_code) === $currency);
+                $prices = $variant->prices->reject(fn ($row) => strtoupper((string) $row->currency_code) === $currency)->values();
                 $row = new ProductPrice();
                 $row->forceFill(['product_id' => $product->id, 'product_variant_id' => $variant->id,
                     'currency_code' => $currency, 'regular_price' => $resolved['regular_price'],
@@ -278,6 +278,10 @@ class ProductController extends Controller
                 $prices->push($row);
                 $variant->setRelation('prices', $prices);
             }
+            // Eloquent serializes a collection with sparse numeric keys as a
+            // JSON object. The public API promises a list, including when no
+            // projection was necessary or a resolver could not add a row.
+            $variant->setRelation('prices', $variant->prices->values());
         }
     }
 
