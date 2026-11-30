@@ -218,7 +218,13 @@ class StorefrontCheckoutController extends Controller
             if ($isCustom) {
                 if ($profile) {
                     $result = \App\Support\MeasurementProfiles::snapshot($product, $profile, $item['measurement_profile_version'], $measurements);
-                    if (isset($result['error'])) return response()->json(['message' => $result['error']], $result['status']);
+                    if (isset($result['error'])) {
+                        $body = ['message' => $result['error']];
+                        // This branch runs before this request writes any customer
+                        // or order data; clients may safely ask for a new sheet.
+                        if ($result['status'] === 409) $body['code'] = 'MEASUREMENT_SHEET_CHANGED';
+                        return response()->json($body, $result['status']);
+                    }
                     $measurements = $result['values'];
                     $profileSnapshot = $result['snapshot'];
                 } else {
@@ -368,7 +374,10 @@ class StorefrontCheckoutController extends Controller
                 if (!$current || !$current->is_producible || $fields === null
                     || !hash_equals(\App\Support\MeasurementProfiles::version($fields), $snapshot['version'])) {
                     DB::rollBack();
-                    return response()->json(['message' => 'The measurement sheet changed. Reload and review your measurements.'], 409);
+                    return response()->json([
+                        'code' => 'MEASUREMENT_SHEET_CHANGED',
+                        'message' => 'The measurement sheet changed. Reload and review your measurements.',
+                    ], 409);
                 }
             }
             // ── CRM: find or create the customer record ───────────────────────

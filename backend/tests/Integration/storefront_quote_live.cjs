@@ -53,5 +53,45 @@ function fixture(action) {
   assert.equal(placed.currency, fresh.currency);
   assert.equal(placed.total, fresh.total);
   assert.equal(fixture('counts').orders, before.orders + 1);
-  process.stdout.write('Real Hub/storefront quote, stale-price rejection and accepted order passed.\n');
+
+  // Read the real public product contract, then use the actual storefront cart
+  // builder and quote/submit functions for a measured, profile-aware garment.
+  const garment = fixture('create-profile');
+  const productResponse = await fetch(`${api.href.replace(/\/$/, '')}/products/${garment.slug}`, {
+    headers: { Accept: 'application/json' },
+  });
+  assert.equal(productResponse.status, 200);
+  const product = (await productResponse.json()).product;
+  const profile = product.measurement_profiles.ladies;
+  const version = product.measurement_profile_versions.ladies;
+  assert.deepEqual(profile, [{ name: 'Bust', unit: 'in', required: true }]);
+  assert.match(version, /^[a-f0-9]{64}$/);
+  const profileDraft = buildOnlineOrder([{
+    slug: garment.slug, qty: 1, measurements: { Bust: '38' },
+    measurement_profile: 'ladies', measurement_profile_version: version,
+  }], {
+    currency: 'KES', countryCode: 'KE', firstName: 'CI', lastName: 'Tailoring', phone: '+254700000002',
+    deliveryMethod: 'pickup', paymentMethod: 'cash_on_delivery',
+    resolve: (slug) => slug === garment.slug ? { name: 'CI tailored gown', price: 2400, prices: { KES: 2400 } } : undefined,
+  });
+  const profileBefore = fixture('counts');
+  const profileQuote = await previewOnlineOrder(profileDraft);
+  assert.ok(profileQuote, 'the real storefront must accept a profile-aware quote');
+  assert.equal(profileQuote.lines[0].effective, 2400);
+  assert.deepEqual(fixture('counts'), profileBefore, 'profile preview must be read-only');
+  const altered = structuredClone(profileDraft);
+  altered.items[0].measurements.Bust = '39';
+  assert.deepEqual(await submitOnlineOrder(altered, 'ci-profile-altered', profileQuote.token), { status: 'price_changed' });
+  assert.deepEqual(fixture('counts'), profileBefore, 'changed measurements must not create an order');
+  const profilePlaced = await submitOnlineOrder(profileDraft, 'ci-profile-accepted', profileQuote.token);
+  assert.equal(profilePlaced.status, 'confirmed');
+  assert.equal(profilePlaced.total, profileQuote.total);
+  const stored = fixture('profile-result');
+  assert.equal(Number(stored.product_id), garment.product_id);
+  assert.deepEqual(stored.snapshot, { profile: 'ladies', version, fields: profile });
+  assert.deepEqual(stored.measurements, { Bust: '38', gender: 'ladies' });
+  assert.deepEqual(stored.job_measurements, stored.measurements);
+  assert.equal(Number(stored.job_order_item_id), Number(stored.order_item_id));
+  assert.equal(fixture('counts').orders, profileBefore.orders + 1);
+  process.stdout.write('Real Hub/storefront legacy and profile-aware quotes, rejection and saved snapshots passed.\n');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

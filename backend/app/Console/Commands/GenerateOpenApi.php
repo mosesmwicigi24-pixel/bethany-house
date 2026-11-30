@@ -292,6 +292,11 @@ class GenerateOpenApi extends Command
                     ['type' => 'object', 'required' => ['order'], 'additionalProperties' => true],
                 ]]]]],
                 '201' => ['description' => 'Order created', 'content' => ['application/json' => ['schema' => ['type' => 'object', 'required' => ['order'], 'additionalProperties' => true]]]],
+                '409' => ['description' => 'A selected measurement sheet changed. This request made no customer or order writes.', 'content' => ['application/json' => ['schema' => [
+                    'type' => 'object', 'required' => ['code', 'message'], 'properties' => [
+                        'code' => ['const' => 'MEASUREMENT_SHEET_CHANGED'], 'message' => ['type' => 'string'],
+                    ],
+                ]]]],
                 '422' => ['description' => 'Validation failed, item unavailable, or the quote changed or expired', 'content' => ['application/json' => ['schema' => ['anyOf' => [
                     ['$ref' => '#/components/schemas/ValidationError'],
                     ['type' => 'object', 'required' => ['code', 'message'], 'properties' => ['code' => ['const' => 'PRICE_CHANGED'], 'message' => ['type' => 'string']]],

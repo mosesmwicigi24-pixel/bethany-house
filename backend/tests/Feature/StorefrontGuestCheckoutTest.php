@@ -80,8 +80,25 @@ class StorefrontGuestCheckoutTest extends TestCase
             'slug' => $gown->slug, 'quantity' => 1, 'measurements' => ['Chest' => '40'],
             'measurement_profile' => 'men', 'measurement_profile_version' => MeasurementProfiles::version($fields),
         ]]]);
-        $this->postJson('/api/v1/storefront/orders', $payload)->assertStatus(409);
+        $this->postJson('/api/v1/storefront/orders', $payload)->assertStatus(409)
+            ->assertJsonPath('code', 'MEASUREMENT_SHEET_CHANGED');
         $this->assertTrue($changed, 'The profile change must occur at the intended interleaving.');
+        $this->assertSame(0, Order::count());
+        $this->assertDatabaseMissing('customers', ['phone' => '+254712345678']);
+    }
+
+    public function test_stale_profile_is_explicitly_rejected_before_any_order_write(): void
+    {
+        $gown = $this->makeProduct(['is_producible' => true]);
+        $fields = [['name' => 'Chest', 'unit' => 'in', 'required' => true]];
+        $gown->measurement_profiles = ['men' => $fields, 'ladies' => null];
+        $gown->save();
+        $payload = $this->payload($gown, ['items' => [[
+            'slug' => $gown->slug, 'quantity' => 1, 'measurements' => ['Chest' => '40'],
+            'measurement_profile' => 'men', 'measurement_profile_version' => MeasurementProfiles::version([]),
+        ]]]);
+        $this->postJson('/api/v1/storefront/orders', $payload)->assertStatus(409)
+            ->assertJsonPath('code', 'MEASUREMENT_SHEET_CHANGED');
         $this->assertSame(0, Order::count());
         $this->assertDatabaseMissing('customers', ['phone' => '+254712345678']);
     }
