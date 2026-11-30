@@ -128,8 +128,20 @@ jobs:
           docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image_id"
           printf 'api_image_repo_digests:\n'
           docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image_id"
+          printf 'admin_container='
+          docker inspect --format '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}} {{.Config.Image}} {{.Image}}' bethany_react_admin 2>/dev/null || printf 'unavailable\n'
+          for service in bethany_queue bethany_scheduler; do
+            printf '%s=' "$service"
+            docker inspect --format '{{.State.Running}} {{.Config.Image}} {{.Image}}' "$service" 2>/dev/null || printf 'unavailable\n'
+          done
           docker exec -i bethany_postgres sh -c 'PGOPTIONS="-c default_transaction_read_only=on" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
           SELECT 'transaction_read_only=' || current_setting('transaction_read_only');
+          SELECT 'measurement_migration=' || CASE WHEN EXISTS (
+            SELECT 1 FROM public.migrations WHERE migration = '2026_12_01_010000_add_measurement_profiles_to_products'
+          ) THEN 'recorded' ELSE 'not-recorded' END;
+          SELECT 'measurement_profile_columns=' || count(*) FROM information_schema.columns
+            WHERE table_schema = 'public' AND ((table_name = 'products' AND column_name = 'measurement_profiles')
+              OR (table_name = 'order_items' AND column_name = 'measurement_profile_snapshot'));
           SELECT 'override_migration=' || CASE WHEN EXISTS (
             SELECT 1 FROM public.migrations WHERE migration = '2026_11_30_190000_add_variant_price_override_mode'
           ) THEN 'recorded' ELSE 'not-recorded' END;
