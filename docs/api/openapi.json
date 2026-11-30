@@ -45717,6 +45717,144 @@
                 }
             }
         },
+        "/api/v1/admin/security/managed-device-proofs/challenge": {
+            "post": {
+                "operationId": "post_v1_admin_security_managed_device_proofs_challenge",
+                "summary": "Challenge (ManagedDeviceProof)",
+                "tags": [
+                    "security"
+                ],
+                "security": [
+                    {
+                        "bearer": []
+                    }
+                ],
+                "x-staff-only": true,
+                "x-throttle": [
+                    "api",
+                    "admin-api",
+                    "10,1"
+                ],
+                "description": "Disabled experimental proof transport. Issuance is account scoped and bounded. It does not grant session trust.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ManagedDeviceProofRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "A session-bound signed BHDP challenge",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ManagedDeviceProofChallenge"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthenticated"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/Forbidden"
+                    },
+                    "404": {
+                        "description": "Disabled or no eligible association"
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/ValidationError"
+                    },
+                    "423": {
+                        "$ref": "#/components/responses/Locked"
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/RateLimited"
+                    },
+                    "503": {
+                        "description": "Proof service temporarily unavailable"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/security/managed-device-proofs/{challengeId}/verify": {
+            "post": {
+                "operationId": "post_v1_admin_security_managed_device_proofs_by_challengeId_verify",
+                "summary": "Verify (ManagedDeviceProof)",
+                "tags": [
+                    "security"
+                ],
+                "parameters": [
+                    {
+                        "name": "challengeId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "bearer": []
+                    }
+                ],
+                "x-staff-only": true,
+                "x-throttle": [
+                    "api",
+                    "admin-api",
+                    "10,1"
+                ],
+                "description": "Consume a one-use signature proof for this session. A valid signature does not grant trust or change login.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ManagedDeviceProofAnswer"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Signature accepted; no session trust conferred",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ManagedDeviceProofResult"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthenticated"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/Forbidden"
+                    },
+                    "404": {
+                        "description": "Disabled, invalid, expired, replayed or unavailable"
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/ValidationError"
+                    },
+                    "423": {
+                        "$ref": "#/components/responses/Locked"
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/RateLimited"
+                    },
+                    "503": {
+                        "description": "Proof service temporarily unavailable"
+                    }
+                }
+            }
+        },
         "/api/v1/admin/security/sign-in-locations/{eventId}": {
             "get": {
                 "operationId": "get_v1_admin_security_sign_in_locations_by_eventId",
@@ -56796,6 +56934,136 @@
             }
         },
         "schemas": {
+            "ManagedDeviceProofRequest": {
+                "type": "object",
+                "required": [
+                    "machine_id",
+                    "browser"
+                ],
+                "properties": {
+                    "machine_id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "browser": {
+                        "type": "string",
+                        "enum": [
+                            "Chrome",
+                            "Safari"
+                        ]
+                    }
+                },
+                "additionalProperties": false
+            },
+            "ManagedDeviceProofChallenge": {
+                "type": "object",
+                "required": [
+                    "challenge",
+                    "serverSignature"
+                ],
+                "properties": {
+                    "serverSignature": {
+                        "type": "string",
+                        "description": "Ed25519 signature, unpadded base64url"
+                    },
+                    "challenge": {
+                        "type": "object",
+                        "required": [
+                            "v",
+                            "purpose",
+                            "issuerKeyId",
+                            "id",
+                            "nonce",
+                            "audience",
+                            "account",
+                            "session",
+                            "device",
+                            "association",
+                            "browser",
+                            "issuedAt",
+                            "expiresAt"
+                        ],
+                        "properties": {
+                            "v": {
+                                "type": "integer",
+                                "const": 1
+                            },
+                            "purpose": {
+                                "type": "string"
+                            },
+                            "issuerKeyId": {
+                                "type": "string"
+                            },
+                            "id": {
+                                "type": "string",
+                                "format": "uuid"
+                            },
+                            "nonce": {
+                                "type": "string"
+                            },
+                            "audience": {
+                                "type": "string"
+                            },
+                            "account": {
+                                "type": "string"
+                            },
+                            "session": {
+                                "type": "string"
+                            },
+                            "device": {
+                                "type": "string"
+                            },
+                            "association": {
+                                "type": "string"
+                            },
+                            "browser": {
+                                "type": "string",
+                                "enum": [
+                                    "Chrome",
+                                    "Safari"
+                                ]
+                            },
+                            "issuedAt": {
+                                "type": "integer"
+                            },
+                            "expiresAt": {
+                                "type": "integer"
+                            }
+                        }
+                    }
+                }
+            },
+            "ManagedDeviceProofAnswer": {
+                "type": "object",
+                "required": [
+                    "proof"
+                ],
+                "properties": {
+                    "proof": {
+                        "type": "string",
+                        "maxLength": 144,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                    }
+                },
+                "additionalProperties": false
+            },
+            "ManagedDeviceProofResult": {
+                "type": "object",
+                "required": [
+                    "proof_valid",
+                    "session_trusted"
+                ],
+                "properties": {
+                    "proof_valid": {
+                        "type": "boolean",
+                        "const": true
+                    },
+                    "session_trusted": {
+                        "type": "boolean",
+                        "const": false
+                    }
+                }
+            },
             "Message": {
                 "type": "object",
                 "required": [
