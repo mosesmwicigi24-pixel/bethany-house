@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Enums\DataScope;
 use App\Models\Customer;
 use App\Models\Order;
+use App\Models\Payment;
 use App\Models\SalesDocument;
 use App\Models\User;
 use App\Services\DataScopeResolver;
@@ -104,12 +105,34 @@ final class CustomerOrderHistory
             ->all();
     }
 
+    /** @return array<int, float> Net settled credit in each order's currency. */
+    public static function paymentTotals(Collection $orders): array
+    {
+        if ($orders->isEmpty()) {
+            return [];
+        }
+
+        return SettledPayment::where(Payment::query())->whereIn('order_id', $orders->pluck('id'))
+            ->groupBy('order_id')
+            ->selectRaw('order_id, SUM(' . PaymentCredit::netSql() . ') AS paid')
+            ->pluck('paid', 'order_id')
+            ->map(fn ($amount) => (float) $amount)
+            ->all();
+    }
+
     /**
      * One order, in the shape the chat agent reads. `channel` is the sales
      * bucket (till / web / chat / quoted) beside the legacy order_type.
      */
-    public static function row(Order $order, array $invoiceNumbers = []): array
+    public static function row(Order $order, array $invoiceNumbers, array $paymentTotals): array
     {
+        $paid = $paymentTotals[$order->id] ?? null;
+        // Old imported paid/deposit orders may not have a settled ledger row.
+        // Preserve the distinction between a known zero and an unknown balance.
+        if ($paid === null && !in_array($order->payment_status, ['paid', 'partial', 'partially_paid', 'deposit'], true)) {
+            $paid = 0.0;
+        }
+
         return [
             'id'             => $order->id,
             'order_number'   => $order->order_number,
@@ -122,6 +145,8 @@ final class CustomerOrderHistory
             'invoice_number' => $invoiceNumbers[$order->id] ?? null,
             'total_amount'   => (float) $order->total_amount,
             'subtotal'       => (float) $order->subtotal,
+            'amount_paid'    => $paid === null ? null : round($paid, 2),
+            'balance_due'    => $paid === null ? null : round(max(0, (float) $order->total_amount - $paid), 2),
             'currency_code'  => $order->currency_code,
             'created_at'     => $order->created_at?->toIso8601String(),
             'items'          => $order->items->map(fn ($i) => [

@@ -429,4 +429,29 @@ class CustomerOrderHistoryTest extends TestCase
 
         $this->assertEqualsCanonicalizing(['T-HIST-I', 'T-HIST-C', 'T-HIST-T', 'T-HIST-X'], $numbers);
     }
+
+    public function test_by_phone_returns_settled_net_payments_and_open_balance(): void
+    {
+        $order = $this->o['C'];
+        $order->update(['payment_status' => 'deposit']);
+        $order->payments()->create([
+            'payment_method' => 'cash', 'status' => 'paid', 'amount' => 1200,
+            'currency_code' => 'KES', 'refund_amount' => 200,
+        ]);
+        $order->payments()->create([
+            'payment_method' => 'cash', 'status' => 'paid', 'amount' => 600,
+            'currency_code' => 'KES', 'requires_approval' => true, 'approval_status' => 'pending_review',
+        ]);
+        $order->payments()->create([
+            'payment_method' => 'cash', 'status' => 'voided', 'amount' => 300,
+            'currency_code' => 'KES',
+        ]);
+
+        $orders = collect($this->getJson('/api/v1/admin/orders/by-phone?phone=0712000111')
+            ->assertOk()->json('orders'))->keyBy('order_number');
+        $this->assertEquals(1000, $orders['T-HIST-C']['amount_paid']);
+        $this->assertEquals(3500, $orders['T-HIST-C']['balance_due']);
+        $this->assertNull($orders['T-HIST-T']['balance_due']);
+        $this->assertNull($orders['T-HIST-T']['amount_paid']);
+    }
 }

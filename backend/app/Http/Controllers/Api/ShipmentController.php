@@ -252,17 +252,18 @@ class ShipmentController extends Controller
             return response()->json(['message' => 'Order cannot be shipped in its current status.'], 422);
         }
 
-        $existing = DB::table('order_shipments')
-            ->where('order_id', $orderId)
-            ->whereNotIn('status', ['cancelled', 'failed'])
-            ->first();
-
-        if ($existing) {
-            return response()->json(['message' => 'Order already has an active shipment.'], 422);
-        }
-
         DB::beginTransaction();
         try {
+            $order = Order::query()->whereKey($orderId)->lockForUpdate()->firstOrFail();
+            if (!in_array($order->status, ['confirmed', 'shipped'], true)) {
+                DB::rollBack();
+                return response()->json(['message' => 'Order cannot be shipped in its current status.'], 422);
+            }
+            if ($order->shipments()->whereNotIn('status', ['cancelled', 'failed'])->exists()) {
+                DB::rollBack();
+                return response()->json(['message' => 'Order already has an active shipment.'], 422);
+            }
+
             $token          = Str::uuid()->toString();
             $shipmentNumber = 'SHP-' . date('Ymd') . '-' . strtoupper(substr(uniqid(), -6));
 
