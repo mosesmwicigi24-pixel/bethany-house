@@ -1,5 +1,9 @@
 # Tailors Hub audit progress
 
+### Offline task replay review — 30 November 2026, Codex (claimed)
+
+- Investigating the independent review finding that replacement task updates can overtake an in-flight replay. Taking Android `core/OfflineStore.kt`, `core/OfflineStoreTest.kt`, and task replay call sites if needed; inspect Apple parity and clock sending before changing shared queue behavior. Work is isolated in `/private/tmp/bethany-tailors-queue`; production release is blocked pending review.
+
 ### Invoice PDF pagination — 28 November 2026, Codex (claim released)
 
 - Taking `backend/app/Services/PdfService.php` and `backend/tests/Feature/OrderReceiptPdfTest.php` for the approved first-page invoice summary and pagination tests. The existing order totals and settled-payment balance remain the data sources.
