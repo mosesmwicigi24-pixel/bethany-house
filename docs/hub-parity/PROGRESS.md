@@ -1,5 +1,9 @@
 # Tailors Hub audit progress
 
+### Offline sync remediation design — 30 November 2026, Codex (claimed)
+
+- Taking a new temporary `apple/Tests/BethanyKitTests/OfflineRaceProofTests.swift` in `/private/tmp/bethany-tailors-queue` to independently reproduce the Apple ordering issue. No shared queue, server, or production configuration changes until ordering, retry, and compatibility requirements are verified.
+
 ### Password-only sign-in after a session ends — 30 November 2026, Claude (claim released; iPhone build and device review open)
 
 - Owner asked (2026-11-30) for the phone apps to match the web hub (#603). When a session ends on its own, the sign-in screen greets the last person on the device by first name and asks only for the password. "Not you? Use another account" gives the ordinary sign-in; signing out by hand forgets the name. No server change: the sign-in that follows is the full one (two-step code and lockout unchanged). The device keeps a first name and an email in the secure store, nothing else.
