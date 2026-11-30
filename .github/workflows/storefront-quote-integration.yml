@@ -47,7 +47,7 @@ jobs:
         with:
           repository: mosesmwicigi24-pixel/bethanywebsite
           # Update intentionally when the coordinated storefront PR changes.
-          ref: 0eeb1af5837e0aa8804781033d940a67c1dee068
+          ref: 038cdf8d5ce9788f5768ccf4c577e1e8bae4b174
           path: storefront-fixture
       - uses: shivammathur/setup-php@v2
         with:

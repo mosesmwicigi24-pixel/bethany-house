@@ -757,6 +757,10 @@ class PosController extends Controller
             'production_items.*.product_id'           => 'required_with:production_items|exists:products,id',
             'production_items.*.quantity'             => 'required_with:production_items|integer|min:1',
             'production_items.*.production_notes'     => 'nullable|string|max:1000',
+            // Immediate-sale legacy flow does not create a measurement snapshot.
+            // Refuse profile-aware lines instead of silently discarding the sheet.
+            'production_items.*.measurement_profile' => 'prohibited',
+            'production_items.*.measurement_profile_version' => 'prohibited',
         ]);
 
         $user     = $request->user();
@@ -2880,6 +2884,93 @@ class PosController extends Controller
         return \App\Support\CustomerMoney::whole((float) ($validated['shipping_amount'] ?? 0));
     }
 
+    /** Resolve newly selected sheets while holding product locks until commit. */
+    private function resolveNewMeasurementProfiles(array &$items): void
+    {
+        $ids = collect($items)->filter(fn ($i) => !empty($i['measurement_profile']))
+            ->pluck('product_id')->map(fn ($id) => (int) $id)->unique()->sort()->values();
+        $products = Product::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+        foreach ($items as &$item) {
+            $profile = $item['measurement_profile'] ?? null;
+            if (!$profile) {
+                if (!empty($item['measurement_profile_version'])) abort(422, 'Choose a measurement sheet.');
+                continue;
+            }
+            if (empty($item['measurement_profile_version'])) abort(422, 'Reload the selected measurement sheet.');
+            $product = $products->get((int) $item['product_id']);
+            if (!$product) abort(422, 'The selected product is no longer available.');
+            if (!empty($item['variant_id']) && (int) ProductVariant::whereKey($item['variant_id'])->value('product_id') !== (int) $product->id) {
+                abort(422, 'The selected option does not belong to this product.');
+            }
+            $result = \App\Support\MeasurementProfiles::snapshot($product, $profile, $item['measurement_profile_version'], $item['measurement_values'] ?? []);
+            if (isset($result['error'])) abort($result['status'], $result['error']);
+            $item['measurement_values'] = $result['values'];
+            $item['_measurement_profile_snapshot'] = $result['snapshot'];
+        }
+        unset($item);
+    }
+
+    /**
+     * An existing pending order may already have a workshop job. Keep every
+     * profiled line in place and allow unrelated edits only when the captured
+     * measurements and job are unchanged. Adding, deleting or amending such a
+     * line requires a separately supported production amendment.
+     *
+     * @return array<int, OrderItem> keyed by the incoming production-item index
+     */
+    private function preserveProfiledPendingLines(Order $order, array $items): array
+    {
+        $old = OrderItem::where('order_id', $order->id)->orderBy('id')->lockForUpdate()->get();
+        $profiled = $old->filter(fn ($item) => $item->measurement_profile_snapshot !== null)->keyBy('id');
+        $seen = [];
+        $keep = [];
+        $normalize = function ($values): array {
+            if (is_string($values)) $values = json_decode($values, true);
+            if (!is_array($values)) return [];
+            ksort($values);
+            return $values;
+        };
+        foreach ($items as $idx => $incoming) {
+            $profile = $incoming['measurement_profile'] ?? null;
+            $source = (int) ($incoming['source_order_item_id'] ?? 0);
+            if (!$profile) {
+                if (!empty($incoming['measurement_profile_version']) || ($source && $profiled->has($source))) {
+                    abort(409, 'A saved measurement sheet must be preserved. Open a production amendment to change it.');
+                }
+                continue;
+            }
+            $line = $profiled->get($source);
+            if (!$line || isset($seen[$source])) abort(409, 'Adding or changing a measurement sheet on a saved order needs a production amendment.');
+            $snapshot = $line->measurement_profile_snapshot;
+            $values = $incoming['measurement_values'] ?? [];
+            foreach ($values as $name => $_) {
+                if (\App\Support\MeasurementProfiles::reservedName((string) $name)) abort(422, 'The sheet selection is not a measurement.');
+            }
+            $values['gender'] = $profile;
+            $job = $line->production_order_id ? ProductionOrder::whereKey($line->production_order_id)->lockForUpdate()->first() : null;
+            $oldNote = str_contains($line->notes ?? '', '|') ? substr($line->notes, strpos($line->notes, '|') + 1) : '';
+            if (($snapshot['profile'] ?? null) !== $profile
+                || ($snapshot['version'] ?? null) !== ($incoming['measurement_profile_version'] ?? null)
+                || (int) $line->product_id !== (int) $incoming['product_id']
+                || (int) ($line->product_variant_id ?? 0) !== (int) ($incoming['variant_id'] ?? 0)
+                || (int) $line->quantity !== (int) $incoming['quantity']
+                || (string) ($incoming['production_notes'] ?? '') !== $oldNote
+                || $normalize($line->measurement_values) !== $normalize($values)
+                || !$job || (int) $job->customer_order_id !== (int) $order->id
+                || (int) $job->order_item_id !== (int) $line->id
+                || (int) $job->product_id !== (int) $line->product_id
+                || (int) ($job->product_variant_id ?? 0) !== (int) ($line->product_variant_id ?? 0)
+                || (int) $job->quantity !== (int) $line->quantity
+                || $normalize($job->measurements) !== $normalize($line->measurement_values)) {
+                abort(409, 'This saved measurement or workshop job changed. Use a production amendment.');
+            }
+            $seen[$source] = true;
+            $keep[$idx] = $line;
+        }
+        if (count($seen) !== $profiled->count()) abort(409, 'Removing a saved measurement sheet needs a production amendment.');
+        return $keep;
+    }
+
     private function generateUniqueOrderNumber(string $prefix): string
     {
         do {
@@ -2902,6 +2993,8 @@ class PosController extends Controller
             'sku'          => $product->sku,
             'is_producible'=> (bool) $product->is_producible,
             'measurements' => $measurements,
+            'measurement_profiles' => $product->measurement_profiles,
+            'measurement_profile_versions' => \App\Support\MeasurementProfiles::versions($product->measurement_profiles),
             'category'     => $product->category
                 ? ['id' => $product->category->id, 'name' => $product->category->name_en]
                 : null,
@@ -3169,6 +3262,9 @@ class PosController extends Controller
             'production_items.*.production_notes'  => 'nullable|string|max:1000',
             // FIX 4: accept structured measurement values per MTO item
             'production_items.*.measurement_values' => 'nullable|array',
+            'production_items.*.measurement_profile' => 'nullable|in:men,ladies',
+            'production_items.*.measurement_profile_version' => 'nullable|string|regex:/^[a-f0-9]{64}$/',
+            'production_items.*.source_order_item_id' => 'nullable|integer',
         ]);
 
         $outletId     = $order->outlet_id;
@@ -3197,6 +3293,11 @@ class PosController extends Controller
 
         DB::beginTransaction();
         try {
+            $order = Order::with('items')->whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if ($order->status !== 'pending' || $order->payment_status !== 'pending') {
+                abort(409, 'This order is no longer an unpaid pending order. Reload it before editing.');
+            }
+            $profiledLines = $this->preserveProfiledPendingLines($order, $validated['production_items'] ?? []);
             // ── 1. Return the stock held by the old items ─────────────────────
             // A new-model pending order only RESERVED its stock, so release the
             // reservation (physical count untouched). A LEGACY order created
@@ -3252,7 +3353,8 @@ class PosController extends Controller
                 ->whereNotNull('cost_price')
                 ->get(['product_id', 'product_variant_id', 'cost_price', 'cost_source'])
                 ->keyBy(fn ($i) => $i->product_id . ':' . ($i->product_variant_id ?? ''));
-            OrderItem::where('order_id', $order->id)->delete();
+            OrderItem::where('order_id', $order->id)
+                ->whereNotIn('id', collect($profiledLines)->map(fn ($line) => $line->id)->all())->delete();
 
             // ── 3. Validate stock + build new items ───────────────────────────
             $itemsData    = [];
@@ -3352,6 +3454,7 @@ class PosController extends Controller
 
             // ── Build order lines for MTO items (no stock deduction) ──────────
             foreach ($validated['production_items'] ?? [] as $pidx => $pi) {
+                $profiledLine = $profiledLines[$pidx] ?? null;
                 $mtoVariantId = $pi['variant_id'] ?? null;
                 $mtoVariant   = $mtoVariantId ? ProductVariant::with('product.translations')->find($mtoVariantId) : null;
                 $mtoProductId = $mtoVariant?->product_id ?? (int)($pi['product_id'] ?? 0);
@@ -3419,7 +3522,11 @@ class PosController extends Controller
                     'is_mto'             => true,
                     'production_notes'   => $pi['production_notes'] ?? null,
                     // FIX 4: structured measurement values for restore
-                    'measurement_values' => $pi['measurement_values'] ?? null,
+                    'measurement_values' => $profiledLine
+                        ? (is_string($profiledLine->measurement_values) ? json_decode($profiledLine->measurement_values, true) : $profiledLine->measurement_values)
+                        : ($pi['measurement_values'] ?? null),
+                    'measurement_profile_snapshot' => $profiledLine?->measurement_profile_snapshot,
+                    '_profiled_line' => $profiledLine,
                 ];
             }
 
@@ -3489,7 +3596,7 @@ class PosController extends Controller
 
             // ── 7. Create new order items + deduct updated stock ──────────────
             foreach ($itemsData as $item) {
-                OrderItem::create([
+                $lineAttributes = [
                     'order_id'           => $order->id,
                     'product_id'         => $item['product_id'] ?: ($item['variant']?->product_id),
                     'product_variant_id' => $item['variant_id'],
@@ -3521,11 +3628,17 @@ class PosController extends Controller
                     'measurement_values' => !empty($item['measurement_values'])
                         ? json_encode($item['measurement_values'])
                         : null,
+                    'measurement_profile_snapshot' => $item['measurement_profile_snapshot'] ?? null,
                     // Pin the exact inventory row this line drew from (see createPendingOrder).
                     'inventory_item_id'  => (!($item['is_mto'] ?? false) && $item['inventory'])
                         ? $item['inventory']->id
                         : null,
-                ]);
+                ];
+                if (!empty($item['_profiled_line'])) {
+                    $item['_profiled_line']->fill($lineAttributes)->save();
+                } else {
+                    OrderItem::create($lineAttributes);
+                }
                 // MTO lines have no inventory row. Others RESERVE the new quantity
                 // (physical count unchanged until the sale is paid).
                 if (!($item['is_mto'] ?? false) && $item['inventory']) {
@@ -3645,6 +3758,8 @@ class PosController extends Controller
             'production_items.*.production_notes'  => 'nullable|string|max:1000',
             // FIX 4: accept structured measurement values per MTO item
             'production_items.*.measurement_values' => 'nullable|array',
+            'production_items.*.measurement_profile' => 'nullable|in:men,ladies',
+            'production_items.*.measurement_profile_version' => 'nullable|string|regex:/^[a-f0-9]{64}$/',
         ]);
 
         // Guard: at least one regular item or one production item must be present
@@ -3704,6 +3819,9 @@ class PosController extends Controller
 
         DB::beginTransaction();
         try {
+            $profileItems = $validated['production_items'] ?? [];
+            $this->resolveNewMeasurementProfiles($profileItems);
+            $validated['production_items'] = $profileItems;
             $itemsData    = [];
             $itemSubtotal = 0;
             // Everything taken off this order, measured together (owner's 5%).
@@ -3940,6 +4058,7 @@ class PosController extends Controller
                     'production_notes'   => $pi['production_notes'] ?? null,
                     // FIX 4: structured measurement values for restore
                     'measurement_values' => $pi['measurement_values'] ?? null,
+                    'measurement_profile_snapshot' => $pi['_measurement_profile_snapshot'] ?? null,
                 ];
             }
 
@@ -4063,6 +4182,7 @@ class PosController extends Controller
                     'measurement_values' => !empty($item['measurement_values'])
                         ? json_encode($item['measurement_values'])
                         : null,
+                    'measurement_profile_snapshot' => $item['measurement_profile_snapshot'] ?? null,
                     // Pin the exact inventory row this line drew from, so commit /
                     // void / restore act on precisely this row (not a re-resolved one).
                     'inventory_item_id'  => (!($item['is_mto'] ?? false) && $item['inventory'])
@@ -4638,6 +4758,7 @@ class PosController extends Controller
                         ? json_decode($i->measurement_values, true)
                         : $i->measurement_values)
                     : null,
+                'measurement_profile_snapshot' => $i->measurement_profile_snapshot,
             ])->values(),
             // Payments with approval status — used by FullInvoice and ThermalReceipt
             'payments' => $order->relationLoaded('payments')

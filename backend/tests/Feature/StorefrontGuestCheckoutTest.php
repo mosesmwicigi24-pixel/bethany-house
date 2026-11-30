@@ -9,6 +9,7 @@ use App\Models\ProductionOrder;
 use App\Models\ProductPrice;
 use App\Models\ProductVariant;
 use App\Models\ProductTranslation;
+use App\Support\MeasurementProfiles;
 use App\Mail\StorefrontOrderReceiptMail;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
@@ -25,6 +26,82 @@ use Tests\TestCase;
 class StorefrontGuestCheckoutTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_profiled_quote_binds_sheet_and_measurements_and_snapshots_them(): void
+    {
+        $gown = $this->makeProduct(['is_producible' => true]);
+        $fields = [['name' => 'Chest', 'unit' => 'in', 'required' => true]];
+        $gown->measurement_profiles = ['men' => $fields, 'ladies' => $fields];
+        $gown->save();
+        $version = MeasurementProfiles::version($fields);
+        $this->getJson("/api/v1/products/{$gown->slug}")->assertOk()
+            ->assertJsonPath('product.measurement_profiles.men.0.name', 'Chest')
+            ->assertJsonPath('product.measurement_profile_versions.men', $version);
+        $list = $this->getJson('/api/v1/products')->assertOk();
+        $listed = collect($list->json('data'))->firstWhere('id', $gown->id);
+        $this->assertSame($version, $listed['measurement_profile_versions']['men'] ?? null);
+        $payload = $this->payload($gown, ['items' => [[
+            'slug' => $gown->slug, 'quantity' => 1, 'measurements' => ['Chest' => '40'],
+            'measurement_profile' => 'men', 'measurement_profile_version' => $version,
+        ]]]);
+        $preview = $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true])->assertOk();
+        $token = $preview->json('quote_token');
+        $changed = $payload;
+        $changed['items'][0]['measurements']['Chest'] = '41';
+        $this->postJson('/api/v1/storefront/orders', [...$changed, 'quote_token' => $token])->assertStatus(422);
+        $changed = $payload;
+        $changed['items'][0]['measurement_profile'] = 'ladies';
+        $this->postJson('/api/v1/storefront/orders', [...$changed, 'quote_token' => $token])->assertStatus(422);
+        $res = $this->postJson('/api/v1/storefront/orders', [...$payload, 'quote_token' => $token])->assertCreated();
+        $order = Order::where('order_number', $res->json('order.order_number'))->firstOrFail();
+        $item = OrderItem::where('order_id', $order->id)->firstOrFail();
+        $this->assertSame(['profile' => 'men', 'version' => $version, 'fields' => $fields], $item->measurement_profile_snapshot);
+        $this->assertSame('men', ProductionOrder::findOrFail($item->production_order_id)->measurements['gender']);
+    }
+
+    public function test_profile_is_rechecked_inside_transaction_before_customer_or_order_writes(): void
+    {
+        $gown = $this->makeProduct(['is_producible' => true]);
+        $fields = [['name' => 'Chest', 'unit' => 'in', 'required' => true]];
+        $gown->measurement_profiles = ['men' => $fields, 'ladies' => null];
+        $gown->save();
+        $changed = false;
+        // Interleave a profile edit after initial validation and before the
+        // order transaction, recreating the stale-read race deterministically.
+        DB::listen(function ($event) use (&$changed, $gown) {
+            if (!$changed && in_array('order_prefix', $event->bindings, true)) {
+                $changed = true;
+                DB::table('products')->where('id', $gown->id)->update([
+                    'measurement_profiles' => json_encode(['men' => [], 'ladies' => null]),
+                ]);
+            }
+        });
+        $payload = $this->payload($gown, ['items' => [[
+            'slug' => $gown->slug, 'quantity' => 1, 'measurements' => ['Chest' => '40'],
+            'measurement_profile' => 'men', 'measurement_profile_version' => MeasurementProfiles::version($fields),
+        ]]]);
+        $this->postJson('/api/v1/storefront/orders', $payload)->assertStatus(409)
+            ->assertJsonPath('code', 'MEASUREMENT_SHEET_CHANGED');
+        $this->assertTrue($changed, 'The profile change must occur at the intended interleaving.');
+        $this->assertSame(0, Order::count());
+        $this->assertDatabaseMissing('customers', ['phone' => '+254712345678']);
+    }
+
+    public function test_stale_profile_is_explicitly_rejected_before_any_order_write(): void
+    {
+        $gown = $this->makeProduct(['is_producible' => true]);
+        $fields = [['name' => 'Chest', 'unit' => 'in', 'required' => true]];
+        $gown->measurement_profiles = ['men' => $fields, 'ladies' => null];
+        $gown->save();
+        $payload = $this->payload($gown, ['items' => [[
+            'slug' => $gown->slug, 'quantity' => 1, 'measurements' => ['Chest' => '40'],
+            'measurement_profile' => 'men', 'measurement_profile_version' => MeasurementProfiles::version([]),
+        ]]]);
+        $this->postJson('/api/v1/storefront/orders', $payload)->assertStatus(409)
+            ->assertJsonPath('code', 'MEASUREMENT_SHEET_CHANGED');
+        $this->assertSame(0, Order::count());
+        $this->assertDatabaseMissing('customers', ['phone' => '+254712345678']);
+    }
 
     private function makeProduct(array $attrs = [], array $prices = ['KES' => 1500, 'USD' => 14]): Product
     {

@@ -103,6 +103,8 @@ class StorefrontCheckoutController extends Controller
             'items.*.quantity'       => 'required|integer|min:1|max:500',
             'items.*.measurements'   => 'nullable|array|max:30',
             'items.*.measurements.*' => 'nullable|string|max:50',
+            'items.*.measurement_profile' => 'nullable|in:men,ladies',
+            'items.*.measurement_profile_version' => 'nullable|string|regex:/^[a-f0-9]{64}$/',
             'items.*.size'           => 'nullable|string|max:30',
             'items.*.variant_id'     => 'nullable|integer|exists:product_variants,id',
         ]);
@@ -198,19 +200,40 @@ class StorefrontCheckoutController extends Controller
 
             $measurements = $this->cleanMeasurements($item['measurements'] ?? []);
             $size         = trim((string) ($item['size'] ?? ''));
+            $profileSnapshot = null;
 
             // A producible product is sold two ways: ready-made (a size, or
             // no customisation at all -> stocked line) and made-to-measure
             // (measurements supplied -> production line). Only lines that
             // actually carry measurements go to production.
-            $isCustom = $product->is_producible && !empty($measurements);
+            $profile = $item['measurement_profile'] ?? null;
+            if (!$profile && !empty($item['measurement_profile_version'])) {
+                return response()->json(['message' => 'Choose a measurement sheet.'], 422);
+            }
+            if ($profile && (!$product->is_producible || empty($item['measurement_profile_version']))) {
+                return response()->json(['message' => 'Choose a configured measurement sheet and reload its version.'], 422);
+            }
+            $isCustom = $product->is_producible && (!empty($measurements) || $profile !== null);
 
             if ($isCustom) {
-                $missing = $this->missingRequiredMeasurements($product, $measurements);
-                if (!empty($missing)) {
-                    return response()->json([
-                        'message' => "Missing required measurements for '{$item['slug']}': " . implode(', ', $missing),
-                    ], 422);
+                if ($profile) {
+                    $result = \App\Support\MeasurementProfiles::snapshot($product, $profile, $item['measurement_profile_version'], $measurements);
+                    if (isset($result['error'])) {
+                        $body = ['message' => $result['error']];
+                        // This branch runs before this request writes any customer
+                        // or order data; clients may safely ask for a new sheet.
+                        if ($result['status'] === 409) $body['code'] = 'MEASUREMENT_SHEET_CHANGED';
+                        return response()->json($body, $result['status']);
+                    }
+                    $measurements = $result['values'];
+                    $profileSnapshot = $result['snapshot'];
+                } else {
+                    $missing = $this->missingRequiredMeasurements($product, $measurements);
+                    if (!empty($missing)) {
+                        return response()->json([
+                            'message' => "Missing required measurements for '{$item['slug']}': " . implode(', ', $missing),
+                        ], 422);
+                    }
                 }
             } elseif ($product->inventoryItems()->exists()
                 && $product->getAvailableStock() < $item['quantity']) {
@@ -239,6 +262,7 @@ class StorefrontCheckoutController extends Controller
                 'unit_price'      => $regular,
                 'effective_unit_price' => $finalUnit,
                 'measurements'    => $isCustom ? $measurements : [],
+                'measurement_profile_snapshot' => $profileSnapshot,
                 'size'            => $size,
                 // TaxCalculationService line shape (mirrors checkout()):
                 'product_id'      => $product->id,
@@ -338,6 +362,24 @@ class StorefrontCheckoutController extends Controller
 
         DB::beginTransaction();
         try {
+            // Recheck the exact selected sheets under row locks before any CRM
+            // or order write. A product may have changed after quote validation.
+            $profiledLines = collect($lines)->filter(fn ($line) => $line['measurement_profile_snapshot'] !== null);
+            $profiledIds = $profiledLines->map(fn ($line) => (int) $line['product']->id)->unique()->sort()->values();
+            $lockedProducts = Product::whereIn('id', $profiledIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            foreach ($profiledLines as $line) {
+                $snapshot = $line['measurement_profile_snapshot'];
+                $current = $lockedProducts->get((int) $line['product']->id);
+                $fields = $current ? \App\Support\MeasurementProfiles::sheets($current->measurement_profiles)[$snapshot['profile']] : null;
+                if (!$current || !$current->is_producible || $fields === null
+                    || !hash_equals(\App\Support\MeasurementProfiles::version($fields), $snapshot['version'])) {
+                    DB::rollBack();
+                    return response()->json([
+                        'code' => 'MEASUREMENT_SHEET_CHANGED',
+                        'message' => 'The measurement sheet changed. Reload and review your measurements.',
+                    ], 409);
+                }
+            }
             // ── CRM: find or create the customer record ───────────────────────
             $customer = Customer::where('phone', $cust['phone'])->first();
             if (!$customer) {
@@ -408,6 +450,8 @@ class StorefrontCheckoutController extends Controller
                     'discount_amount' => $line['discount_amount'],
                     'tax_amount'      => $lineTax['tax_amount'],
                     'total_price'     => $lineTax['subtotal_gross'],
+                    'measurement_values' => !empty($line['measurements']) ? json_encode($line['measurements']) : null,
+                    'measurement_profile_snapshot' => $line['measurement_profile_snapshot'],
                     'notes'           => !empty($line['measurements'])
                         ? 'Measurements: ' . $this->measurementsToText($line['measurements'])
                         : ($line['size'] !== '' ? "Ready-made — Size {$line['size']}" : null),

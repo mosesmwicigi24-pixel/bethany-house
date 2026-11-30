@@ -515,7 +515,17 @@ struct LineEditorSheet: View {
             }
             Toggle("Made to order", isOn: $line.isProduction).toggleStyle(.switch).font(Theme.Font.secondary)
             if line.isProduction {
-                if line.measurementFields.isEmpty {
+                if line.requiresMeasurementProfile {
+                    Picker("Measurement sheet", selection: Binding(get: { line.measurementProfile ?? "" }, set: { line.chooseMeasurementProfile($0) })) {
+                        Text("Choose a sheet").tag("")
+                        if line.measurementProfiles?["men"] != nil { Text("Men").tag("men") }
+                        if line.measurementProfiles?["ladies"] != nil { Text("Ladies").tag("ladies") }
+                    }
+                    if !line.measurementProfileIsValid {
+                        Text("Choose the sheet for this garment before continuing.").font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
+                    }
+                }
+                if line.measurementFields.isEmpty && !line.requiresMeasurementProfile {
                     TextField("Measurements, colours, preferences…", text: $line.productionNotes, axis: .vertical).textFieldStyle(.roundedBorder).lineLimit(3...6)
                 } else {
                     ForEach(line.measurementFields, id: \.name) { f in
@@ -529,7 +539,7 @@ struct LineEditorSheet: View {
         } actions: {
             Button("Cancel") { dismiss() }
             Button("Save") { save(line); dismiss() }.buttonStyle(.borderedProminent).tint(Theme.Palette.brand)
-                .disabled(line.isProduction && line.measurementFields.contains { $0.required && (line.measurementValues[$0.name] ?? "").trimmingCharacters(in: .whitespaces).isEmpty })
+                .disabled(line.missingRequiredMeasurements)
         }
     }
 }

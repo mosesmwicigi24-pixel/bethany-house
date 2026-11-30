@@ -292,6 +292,11 @@ class GenerateOpenApi extends Command
                     ['type' => 'object', 'required' => ['order'], 'additionalProperties' => true],
                 ]]]]],
                 '201' => ['description' => 'Order created', 'content' => ['application/json' => ['schema' => ['type' => 'object', 'required' => ['order'], 'additionalProperties' => true]]]],
+                '409' => ['description' => 'A selected measurement sheet changed. This request made no customer or order writes.', 'content' => ['application/json' => ['schema' => [
+                    'type' => 'object', 'required' => ['code', 'message'], 'properties' => [
+                        'code' => ['const' => 'MEASUREMENT_SHEET_CHANGED'], 'message' => ['type' => 'string'],
+                    ],
+                ]]]],
                 '422' => ['description' => 'Validation failed, item unavailable, or the quote changed or expired', 'content' => ['application/json' => ['schema' => ['anyOf' => [
                     ['$ref' => '#/components/schemas/ValidationError'],
                     ['type' => 'object', 'required' => ['code', 'message'], 'properties' => ['code' => ['const' => 'PRICE_CHANGED'], 'message' => ['type' => 'string']]],
@@ -305,6 +310,35 @@ class GenerateOpenApi extends Command
                         ]],
                         ['type' => 'object', 'additionalProperties' => true],
                     ]]]]],
+            ],
+        ],
+        'PUT /api/v1/admin/products/{id}/measurement-profiles/{profile}' => [
+            'summary' => 'Save one measurement sheet independently',
+            'description' => 'profile is men or ladies. expected_version is the version last read for that sheet. An empty fields list is deliberately configured; an unconfigured sheet is null. A stale version returns 409. Existing flat product measurements remain unchanged.',
+            'requestBody' => ['required' => true, 'content' => ['application/json' => ['schema' => [
+                'type' => 'object', 'required' => ['fields', 'expected_version'], 'properties' => [
+                    'expected_version' => ['type' => 'string', 'pattern' => '^[a-f0-9]{64}$'],
+                    'fields' => ['type' => 'array', 'maxItems' => 30, 'items' => [
+                        'type' => 'object', 'required' => ['name', 'required'], 'properties' => [
+                            'name' => ['type' => 'string', 'maxLength' => 100],
+                            'unit' => ['type' => ['string', 'null'], 'maxLength' => 30],
+                            'required' => ['type' => 'boolean'],
+                        ],
+                    ]],
+                ],
+            ]]]],
+            'responses' => [
+                '200' => ['description' => 'Saved sheet and current versions', 'content' => ['application/json' => ['schema' => [
+                    'type' => 'object', 'required' => ['profile', 'fields', 'version', 'measurement_profiles', 'measurement_profile_versions'],
+                    'properties' => [
+                        'profile' => ['type' => 'string', 'enum' => ['men', 'ladies']],
+                        'fields' => ['type' => 'array', 'items' => ['type' => 'object']],
+                        'version' => ['type' => 'string', 'pattern' => '^[a-f0-9]{64}$'],
+                        'measurement_profiles' => ['type' => 'object', 'additionalProperties' => true],
+                        'measurement_profile_versions' => ['type' => 'object', 'additionalProperties' => ['type' => 'string']],
+                    ],
+                ]]]],
+                '409' => ['description' => 'This sheet changed since it was read'],
             ],
         ],
         'GET /api/v1/admin/products/{id}' => [

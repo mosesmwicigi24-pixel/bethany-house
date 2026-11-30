@@ -133,6 +133,10 @@ jobs:
         working-directory: react-admin
         run: npm run check:variant-price
 
+      - name: Check POS measurement sheet decisions
+        working-directory: react-admin
+        run: npm run check:pos-measurements
+
       - name: Check lint regressions
         working-directory: react-admin
         run: npm run lint
