@@ -29,6 +29,7 @@ import { CorrectPaymentModal, OrderDocumentHistory } from "@/components/document
 import { formatAmount, formatMoney } from "@/lib/customerMoney";
 import { ReceiptTerms } from "@/lib/customerTerms";
 import { MaterialSourcingFields, defaultChoices, hasProblem, toPayload, split as splitSource, type MaterialNeed, type SourceChoices } from "@/components/production/MaterialSourcing";
+import { exactOrderCurrencyPrice, orderItemPriceDecision, orderItemUnitPricePayload, stagedOrderItemPriceDecision } from "@/lib/orderItemPrice";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -244,6 +245,13 @@ interface DraftLine {
     tax_rate?:           number;
     production_order_id?: number | null;
     isNew?:              boolean;
+    /** A new line may use the server's current catalogue price in order currency. */
+    useCataloguePrice?:  boolean;
+    /** No exact-currency preview is available until the server resolves it. */
+    pricePending?:       boolean;
+    cataloguePreview?:   number | null;
+    unitPriceText?:      string;
+    unitPriceInvalid?:   boolean;
 }
 
 const toDraftLine = (item: any): DraftLine => ({
@@ -342,30 +350,28 @@ function AddItemModal({ currency, onAdd, onClose }: {
         enabled:  term.trim().length >= 2,
     });
 
-    // A variable product's variants (and their prices) only come with the
-    // full record, so fetch it once the operator picks one.
+    // The full record includes currency-specific product and variant rows.
     const detail = useQuery({
         queryKey: ["order-line-product", picked?.id],
         queryFn:  () => productsApi.get(picked!.id),
-        enabled:  !!picked && (picked.variants_count ?? 0) > 0,
+        enabled:  !!picked,
     });
 
     const variants = detail.data?.product?.variants ?? [];
     const variant  = variants.find(v => v.id === variantId) ?? null;
 
-    const suggestedPrice =
-        (variant?.prices?.find(p => p.currency_code === currency)?.regular_price
-            ?? variant?.prices?.[0]?.regular_price
-            ?? picked?.base_price?.regular_price
-            ?? 0);
-
     const needsVariant = !!picked && (picked.variants_count ?? 0) > 0;
-    const ready        = !!picked && (!needsVariant || !!variantId) && qty >= 1;
+    const suggestedPrice = needsVariant
+        ? exactOrderCurrencyPrice(variant?.prices, currency)
+        : exactOrderCurrencyPrice(detail.data?.product?.prices, currency)
+            ?? exactOrderCurrencyPrice(picked?.base_price ? [picked.base_price] : undefined, currency);
+    const priceDecision = orderItemPriceDecision(price, suggestedPrice);
+    const ready = !!picked && (!needsVariant || !!variant) && qty >= 1 && priceDecision !== null;
 
     const choose = (p: ProductListItem) => {
         setPicked(p);
         setVariantId(null);
-        setPrice(String(p.base_price?.regular_price ?? ""));
+        setPrice("");
     };
 
     return (
@@ -404,7 +410,8 @@ function AddItemModal({ currency, onAdd, onClose }: {
                                         <span className="block text-2xs text-surface-400 font-mono">{p.sku}</span>
                                     </span>
                                     <span className="text-xs tabular-nums text-surface-600 shrink-0">
-                                        {p.base_price ? fmt(p.base_price.regular_price, "") : "—"}
+                                        {exactOrderCurrencyPrice(p.base_price ? [p.base_price] : undefined, currency) !== null
+                                            ? fmt(exactOrderCurrencyPrice([p.base_price!], currency)!, "") : "—"}
                                     </span>
                                 </button>
                             ))}
@@ -428,10 +435,7 @@ function AddItemModal({ currency, onAdd, onClose }: {
                                     onChange={e => {
                                         const id = e.target.value ? Number(e.target.value) : null;
                                         setVariantId(id);
-                                        const v = variants.find(x => x.id === id);
-                                        const p = v?.prices?.find(pp => pp.currency_code === currency)?.regular_price
-                                            ?? v?.prices?.[0]?.regular_price;
-                                        if (p != null) setPrice(String(p));
+                                        setPrice("");
                                     }}
                                     className="mt-1 w-full text-sm border border-line rounded-lg px-3 py-2 focus:outline-none focus:border-brand-500"
                                 >
@@ -441,6 +445,9 @@ function AddItemModal({ currency, onAdd, onClose }: {
                                     ))}
                                 </select>
                             </label>
+                        )}
+                        {needsVariant && detail.isError && (
+                            <p role="alert" className="text-xs text-danger">Could not load variants. Please try again.</p>
                         )}
 
                         <div className="grid grid-cols-2 gap-3">
@@ -456,12 +463,16 @@ function AddItemModal({ currency, onAdd, onClose }: {
                                 <span className="text-2xs font-bold text-surface-500 uppercase tracking-widest">Unit price ({currency})</span>
                                 <input
                                     type="number" min={0} step="0.01"
-                                    value={price} placeholder={String(suggestedPrice)}
+                                    value={price} placeholder={suggestedPrice === null ? "Calculated on update" : String(suggestedPrice)}
                                     onChange={e => setPrice(e.target.value)}
                                     className="mt-1 w-full text-sm border border-line rounded-lg px-3 py-2 text-right tabular-nums focus:outline-none focus:border-brand-500"
                                 />
                             </label>
                         </div>
+                        <p className="text-2xs text-surface-400">
+                            Leave the price blank to use the catalogue price in {currency}; it is confirmed by the server when you press Update. Enter a value only to set a manual price.
+                        </p>
+                        {priceDecision === null && <p role="alert" className="text-xs text-danger">Enter a valid price of zero or more.</p>}
                         <p className="text-2xs text-surface-400">
                             Tax is applied by the server at this product's rate. The order total is recalculated when you press Update.
                         </p>
@@ -474,7 +485,7 @@ function AddItemModal({ currency, onAdd, onClose }: {
                 <button
                     disabled={!ready}
                     onClick={() => {
-                        if (!picked) return;
+                        if (!picked || !priceDecision) return;
                         onAdd({
                             key:                `new-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
                             product_id:         picked.id,
@@ -483,7 +494,10 @@ function AddItemModal({ currency, onAdd, onClose }: {
                             variant_name:       variant?.variant_name ?? null,
                             sku:                variant?.sku ?? picked.sku,
                             quantity:           qty,
-                            unit_price:         price === "" ? Number(suggestedPrice) : Number(price),
+                            unit_price:         priceDecision.unitPrice,
+                            useCataloguePrice:  priceDecision.useCataloguePrice,
+                            pricePending:       priceDecision.pricePending,
+                            cataloguePreview:   suggestedPrice,
                             discount_amount:    0,
                             isNew:              true,
                         });
@@ -3974,7 +3988,7 @@ export default function OrderDetailPage() {
                         product_variant_id: l.product_variant_id ?? null,
                     }),
                     quantity:        l.quantity,
-                    unit_price:      l.unit_price,
+                    ...orderItemUnitPricePayload(l),
                     discount_amount: l.discount_amount,
                 })),
                 ...(itemsReason.trim() ? { reason: itemsReason.trim() } : {}),
@@ -4766,6 +4780,8 @@ export default function OrderDetailPage() {
                                                                 Line discount
                                                                 <input
                                                                     type="number" min={0} step="0.01" value={l.discount_amount}
+                                                                    disabled={l.pricePending && l.discount_amount === 0}
+                                                                    title={l.pricePending ? "The server must calculate this price before a line discount can be added." : undefined}
                                                                     max={discountCap !== null ? lineDiscountRoom(l) : undefined}
                                                                     onChange={e => set({ discount_amount: Math.min(
                                                                         Math.max(0, Number(e.target.value) || 0),
@@ -4778,6 +4794,7 @@ export default function OrderDetailPage() {
                                                                         {discountCapHint(discountCap)} of the line
                                                                     </span>
                                                                 )}
+                                                                {l.pricePending && l.discount_amount > 0 && <span role="alert">Clear the discount or enter a price.</span>}
                                                             </label>
                                                         )}
                                                     </td>
@@ -4800,8 +4817,11 @@ export default function OrderDetailPage() {
                                                     <td className="px-4 py-3 text-right align-top">
                                                         {editing ? (
                                                             <input
-                                                                type="number" min={0} step="0.01" value={l.unit_price}
-                                                                onChange={e => set({ unit_price: Math.max(0, Number(e.target.value) || 0) })}
+                                                                type="number" min={0} step="0.01"
+                                                                value={l.unitPriceText ?? (l.isNew && l.useCataloguePrice ? "" : l.unit_price)}
+                                                                placeholder={l.isNew && l.useCataloguePrice ? (l.pricePending ? "On update" : String(l.unit_price)) : undefined}
+                                                                aria-invalid={l.unitPriceInvalid || undefined}
+                                                                onChange={e => set(stagedOrderItemPriceDecision(e.target.value, l))}
                                                                 className="w-24 text-xs border border-brand-300 bg-brand-50 rounded px-2 py-1 text-right tabular-nums focus:outline-none focus:border-brand-500"
                                                             />
                                                         ) : (
@@ -4809,7 +4829,7 @@ export default function OrderDetailPage() {
                                                         )}
                                                     </td>
                                                     <td className="px-4 py-3 text-right font-bold text-surface-900 align-top tabular-nums">
-                                                        {fmt(draftLineNet(l), "")}
+                                                        {l.unitPriceInvalid ? "Enter a price" : l.pricePending ? "Calculated on update" : fmt(draftLineNet(l), "")}
                                                     </td>
                                                     <td className="px-2 py-3 align-top">
                                                         <LineActionsMenu
@@ -4880,7 +4900,7 @@ export default function OrderDetailPage() {
                                                 </button>
                                                 <button
                                                     onClick={() => updateItemsMutation.mutate(itemsConfirmed)}
-                                                    disabled={updateItemsMutation.isPending || itemsDraft.length === 0}
+                                                    disabled={updateItemsMutation.isPending || itemsDraft.length === 0 || itemsDraft.some(l => l.unitPriceInvalid || (l.pricePending && l.discount_amount > 0))}
                                                     className="btn-primary btn-sm disabled:opacity-40"
                                                 >
                                                     {updateItemsMutation.isPending ? "Updating…" : "Update"}
