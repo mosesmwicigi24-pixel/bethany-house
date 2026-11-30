@@ -350,12 +350,12 @@ class StorefrontGuestCheckoutTest extends TestCase
         $item = OrderItem::where('order_id', $order->id)->firstOrFail();
         $this->assertNull($item->product_variant_id);
         $this->assertEquals(5000, (float) $item->unit_price);
-        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')->once()
-            ->with('storefront_legacy_final_attempt', []);
-        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')->once()
-            ->with('storefront_legacy_order_created', []);
-        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')->once()
-            ->with('storefront_legacy_variable_without_variant_attempt', ['product_id' => $product->id]);
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')
+            ->with('storefront_legacy_final_attempt', [])->once();
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')
+            ->with('storefront_legacy_order_created', [])->once();
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')
+            ->with('storefront_legacy_variable_without_variant_attempt', ['product_id' => $product->id])->once();
     }
 
     public function test_legacy_selected_variant_attempt_and_idempotent_replay_are_counted_separately_without_pii(): void
@@ -370,12 +370,12 @@ class StorefrontGuestCheckoutTest extends TestCase
         $this->postJson('/api/v1/storefront/orders', $payload)->assertOk()
             ->assertJsonPath('order.order_number', $first->json('order.order_number'));
         $this->assertSame(1, Order::count());
-        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')->twice()
-            ->with('storefront_legacy_final_attempt', []);
-        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')->once()
-            ->with('storefront_legacy_order_created', []);
-        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')->once()
-            ->with('storefront_legacy_idempotent_replay', []);
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')
+            ->with('storefront_legacy_final_attempt', [])->twice();
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')
+            ->with('storefront_legacy_order_created', [])->once();
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')
+            ->with('storefront_legacy_idempotent_replay', [])->once();
         \Illuminate\Support\Facades\Log::shouldNotHaveReceived('notice',
             ['storefront_legacy_variable_without_variant_attempt', ['product_id' => $product->id]]);
     }

@@ -67,6 +67,13 @@ jobs:
       - name: Install storefront dependencies
         working-directory: storefront-fixture/storefront
         run: npm ci --ignore-scripts
+      - name: Run checkout regression tests in the disposable database
+        working-directory: backend
+        run: |
+          test "$APP_ENV" = testing
+          test "$DB_HOST" = 127.0.0.1
+          test "$DB_DATABASE" = quote_integration_test
+          php artisan test --compact tests/Feature/StorefrontGuestCheckoutTest.php
       - name: Exercise real quote and submission over localhost
         working-directory: backend
         run: |
