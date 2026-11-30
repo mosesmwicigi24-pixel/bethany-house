@@ -11,6 +11,7 @@ import { clsx } from "clsx";
 import { QrCode } from "@/components/security/QrCode";
 import { RecoveryCodes } from "@/components/security/RecoveryCodes";
 import type { ApiError, LoginResponse } from "@/types";
+import { requestInitialSignInLocationPermission } from "@/lib/signInLocationPermission";
 
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
@@ -336,7 +337,11 @@ export default function LoginPage() {
                                     <p className="mt-1 text-sm text-surface-500">Sign in to the admin dashboard</p>
                                 </div>
 
-                                <form onSubmit={credForm.handleSubmit(onLoginSubmit)} noValidate className="space-y-5">
+                                <form onSubmit={(event) => {
+                                    const values = credForm.getValues();
+                                    if (values.email.trim() && values.password) requestInitialSignInLocationPermission();
+                                    void credForm.handleSubmit(onLoginSubmit)(event);
+                                }} noValidate className="space-y-5">
                                     <div>
                                         <label className="label" htmlFor="email">Email address</label>
                                         <input
@@ -401,7 +406,7 @@ export default function LoginPage() {
                                     hub keeps an audit trail (Kenya DPA 2019 — monitoring of
                                     employees is disclosed). Individual reviews stay silent. */}
                                 <p className="mt-4 text-center text-[11px] leading-relaxed text-surface-400">
-                                    Activity on Bethany Hub is logged and reviewed.
+                                    Sign-in activity is logged. With device permission, location is available to super administrators for up to seven days for security; deletion is scheduled after expiry.
                                 </p>
                             </>
                         )}

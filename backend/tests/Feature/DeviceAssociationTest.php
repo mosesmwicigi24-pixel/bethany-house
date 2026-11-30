@@ -39,6 +39,14 @@ class DeviceAssociationTest extends TestCase
             ->withHeaders(array_merge($headers, $extraHeaders))->postJson('/api/v1/admin/auth/login', ['email' => $user->email, 'password' => $password]);
     }
 
+    private function loginOnUnassociatedDevice(User $user)
+    {
+        $first = $this->login($user, self::DEVICE_A)->assertOk()->assertJsonPath('location_capture', null);
+        $this->withBearer($first->json('token'), 'PUT', '/api/v1/admin/profile/devices/' . $first->json('user.current_device.id') . '/association', ['decision' => 'accept'])->assertOk();
+        $this->login($user, self::DEVICE_A)->assertOk()->assertJsonPath('location_capture', null);
+        return $this->login($user, self::DEVICE_B)->assertOk();
+    }
+
     public function test_known_device_is_not_alerted_but_missing_id_and_untrusted_country_are_unknown(): void
     {
         Notification::fake();
@@ -169,7 +177,7 @@ class DeviceAssociationTest extends TestCase
         $admin = $this->staffWithRoles(['super_admin']);
         $user = $this->staffWithRoles(['admin']);
         $other = $this->staffWithRoles(['admin']);
-        $login = $this->login($user, self::DEVICE_A)->assertOk();
+        $login = $this->loginOnUnassociatedDevice($user);
         $event = $login->json('location_capture.event_id');
         $this->assertNotEmpty($event);
         $this->withBearer($login->json('token'), 'GET', '/api/v1/admin/auth/me')->assertOk()->assertJsonPath('location_capture.event_id', $event);
@@ -202,12 +210,12 @@ class DeviceAssociationTest extends TestCase
         Notification::fake();
         $admin = $this->staffWithRoles(['super_admin']);
         $user = $this->staffWithRoles(['admin']);
-        $first = $this->login($user, self::DEVICE_A)->assertOk();
+        $first = $this->loginOnUnassociatedDevice($user);
         $event = $first->json('location_capture.event_id');
         $this->withBearer($first->json('token'), 'PUT', "/api/v1/admin/profile/sign-in-location/{$event}", ['status' => 'denied'])->assertOk();
         $this->withBearer($this->bearerFor($admin), 'GET', "/api/v1/admin/security/sign-in-locations/{$event}")->assertOk()
             ->assertJsonPath('data.status', 'denied')->assertJsonPath('data.latitude', null);
-        $second = $this->login($user, self::DEVICE_A)->assertOk();
+        $second = $this->login($user, self::DEVICE_B)->assertOk();
         $secondEvent = $second->json('location_capture.event_id');
         $this->travel(16)->minutes();
         $this->withBearer($second->json('token'), 'PUT', "/api/v1/admin/profile/sign-in-location/{$secondEvent}", ['status' => 'unavailable'])->assertNotFound();
@@ -238,9 +246,12 @@ class DeviceAssociationTest extends TestCase
         Notification::fake();
         $admin = $this->staffWithRoles(['super_admin']);
         $user = $this->staffWithRoles(['admin']);
-        $event = $this->login($user, self::DEVICE_A)->assertOk()->json('location_capture.event_id');
+        $event = $this->loginOnUnassociatedDevice($user)->json('location_capture.event_id');
         $token = $this->bearerFor($admin);
         $this->withBearer($token, 'GET', "/api/v1/admin/security/sign-in-locations/{$event}")->assertOk();
+        $user->update(['email' => 'updated-account@example.test']);
+        $this->withBearer($token, 'GET', "/api/v1/admin/security/sign-in-locations/{$event}")->assertOk()
+            ->assertJsonPath('data.account_email', 'updated-account@example.test');
         $admin->removeRole('super_admin');
         app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
         $this->withBearer($token, 'GET', "/api/v1/admin/security/sign-in-locations/{$event}")->assertForbidden();

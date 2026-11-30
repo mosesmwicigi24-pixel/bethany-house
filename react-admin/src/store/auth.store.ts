@@ -35,7 +35,7 @@ interface AuthStore {
     completeLogin: (res: LoginResponse) => void;
     fetchMe: () => Promise<void>;
     setUser: (user: User) => void;
-    clearLocationEvent: () => void;
+    clearLocationEvent: (eventId: string) => void;
     clearAuth: () => void;
 }
 
@@ -212,7 +212,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     },
 
     setUser: (user) => set({ user }),
-    clearLocationEvent: () => set({ locationEventId: null }),
+    clearLocationEvent: (eventId) => set((state) => state.locationEventId === eventId ? { locationEventId: null } : {}),
 
     clearAuth: () => {
         tokenStorage.remove();

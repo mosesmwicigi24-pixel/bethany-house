@@ -45,6 +45,13 @@ class ContractTest {
         assertTrue(PermissionSet.of(me).can("payroll.run"))
     }
 
+    @Test fun completedSignInRetainsPendingLocationEventAndDeviceChoice() {
+        val result = AuthService.outcome(j("""{"token":"1|abc","user":{"id":7,"email":"a@b.c","current_device":{"id":5,"association_status":"pending"}},"location_capture":{"event_id":"00000000-0000-4000-8000-000000000001"}}""")) as AuthService.LoginOutcome.Session
+        assertEquals("00000000-0000-4000-8000-000000000001", result.me.raw["_location_capture"]["event_id"].str)
+        assertEquals("pending", result.me.currentDevice["association_status"].str)
+        assertEquals("00000000-0000-4000-8000-000000000001", Me.decode(result.me.encode())?.raw["_location_capture"]["event_id"].str)
+    }
+
     /** The live `/auth/me` (verified against a running backend): first_name/last_name, no `name`. */
     @Test fun displayNameComesFromFirstAndLastNameAsTheBackendSendsIt() {
         val me = Me(j("""{"id":1,"first_name":"Super","last_name":"Admin","email":"o@b.c","permissions":[],"roles":[{"id":1,"name":"super_admin"}],"session_policy":{"idle_minutes":15,"absolute_minutes":480,"on_idle":"sign_out"}}"""))

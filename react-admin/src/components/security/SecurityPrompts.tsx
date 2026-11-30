@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuthStore } from "@/store/auth.store";
 import { useToastStore } from "@/store/toast.store";
 import { profileApi } from "@/api/profile";
@@ -7,6 +7,7 @@ import { Modal } from "@/components/ui/Modal";
 import { PinLockOverlay } from "./PinLockOverlay";
 import { StepUpDialog } from "./StepUpDialog";
 import { TerminalPinForm } from "./TerminalPinForm";
+import { waitForInitialSignInLocationPermission } from "@/lib/signInLocationPermission";
 
 /**
  * Console-wide sign-in safety (Phase 4C): the PIN lock, the step-up dialog,
@@ -34,8 +35,8 @@ export function SecurityPrompts() {
                 </div>
             </Modal>
             {/* One prompt at a time: the device name waits for the PIN prompt. */}
-            {!pinPromptOpen && locationEventId && <SignInLocationPrompt eventId={locationEventId} />}
-            {!pinPromptOpen && !locationEventId && (user?.current_device?.association_status === "pending"
+            {user && locationEventId && <SignInLocationCapture eventId={locationEventId} />}
+            {!pinPromptOpen && (user?.current_device?.association_status === "pending"
                 ? <AssociateThisDevice />
                 : (!user?.current_device?.association_status || user.current_device.association_status === "legacy") && <NameThisDevice />)}
         </>
@@ -44,47 +45,49 @@ export function SecurityPrompts() {
 
 const NOT_NOW_KEY = "bh_device_name_not_now";
 
-/** Ask the browser only after explaining why location is requested. */
-function SignInLocationPrompt({ eventId }: { eventId: string }) {
-    const clearLocationEvent = useAuthStore((s) => s.clearLocationEvent);
-    const toast = useToastStore();
-    const [busy, setBusy] = useState(false);
+// Prevent duplicate capture requests when React mounts effects twice.
+const activeLocationEvents = new Set<string>();
 
-    const send = async (location: Parameters<typeof profileApi.submitSignInLocation>[1]) => {
-        try {
-            await profileApi.submitSignInLocation(eventId, location);
-        } catch {
-            // A location outage must not prevent the person using their session.
-            toast.error("Your sign-in location could not be recorded.");
-        } finally {
-            setBusy(false);
-            clearLocationEvent();
-        }
-    };
-    const share = () => {
-        setBusy(true);
-        if (!navigator.geolocation) {
-            void send({ status: "unavailable" });
-            return;
-        }
-        navigator.geolocation.getCurrentPosition(
-            (position) => void send({ status: "granted", latitude: position.coords.latitude, longitude: position.coords.longitude,
-                accuracy_m: position.coords.accuracy, captured_at: new Date(position.timestamp).toISOString() }),
-            (error) => void send({ status: error.code === 1 ? "denied" : "unavailable" }),
-            { enableHighAccuracy: false, timeout: 10000, maximumAge: 0 },
-        );
-    };
-    const skip = () => { if (!busy) { setBusy(true); void send({ status: "unavailable" }); } };
-    return <Modal open onClose={skip} title="Share your sign-in location" size="sm">
-        <div className="space-y-4 text-sm">
-            <p className="text-surface-600">Bethany House uses your sign-in location to help a super administrator review unfamiliar sign-ins. Your browser or device will ask for permission.</p>
-            <p className="text-xs text-surface-500">If location is denied or unavailable, the sign-in alert will say so. Your sign-in can continue.</p>
-            <div className="flex flex-wrap justify-end gap-2">
-                <button type="button" className="btn-ghost btn-sm" onClick={skip} disabled={busy}>Don’t share</button>
-                <button type="button" className="btn-primary btn-sm" onClick={share} disabled={busy}>{busy ? "Checking location…" : "Continue"}</button>
-            </div>
-        </div>
-    </Modal>;
+/** Login explains the purpose; the browser controls location permission. */
+function SignInLocationCapture({ eventId }: { eventId: string }) {
+    const clearLocationEvent = useAuthStore((s) => s.clearLocationEvent);
+    useEffect(() => {
+        if (activeLocationEvents.has(eventId)) return;
+        activeLocationEvents.add(eventId);
+        const initial = useAuthStore.getState();
+        const token = initial.token;
+        const userId = initial.user?.id;
+        const isCurrent = () => !!token && useAuthStore.getState().token === token && useAuthStore.getState().user?.id === userId;
+        const send = async (location: Parameters<typeof profileApi.submitSignInLocation>[1]) => {
+            try { if (isCurrent()) await profileApi.submitSignInLocation(eventId, location); }
+            catch { /* A location outage never blocks sign-in; the event expires as unavailable. */ }
+            finally { activeLocationEvents.delete(eventId); clearLocationEvent(eventId); }
+        };
+        const capture = () => {
+            if (!isCurrent()) { activeLocationEvents.delete(eventId); return; }
+            try {
+                navigator.geolocation.getCurrentPosition(
+                    (position) => void send({ status: "granted", latitude: position.coords.latitude, longitude: position.coords.longitude,
+                        accuracy_m: position.coords.accuracy, captured_at: new Date(position.timestamp).toISOString() }),
+                    (error) => void send({ status: error.code === 1 ? "denied" : "unavailable" }),
+                    { enableHighAccuracy: false, timeout: 10000, maximumAge: 0 },
+                );
+            } catch { void send({ status: "unavailable" }); }
+        };
+        const checkPermission = async () => {
+            await waitForInitialSignInLocationPermission();
+            if (!isCurrent()) { activeLocationEvents.delete(eventId); return; }
+            if (!navigator.geolocation) return send({ status: "unavailable" });
+            let state: PermissionState | undefined;
+            try { state = (await navigator.permissions?.query({ name: "geolocation" }))?.state; }
+            catch { /* An unsupported permission query must not be treated as granted. */ }
+            if (!isCurrent()) { activeLocationEvents.delete(eventId); return; }
+            if (state === "granted") return capture();
+            return send({ status: state === "denied" ? "denied" : "unavailable" });
+        };
+        void checkPermission();
+    }, [eventId, clearLocationEvent]);
+    return null;
 }
 
 /** Association is per account. It identifies a browser installation, not hardware. */
@@ -102,13 +105,17 @@ function AssociateThisDevice() {
 
     const decide = async (decision: "accept" | "decline") => {
         const chosen = (name.trim() || suggestion).slice(0, 60);
+        const token = useAuthStore.getState().token;
+        const isCurrent = () => useAuthStore.getState().token === token && useAuthStore.getState().user?.id === user.id;
         setSaving(true);
         try {
             const res = await profileApi.associateDevice(device.id, decision, decision === "accept" ? chosen : undefined);
-            setUser({ ...user, current_device: res.device });
-            toast.success(decision === "accept" ? "This browser is associated with your account." : "This browser was not associated with your account.");
+            if (isCurrent()) {
+                setUser({ ...useAuthStore.getState().user!, current_device: res.device });
+                toast.success(decision === "accept" ? "This browser is associated with your account." : "This browser was not associated with your account.");
+            }
         } catch (err) {
-            toast.error((err as ApiError).message ?? "Could not save your device choice. Please try again.");
+            if (isCurrent()) toast.error((err as ApiError).message ?? "Could not save your device choice. Please try again.");
         } finally {
             setSaving(false);
         }
@@ -160,13 +167,17 @@ function NameThisDevice() {
     };
     const save = async () => {
         const chosen = (name.trim() || suggestion).slice(0, 60);
+        const token = useAuthStore.getState().token;
+        const isCurrent = () => useAuthStore.getState().token === token && useAuthStore.getState().user?.id === user.id;
         setSaving(true);
         try {
             const res = await profileApi.renameDevice(device.id, chosen);
-            setUser({ ...user, current_device: res.device });
-            toast.success(`This device is now “${chosen}”.`);
+            if (isCurrent()) {
+                setUser({ ...useAuthStore.getState().user!, current_device: res.device });
+                toast.success(`This device is now “${chosen}”.`);
+            }
         } catch (err) {
-            toast.error((err as ApiError).message ?? "Could not name this device.");
+            if (isCurrent()) toast.error((err as ApiError).message ?? "Could not name this device.");
         } finally {
             setSaving(false);
         }

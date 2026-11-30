@@ -32,6 +32,15 @@ final class ContractTests: XCTestCase {
         XCTAssertTrue(PermissionSet(me: me).can("payroll.run"))
     }
 
+    func testCompletedSignInRetainsPendingLocationEventAndDeviceChoice() throws {
+        let result = try AuthService.outcome(from: json(#"{"token":"1|abc","user":{"id":7,"email":"a@b.c","current_device":{"id":5,"association_status":"pending"}},"location_capture":{"event_id":"00000000-0000-4000-8000-000000000001"}}"#))
+        guard case .session(_, let me) = result else { return XCTFail("expected a session") }
+        XCTAssertEqual(me.raw["_location_capture"]?["event_id"]?.string, "00000000-0000-4000-8000-000000000001")
+        XCTAssertEqual(me.currentDevice?["association_status"]?.string, "pending")
+        let restored = try HubJSON.decoder.decode(Me.self, from: HubJSON.encoder.encode(me))
+        XCTAssertEqual(restored.raw["_location_capture"]?["event_id"]?.string, "00000000-0000-4000-8000-000000000001")
+    }
+
     /// The live `/auth/me`: first_name/last_name and no `name`. Before the fix this threw and sign-in failed.
     func testDisplayNameComesFromFirstAndLastNameAsTheBackendSendsIt() throws {
         let me = try Me(json: json(#"{"id":1,"first_name":"Super","last_name":"Admin","email":"o@b.c","permissions":[],"roles":[{"id":1,"name":"super_admin"}]}"#))

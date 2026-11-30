@@ -82,6 +82,7 @@ fun SecurityPrompts() {
         )
     }
     if (env.biometrics.locked) BiometricLockOverlay()
+    if (!snapshot.pinLocked && !snapshot.idleLockedOut && snapshot.stepUp == null && snapshot.heldDownload == null && !env.biometrics.locked) SignInDevicePrompts()
 }
 
 @Composable

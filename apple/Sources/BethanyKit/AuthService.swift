@@ -30,7 +30,13 @@ public struct AuthService: Sendable {
         guard let token = json["token"]?.string, let user = json["user"] else {
             throw APIError(status: 0, message: json["message"]?.string ?? "Unexpected sign-in response")
         }
-        return .session(token: token, me: try Me(json: user))
+        return .session(token: token, me: try Self.me(from: json, user: user))
+    }
+
+    private static func me(from response: JSONValue, user: JSONValue) throws -> Me {
+        guard var fields = user.object else { return try Me(json: user) }
+        if let capture = response["location_capture"], !capture.isNull { fields["_location_capture"] = capture }
+        return try Me(json: .object(fields))
     }
 
     /// Second step: a TOTP code, or a recovery code (each works once).
@@ -71,7 +77,7 @@ public struct AuthService: Sendable {
     public func me(background: Bool = false) async throws -> Me {
         let r = try await client.get("/v1/admin/auth/me", background: background)
         guard let user = r.json?["user"] else { throw APIError(status: 0, message: "Unexpected /me response") }
-        return try Me(json: user)
+        return try Self.me(from: r.json ?? .null, user: user)
     }
 
     public func logout() async throws {

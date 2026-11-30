@@ -656,15 +656,14 @@ class AuthController extends Controller
         $issued = $user->createAuthToken($remember ? 'remember_token' : 'auth_token');
         $token = $issued->plainTextToken;
         $locationEvent = null;
-        try {
-            $facts = \App\Services\Auth\Devices::facts((string) $request->userAgent(), \App\Services\Auth\Devices::touchPoints($request));
-            $locationEvent = app(\App\Services\Auth\SignInLocation::class)->begin($user, (int) $issued->accessToken->id, $facts);
-        } catch (\Throwable $e) {
-            // Location is optional; a storage failure must never prevent login.
-            \Illuminate\Support\Facades\Log::error('sign-in location request could not be created', ['user_id' => $user->id, 'error' => $e->getMessage()]);
-        }
-
         if ($unassociated) {
+            try {
+                $facts = \App\Services\Auth\Devices::facts((string) $request->userAgent(), \App\Services\Auth\Devices::touchPoints($request));
+                $locationEvent = app(\App\Services\Auth\SignInLocation::class)->begin($user, (int) $issued->accessToken->id, $facts);
+            } catch (\Throwable $e) {
+                // Location is optional; a storage failure must never prevent login.
+                \Illuminate\Support\Facades\Log::error('sign-in location request could not be created', ['user_id' => $user->id, 'error' => $e->getMessage()]);
+            }
             app(\App\Services\Auth\NewDeviceSignInAlert::class)->notify($user, $locationEvent);
         }
 

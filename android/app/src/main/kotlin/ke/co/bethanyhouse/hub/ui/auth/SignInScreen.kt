@@ -152,6 +152,7 @@ private fun CredentialsStep(signingIn: Boolean, startupError: ApiError?) {
         Checkbox(checked = remember, onCheckedChange = { remember = it })
         Text("Keep me signed in on this device", style = MaterialTheme.typography.bodySmall)
     }
+    Text("For sign-in security, your device may share its location with super administrators. Your device controls permission. Locations are available for up to 7 days, with deletion scheduled after expiry.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hub.textSecondary)
     error?.let { e ->
         if (e.errors.isEmpty()) Text(
             if (e.status == 429) "Too many attempts. Try again in ${e.retryAfterSeconds ?: 60} seconds." else e.message,

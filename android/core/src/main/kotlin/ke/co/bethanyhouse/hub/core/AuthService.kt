@@ -1,6 +1,7 @@
 package ke.co.bethanyhouse.hub.core
 
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import java.time.Instant
 
 /** The sign-in and session endpoints (openapi.json, tag `auth`). */
@@ -39,7 +40,7 @@ class AuthService(val client: ApiClient) {
 
     suspend fun me(background: Boolean = false): Me {
         val j = client.get("/v1/admin/auth/me", background = background).json
-        return Me(j["user"] ?: throw ApiError(0, "Unexpected /me response"))
+        return meFrom(j, j["user"] ?: throw ApiError(0, "Unexpected /me response"))
     }
 
     suspend fun logout() { client.post("/v1/admin/auth/logout") }
@@ -68,6 +69,12 @@ class AuthService(val client: ApiClient) {
             ?: "If that address exists, a reset link is on its way."
 
     companion object {
+        private fun meFrom(response: JsonElement?, user: JsonElement): Me {
+            val fields = user.obj ?: return Me(user)
+            val capture = response["location_capture"]
+            return Me(if (capture.isNull) user else JsonObject(fields + ("_location_capture" to capture!!)))
+        }
+
         fun outcome(json: JsonElement?): LoginOutcome {
             json ?: throw ApiError(0, "Empty sign-in response")
             if (json["requires_2fa"].bool == true) {
@@ -77,7 +84,7 @@ class AuthService(val client: ApiClient) {
                 return LoginOutcome.TwoFactorSetupRequired(json["user_id"].int ?: 0, json["setup_token"].str ?: throw ApiError(0, "Missing setup token"))
             }
             val token = json["token"].str ?: throw ApiError(0, json["message"].str ?: "Unexpected sign-in response")
-            return LoginOutcome.Session(token, Me(json["user"] ?: throw ApiError(0, "Unexpected sign-in response")))
+            return LoginOutcome.Session(token, meFrom(json, json["user"] ?: throw ApiError(0, "Unexpected sign-in response")))
         }
     }
 }

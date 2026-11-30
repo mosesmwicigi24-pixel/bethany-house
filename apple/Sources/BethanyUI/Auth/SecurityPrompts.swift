@@ -16,6 +16,8 @@ public struct SecurityPrompts: ViewModifier {
                     PinLockOverlay()
                 } else if session.idleLockedOut {
                     IdleLockedOutOverlay()
+                } else if session.stepUp == nil && session.heldDownload == nil {
+                    SignInDevicePrompts()
                 }
             }
             .sheet(isPresented: Binding(get: { session.stepUp != nil }, set: { if !$0 { session.cancelStepUp() } })) {

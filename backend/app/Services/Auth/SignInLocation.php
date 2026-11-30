@@ -60,6 +60,8 @@ class SignInLocation
             'recorded_at' => $row->recorded_at ? \Carbon\Carbon::parse($row->recorded_at)->toIso8601String() : null,
             'source' => 'browser-reported',
             'device' => $row->device_facts,
+            // Joined at read time; these are the account's current details,
+            // not a historical identity snapshot from when it signed in.
             'account_name' => trim($row->first_name . ' ' . $row->last_name),
             'account_email' => $row->email,
             'expires_at' => \Carbon\Carbon::parse($row->expires_at)->toIso8601String(),
