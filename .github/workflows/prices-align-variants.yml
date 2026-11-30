@@ -128,6 +128,21 @@ jobs:
           docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image_id"
           printf 'api_image_repo_digests:\n'
           docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image_id"
+          # A second stack may use a different host. Absence is reported as
+          # unverified rather than implying the storefront is not running.
+          for container in bethany_react_admin bethany_storefront; do
+            if docker inspect "$container" >/dev/null 2>&1; then
+              printf '%s_container=' "$container"
+              docker inspect --format '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}} {{.Config.Image}} {{.Image}}' "$container"
+              running_image=$(docker inspect --format '{{.Image}}' "$container")
+              printf '%s_image_revision=' "$container"
+              docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$running_image"
+              printf '%s_image_repo_digests:\n' "$container"
+              docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$running_image"
+            else
+              printf '%s_container=not-found-on-this-host\n' "$container"
+            fi
+          done
           docker exec -i bethany_postgres sh -c 'PGOPTIONS="-c default_transaction_read_only=on" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
           SELECT 'transaction_read_only=' || current_setting('transaction_read_only');
           SELECT 'override_migration=' || CASE WHEN EXISTS (
