@@ -163,7 +163,7 @@ class ProfileController extends Controller
                 'agent'      => !empty($t->user_agent)
                     ? \App\Services\Auth\LoginDevices::agentFamily($t->user_agent)
                     : $this->parseAgent($t->name ?? ''),
-                'device'     => $t->device_id ? app(Devices::class)->presentById((int) $t->device_id) : null,
+                'device'     => $t->device_id ? app(Devices::class)->presentById((int) $t->device_id, $request->user()) : null,
                 'last_used'  => $t->last_used_at ?? $t->created_at,
                 'is_current' => $t->token === $currentToken,
             ]);
@@ -230,10 +230,23 @@ class ProfileController extends Controller
         $refusal = $devices->rename($request->user(), $deviceId, $validated['name'] ?? null, $request->user(), false);
 
         return match ($refusal) {
-            null        => response()->json(['message' => 'Device named.', 'device' => $devices->presentById($deviceId)]),
+            null        => response()->json(['message' => 'Device named.', 'device' => $devices->presentById($deviceId, $request->user())]),
             'not_found' => response()->json(['message' => 'Device not found.'], 404),
             default     => response()->json(['message' => $refusal], 403),
         };
+    }
+
+    /** PUT /api/v1/admin/profile/devices/{deviceId}/association */
+    public function decideDeviceAssociation(Request $request, Devices $devices, int $deviceId)
+    {
+        $validated = $request->validate([
+            'decision' => 'required|in:accept,decline',
+            'name' => 'nullable|string|min:2|max:60',
+        ]);
+        if (!$devices->decideAssociation($request->user(), $deviceId, $validated['decision'], $validated['name'] ?? null)) {
+            return response()->json(['message' => 'Device not found.'], 404);
+        }
+        return response()->json(['message' => 'Device preference saved.', 'device' => $devices->presentById($deviceId, $request->user())]);
     }
 
     /** DELETE /api/v1/admin/profile/devices/{deviceId} — remove a device (a lost phone): its sessions end. */

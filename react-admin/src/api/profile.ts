@@ -133,6 +133,10 @@ export const profileApi = {
     devices: () => get<{ data: DeviceRow[] }>("/v1/admin/profile/devices"),
     renameDevice: (deviceId: number, name: string | null) =>
         put<{ message: string; device: DeviceInfo }>(`/v1/admin/profile/devices/${deviceId}`, { name }),
+    associateDevice: (deviceId: number, decision: 'accept' | 'decline', name?: string) =>
+        put<{ message: string; device: DeviceInfo }>(`/v1/admin/profile/devices/${deviceId}/association`, { decision, ...(name ? { name } : {}) }),
+    submitSignInLocation: (eventId: string, location: { status: 'granted' | 'denied' | 'unavailable'; latitude?: number; longitude?: number; accuracy_m?: number; captured_at?: string }) =>
+        put<{ message: string }>(`/v1/admin/profile/sign-in-location/${encodeURIComponent(eventId)}`, location),
     removeDevice: (deviceId: number) =>
         del<{ message: string }>(`/v1/admin/profile/devices/${deviceId}`),
 

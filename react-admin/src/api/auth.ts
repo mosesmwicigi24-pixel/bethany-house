@@ -9,7 +9,7 @@ export const authApi = {
     post<{ message: string }>('/v1/admin/auth/logout'),
 
   me: () =>
-    get<{ user: User }>('/v1/admin/auth/me'),
+    get<{ user: User; location_capture?: { event_id: string } | null }>('/v1/admin/auth/me'),
 
   // `challenge` is the one-time proof the password step returned; the server
   // refuses the code without it. A recovery code may stand in for the code.

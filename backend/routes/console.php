@@ -8,6 +8,11 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
+// Delete expired optional sign-in locations; reads enforce expiry even if the
+// scheduler is temporarily unavailable.
+Schedule::call(fn () => app(\App\Services\Auth\SignInLocation::class)->purgeExpired())
+    ->name('purge-expired-sign-in-locations')->everyMinute()->withoutOverlapping();
+
 // ── Intelligence checks — nightly at 07:00 ───────────────────────────────────
 // Runs: budget warnings, churn risk summary, material shortage summary.
 // Manual run: php artisan intelligence:run

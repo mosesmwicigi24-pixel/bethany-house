@@ -20,6 +20,7 @@ interface AuthStore {
     isAuthenticated: boolean;
     isLoading: boolean;
     startupError: StartupError | null;
+    locationEventId: string | null;
     // Actions
     login: (
         credentials: LoginCredentials,
@@ -34,6 +35,7 @@ interface AuthStore {
     completeLogin: (res: LoginResponse) => void;
     fetchMe: () => Promise<void>;
     setUser: (user: User) => void;
+    clearLocationEvent: () => void;
     clearAuth: () => void;
 }
 
@@ -49,6 +51,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     isAuthenticated: !!tokenStorage.get(),
     isLoading: false,
     startupError: null,
+    locationEventId: null,
 
     login: async (credentials) => {
         set({ isLoading: true });
@@ -73,6 +76,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
                 token: res.token,
                 isAuthenticated: true,
                 isLoading: false,
+                locationEventId: res.location_capture?.event_id ?? null,
             });
 
             // Phase 2 - register push subscription for this device
@@ -122,6 +126,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
             token: res.token,
             isAuthenticated: true,
             isLoading: false,
+            locationEventId: res.location_capture?.event_id ?? null,
         });
 
         // Phase 2 - register push after login
@@ -182,8 +187,9 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
         // "trying again" on the problem screen rather than a blank spinner.
         set({ isLoading: true });
         try {
-            const { user } = await authApi.me();
-            set({ user, isAuthenticated: true, isLoading: false, startupError: null });
+            const { user, location_capture } = await authApi.me();
+            set({ user, isAuthenticated: true, isLoading: false, startupError: null,
+                locationEventId: location_capture?.event_id ?? null });
 
             // Phase 2 - re-register on page refresh in case the subscription
             // row was cleared from the DB (e.g. after db:fresh in dev)
@@ -206,6 +212,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     },
 
     setUser: (user) => set({ user }),
+    clearLocationEvent: () => set({ locationEventId: null }),
 
     clearAuth: () => {
         tokenStorage.remove();
@@ -217,6 +224,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
             isAuthenticated: false,
             isLoading: false,
             startupError: null,
+            locationEventId: null,
         });
     },
 }));
