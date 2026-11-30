@@ -1,6 +1,7 @@
 import XCTest
 import Foundation
 import CryptoKit
+import Security
 @testable import ManagedDevice
 
 final class ManagedDeviceTests: XCTestCase {
@@ -66,6 +67,24 @@ final class ManagedDeviceTests: XCTestCase {
         var oversized = NativeFrameDecoder(); XCTAssertThrowsError(try oversized.consume(Data([1,0,16,0]))); XCTAssertThrowsError(try oversized.consume(Data([0])))
         var chunk = NativeFrameDecoder(); XCTAssertThrowsError(try chunk.consume(Data(repeating:0,count:65_537)))
         var incomplete = NativeFrameDecoder(); _ = try incomplete.consume(Data([1,0])); XCTAssertThrowsError(try incomplete.finish())
+    }
+    func testSecureEnclaveAdapterRejectsInvalidInputsBeforeKeychainAccess() throws {
+        XCTAssertThrowsError(try SecureEnclaveSigner.provisionAfterExplicitApproval(deviceID:"synthetic", uniqueTag:Data()))
+        XCTAssertThrowsError(try SecureEnclaveSigner.openAfterExplicitApproval(deviceID:"synthetic", uniqueTag:Data(), expectedSPKISHA256:Data()))
+        XCTAssertThrowsError(try SecureEnclaveSigner.provisionAfterExplicitApproval(deviceID:"bad id", uniqueTag:Data(repeating:1,count:32)))
+    }
+    func testKeySelectionAndOperationalErrorsWithoutKeychain() throws {
+        let expected = Data(repeating: 7, count: 32)
+        XCTAssertNoThrow(try DeviceKeySelection.requireSingleMatch(fingerprints: [expected], expected: expected))
+        XCTAssertThrowsError(try DeviceKeySelection.requireSingleMatch(fingerprints: [], expected: expected)) { XCTAssertEqual($0 as? DeviceKeyError, .notFound) }
+        XCTAssertThrowsError(try DeviceKeySelection.requireSingleMatch(fingerprints: [expected, expected], expected: expected)) { XCTAssertEqual($0 as? DeviceKeyError, .duplicate) }
+        XCTAssertThrowsError(try DeviceKeySelection.requireSingleMatch(fingerprints: [Data(repeating:8,count:32)], expected: expected)) { XCTAssertEqual($0 as? DeviceKeyError, .keyMismatch) }
+        XCTAssertThrowsError(try DeviceKeySelection.requireSingleMatch(fingerprints: [expected], expected: Data())) { XCTAssertEqual($0 as? DeviceKeyError, .malformed) }
+        XCTAssertEqual(DeviceKeySelection.error(for: errSecInteractionNotAllowed), .lockedOrDenied)
+        XCTAssertEqual(DeviceKeySelection.error(for: errSecAuthFailed), .lockedOrDenied)
+        XCTAssertEqual(DeviceKeySelection.error(for: errSecNotAvailable), .unavailable)
+        XCTAssertEqual(DeviceKeySelection.error(for: errSecItemNotFound), .notFound)
+        XCTAssertEqual(DeviceKeySelection.error(for: -999999), .operationFailed)
     }
     func testIssuerRotation() throws {
         let (v,raw) = try fixture(); let c = v.challenge; let svc = try service(v).0
