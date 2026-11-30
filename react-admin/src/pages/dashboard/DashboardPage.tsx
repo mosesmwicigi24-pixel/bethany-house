@@ -1,10 +1,10 @@
 import { canOpenQuickAction } from "./quickActionAccess";
+import { MetricIcon, type MetricIconName } from "./MetricIcon";
 import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, Link } from "react-router-dom";
 import {
     BarChart, Bar, XAxis, YAxis, ReferenceLine, Tooltip, ResponsiveContainer,
-    Cell, PieChart, Pie,
 } from "recharts";
 import { get } from "@/api/client";
 import { reportsApi } from "@/api/reports";
@@ -217,7 +217,24 @@ function reportOrderCount(value: unknown): number | undefined {
     return count !== undefined && Number.isSafeInteger(count) && count >= 0 ? count : undefined;
 }
 
-// ── Revenue KPI card with sparkline ──────────────────────────────────────────
+// ── Revenue KPI card with sales columns ──────────────────────────────────────
+
+/** A shallow, consistently scaled side and cap make each true-height bar dimensional. */
+function SalesColumn({ x = 0, y = 0, width = 0, height = 0, value = 0 }: {
+    x?: number; y?: number; width?: number; height?: number; value?: number;
+}) {
+    if (![x, y, width, height, value].every(Number.isFinite) || width === 0 || height === 0) return null;
+    const left = Math.min(x, x + width), top = Math.min(y, y + height);
+    const barWidth = Math.abs(width), barHeight = Math.abs(height);
+    const depth = Math.min(6, barWidth * 0.28);
+    // Negative columns start at zero: their side must not protrude above it.
+    const rise = value < 0 ? 0 : Math.min(4, depth * 0.7);
+    return <g>
+        <path d={`M${left + barWidth} ${top} l${depth} ${-rise} v${barHeight} l${-depth} ${rise} Z`} fill="#1357a7" />
+        {value >= 0 && <path d={`M${left} ${top} l${depth} ${-rise} h${barWidth} l${-depth} ${rise} Z`} fill="#62b4f5" />}
+        <rect x={left} y={top} width={barWidth} height={barHeight} fill="#287ddd" />
+    </g>;
+}
 
 function RevenueCard({
     revenue, collected, orders, avgValue, trend, loading, periodLabel,
@@ -226,7 +243,6 @@ function RevenueCard({
     trend: { date: string; revenue: number }[];
     loading: boolean; periodLabel: string;
 }) {
-    const gradientId = useId();
     const chartData = trend.map(d => ({
         date: d.date.slice(5),
         fullDate: d.date,
@@ -238,7 +254,7 @@ function RevenueCard({
             <div className="card-body pb-2">
                 <div className="flex items-start justify-between gap-4 flex-wrap">
                     <div>
-                        <div className="flex items-center gap-2 mb-2"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-50 text-orange-700" aria-hidden="true"><CoinIcon /></span><p className="text-xs font-semibold text-surface-600">Sales (by order date) — {periodLabel}</p></div>
+                        <div className="flex items-center gap-2 mb-2"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-50 text-orange-700" aria-hidden="true"><MetricIcon name="sales" /></span><p className="text-xs font-semibold text-surface-600">Sales (by order date) — {periodLabel}</p></div>
                         {loading ? (
                             <div className="skeleton h-8 w-32 rounded" />
                         ) : (
@@ -270,8 +286,7 @@ function RevenueCard({
                     <div className="skeleton h-full w-full rounded-xl" />
                 ) : chartData.length > 0 ? (
                     <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
-                            <defs><linearGradient id={`${gradientId}-sales`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#347df4"/><stop offset="100%" stopColor="#b5d1fd"/></linearGradient></defs>
+                        <BarChart data={chartData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
                             <XAxis dataKey="date" tick={{ fontSize: 10, fill: "var(--color-text-tertiary)" }}
                                 axisLine={false} tickLine={false} interval="preserveStartEnd" />
                             <YAxis hide domain={[(min: number) => Math.min(0, min), (max: number) => Math.max(0, max)]} />
@@ -281,7 +296,7 @@ function RevenueCard({
                                 formatter={(v: unknown) => [fmtCompact(finiteReportNumber(v)), "Sales (order date)"]}
                                 labelStyle={{ color: "var(--color-text-secondary)" }}
                             />
-                            <Bar dataKey="revenue" fill={`url(#${gradientId}-sales)`} radius={[4, 4, 0, 0]} maxBarSize={28} />
+                            <Bar dataKey="revenue" fill="#287ddd" shape={<SalesColumn />} maxBarSize={28} isAnimationActive={false} />
                         </BarChart>
                     </ResponsiveContainer>
                 ) : (
@@ -308,33 +323,50 @@ function RevenueCard({
 // exactly one, so the slices add up to Sales. The old Online/POS pair left
 // chat and quoted orders in neither.
 const CHANNELS = [
-    { key: "till",   name: "Till",   color: "#78451e", base: "#FBF0D5", pattern: "vertical" },
-    { key: "web",    name: "Web",    color: "#314e65", base: "#FCF8F4", pattern: "horizontal" },
-    { key: "chat",   name: "Chat",   color: "#78451e", base: "#FBF0D5", pattern: "stripe" },
-    { key: "quoted", name: "Quoted", color: "#314e65", base: "#FCF8F4", pattern: "dot" },
+    { key: "till",   name: "Till",   color: "#1465ae", base: "#338ed3", side: "#1d5e91" },
+    { key: "web",    name: "Web",    color: "#147352", base: "#28aa7d", side: "#197454" },
+    { key: "chat",   name: "Chat",   color: "#9d570b", base: "#efa942", side: "#a76a1e" },
+    { key: "quoted", name: "Quoted", color: "#834075", base: "#bb72a8", side: "#884d79" },
 ] as const;
 
-function channelFill(row: { pattern: "vertical" | "horizontal" | "stripe" | "dot" }): string {
-    return `url(#channel-${row.pattern})`;
-}
+type ChannelRow = { name: string; color: string; base: string; side: string; value: number; count: number };
 
-function ChannelPatterns() {
-    return <defs>
-        <pattern id="channel-vertical" patternUnits="userSpaceOnUse" width="10" height="10"><rect width="10" height="10" fill="#FBF0D5" /><path d="M0 0V10" stroke="#78451e" strokeWidth="1.2" /></pattern>
-        <pattern id="channel-horizontal" patternUnits="userSpaceOnUse" width="10" height="10"><rect width="10" height="10" fill="#FCF8F4" /><path d="M0 0H10" stroke="#314e65" strokeWidth="1.2" /></pattern>
-        <pattern id="channel-stripe" patternUnits="userSpaceOnUse" width="10" height="10" patternTransform="rotate(45)"><rect width="10" height="10" fill="#FBF0D5" /><path d="M0 0V10" stroke="#78451e" strokeWidth="1.5" /></pattern>
-        <pattern id="channel-dot" patternUnits="userSpaceOnUse" width="8" height="8"><rect width="8" height="8" fill="#FCF8F4" /><circle cx="4" cy="4" r="1.2" fill="#314e65" /></pattern>
-    </defs>;
+/** Project actual slice angles onto an ellipse and extrude the visible front edge. */
+function ChannelPie({ rows, total }: { rows: ChannelRow[]; total: number }) {
+    const cx = 90, cy = 59, rx = 80, ry = 37, depth = 18;
+    const point = (angle: number) => [cx + rx * Math.cos(angle), cy + ry * Math.sin(angle)];
+    let start = -Math.PI / 2;
+    const slices = rows.map((row) => {
+        const end = start + row.value / total * Math.PI * 2;
+        const slice = { ...row, start, end };
+        start = end;
+        return slice;
+    });
+    return <svg viewBox="0 0 180 125" width="100%" height="100%" aria-hidden="true">
+        {slices.map((slice) => {
+            // Only the near half of the extrusion is visible from this viewpoint.
+            const a = Math.max(0, slice.start), b = Math.min(Math.PI, slice.end);
+            if (b <= a) return null;
+            const [x1, y1] = point(a), [x2, y2] = point(b);
+            return <path key={`side-${slice.name}`} d={`M${x1} ${y1} A${rx} ${ry} 0 0 1 ${x2} ${y2} v${depth} A${rx} ${ry} 0 0 0 ${x1} ${y1 + depth} Z`} fill={slice.side} />;
+        })}
+        {slices.length === 1 ? (
+            <ellipse cx={cx} cy={cy} rx={rx} ry={ry} fill={slices[0].base} />
+        ) : slices.map((slice) => {
+            const [x1, y1] = point(slice.start), [x2, y2] = point(slice.end);
+            return <path key={slice.name} d={`M${cx} ${cy} L${x1} ${y1} A${rx} ${ry} 0 ${slice.end - slice.start > Math.PI ? 1 : 0} 1 ${x2} ${y2} Z`} fill={slice.base} stroke="#fff" strokeWidth="1" strokeLinejoin="round" />;
+        })}
+    </svg>;
 }
 
 // PostgreSQL returns numeric columns as strings over the wire — cast to numbers.
 function channelData(summary: Record<string, unknown>) {
-    const rows: Array<{ name: string; color: string; base: string; pattern: "vertical" | "horizontal" | "stripe" | "dot"; value: number; count: number }> = [];
+    const rows: ChannelRow[] = [];
     for (const c of CHANNELS) {
         const value = finiteReportNumber(summary[`${c.key}_revenue`]);
         const count = reportOrderCount(summary[`${c.key}_count`]);
         if (value === undefined || count === undefined) return undefined;
-        rows.push({ name: c.name, color: c.color, base: c.base, pattern: c.pattern, value, count });
+        rows.push({ name: c.name, color: c.color, base: c.base, side: c.side, value, count });
     }
     const total = rows.reduce((t, r) => t + r.value, 0);
     const orders = rows.reduce((t, r) => t + r.count, 0);
@@ -344,14 +376,12 @@ function channelData(summary: Record<string, unknown>) {
 
 /**
  * The legend keeps actual amounts and order counts next to the percentage.
- * Solid fills and patterns distinguish channels without changing proportions.
- * A shallow lower layer gives the pie depth; the top retains the true angles.
+ * Solid colors distinguish channels; the projected top retains the true angles.
  */
 function ChannelSplitCard({ summary, loading }: { summary: Record<string, unknown>; loading: boolean }) {
     const data = channelData(summary);
     const canChart = data !== undefined && data.total > 0 && data.rows.every((r) => r.value >= 0);
     const positiveRows = data?.rows.filter((r) => r.value > 0) ?? [];
-    const needsPatterns = !canChart || positiveRows.length > 1;
     const summaryRevenue = finiteReportNumber(summary.total_revenue);
     const summaryOrders = reportOrderCount(summary.total_orders);
     const noChannelMessage = (summaryRevenue !== undefined && summaryRevenue !== 0) || (summaryOrders !== undefined && summaryOrders !== 0)
@@ -377,32 +407,8 @@ function ChannelSplitCard({ summary, loading }: { summary: Record<string, unknow
             ) : (
                 <div className="flex items-center gap-4 flex-wrap">
                     {canChart ? (
-                    <div className="h-32 w-32 shrink-0" role="img" aria-label="Sales share by channel">
-                        {positiveRows.length === 1 ? (
-                        <svg viewBox="0 0 112 112" width="100%" height="100%" aria-hidden="true">
-                            <ChannelPatterns />
-                            <circle cx="56" cy="59" r="44" fill={positiveRows[0].base} stroke="#493b31" strokeWidth="1.5" />
-                            <circle cx="56" cy="59" r="44" fill="#493b31" fillOpacity="0.22" />
-                            <circle cx="56" cy="51" r="44" fill={positiveRows[0].base} stroke="#493b31" strokeWidth="1.5" />
-                        </svg>
-                        ) : (
-                        <ResponsiveContainer width="100%" height="100%">
-                            <PieChart>
-                                <ChannelPatterns />
-                                <Pie data={positiveRows} dataKey="value" nameKey="name" cy="53%"
-                                    outerRadius="80%" paddingAngle={0} stroke="#493b31" strokeWidth={1.5}
-                                    tooltipType="none" legendType="none" isAnimationActive={false} style={{ filter: "brightness(0.8)" }}>
-                                    {positiveRows.map((d) => <Cell key={d.name} fill={channelFill(d)} />)}
-                                </Pie>
-                                <Pie data={positiveRows} dataKey="value" nameKey="name" cy="46%"
-                                    outerRadius="80%" paddingAngle={0} stroke="#493b31" strokeWidth={1.5} isAnimationActive={false}>
-                                    {positiveRows.map((d) => <Cell key={d.name} fill={channelFill(d)} />)}
-                                </Pie>
-                                <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid var(--color-border-tertiary)" }}
-                                    formatter={(v: unknown) => [fmtCompact(finiteReportNumber(v)), "Sales (order date)"]} />
-                            </PieChart>
-                        </ResponsiveContainer>
-                        )}
+                    <div className="h-32 w-44 shrink-0" role="img" aria-label="Sales share by channel">
+                        <ChannelPie rows={positiveRows} total={data.total} />
                     </div>
                     ) : (
                         <p className="w-full text-xs text-surface-500">Percentage share is unavailable for these channel totals.</p>
@@ -412,7 +418,7 @@ function ChannelSplitCard({ summary, loading }: { summary: Record<string, unknow
                             <div key={d.name} className="min-w-0">
                                 <div className="flex items-baseline justify-between gap-2">
                                     <span className="flex items-center gap-1.5 text-xs font-medium text-surface-700">
-                                        <span aria-hidden="true" className="w-3 h-3 rounded-full shrink-0 border border-[#493b31]" style={{ backgroundColor: d.base, backgroundImage: !needsPatterns ? undefined : d.pattern === "vertical" ? "repeating-linear-gradient(90deg, transparent 0 5px, #78451e 5px 6px)" : d.pattern === "horizontal" ? "repeating-linear-gradient(0deg, transparent 0 5px, #314e65 5px 6px)" : d.pattern === "stripe" ? "repeating-linear-gradient(135deg, transparent 0 5px, #78451e 5px 6px)" : "radial-gradient(#314e65 1px, transparent 1px)", backgroundSize: d.pattern === "dot" && needsPatterns ? "6px 6px" : undefined }} />
+                                        <span aria-hidden="true" className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: d.base }} />
                                         {d.name}
                                     </span>
                                     {canChart && <span className="text-sm font-bold tabular-nums" style={{ color: d.color }}>
@@ -450,7 +456,7 @@ function CashTodayCard({ cash, loading, compact = false }: {
 
     if (compact) {
         return (
-            <KpiTile icon="money" label={foreign.length ? "Cash today (KES, all currencies)" : "Cash today"} value={fmtCompact(totalCash)}
+            <KpiTile icon="cash" label={foreign.length ? "Cash today (KES, all currencies)" : "Cash today"} value={fmtCompact(totalCash)}
                 tone="text-success-700" bg="bg-success-100/70"
                 href="/pos/tills" loading={isLoading} />
         );
@@ -459,7 +465,7 @@ function CashTodayCard({ cash, loading, compact = false }: {
     return (
         <div className="card card-body">
             <div className="flex items-center gap-2 mb-1">
-                <span aria-hidden="true" className="text-success shrink-0"><QuickLinkIcon name="money" /></span>
+                <span aria-hidden="true" className="text-success shrink-0"><MetricIcon name="cash" /></span>
                 <p className="text-xs text-surface-500">Cash today</p>
             </div>
             {isLoading ? (
@@ -499,7 +505,7 @@ function CashTodayCard({ cash, loading, compact = false }: {
  * use, which is what makes that row readable at a glance on a phone.
  */
 function KpiTile({ label, icon, value, tone = "text-surface-900", bg, href, loading, badge }: {
-    label: string; icon: string; value?: number | string; tone?: string; bg?: string;
+    label: string; icon: MetricIconName; value?: number | string; tone?: string; bg?: string;
     href?: string; loading?: boolean; badge?: number;
 }) {
     const body = (
@@ -508,7 +514,7 @@ function KpiTile({ label, icon, value, tone = "text-surface-900", bg, href, load
             bg ?? "bg-white border border-line",
             href && "hover:opacity-80 active:scale-[0.98]",
         )}>
-            <span className={clsx("absolute top-3 right-3 flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-white/95 to-white/60 shadow-sm ring-1 ring-white/60", tone)} aria-hidden="true"><QuickLinkIcon name={icon} /></span>
+            <span className={clsx("absolute top-3 right-3 flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-white/95 to-white/60 shadow-sm ring-1 ring-white/60", tone)} aria-hidden="true"><MetricIcon name={icon} /></span>
             {loading ? (
                 <div className="skeleton h-5 w-12 rounded mb-1" />
             ) : (
@@ -799,10 +805,10 @@ function RoleStatGrid({
                 {stats?.cash_today && <CashTodayCard cash={stats.cash_today} loading={isLoading} />}
                 <StatCard label="Your Sales Today"   value={fmtCurrency(stats?.today_sales)}
                     loading={isLoading} color="bg-success-light text-success"
-                    href="/sales/orders" icon={<CoinIcon />} />
+                    href="/sales/orders" icon={<MetricIcon name="sales" />} />
                 <StatCard label="Your Collected Today" value={fmtCurrency(stats?.today_collected)}
                     loading={isLoading} color="bg-success-light text-success"
-                    href="/sales/orders" icon={<CoinIcon />} />
+                    href="/sales/orders" icon={<MetricIcon name="collected" />} />
                 <StatCard label="Your Orders Today"  value={stats?.today_orders}
                     loading={isLoading} color="bg-brand-50 text-brand-600"
                     href="/sales/orders" icon={<ClipboardIcon />} />
@@ -862,10 +868,10 @@ function RoleStatGrid({
                 {stats?.cash_today && <CashTodayCard cash={stats.cash_today} loading={isLoading} />}
                 <StatCard label="Sales today"   value={fmtCurrency(stats?.today_sales)}
                     loading={isLoading} color="bg-success-light text-success"
-                    href="/sales/orders" icon={<CoinIcon />} />
+                    href="/sales/orders" icon={<MetricIcon name="sales" />} />
                 <StatCard label="Collected today" value={fmtCurrency(stats?.today_collected)}
                     loading={isLoading} color="bg-success-light text-success"
-                    href="/sales/orders" icon={<CoinIcon />} />
+                    href="/sales/orders" icon={<MetricIcon name="collected" />} />
                 <StatCard label="Orders today (confirmed or paid)"  value={stats?.today_orders}
                     loading={isLoading} color="bg-brand-50 text-brand-600"
                     href="/sales/orders" icon={<ClipboardIcon />} />
@@ -889,27 +895,32 @@ function RoleStatGrid({
     }
 
     // ── Admin / Super Admin ──────────────────────────────────────────────────
-    // Two dense rows of small tiles instead of nine billboard cards. Row 1 is
-    // the day's trading numbers (cash leads); row 2 the operational watch-list.
-    // Small on purpose — the whole picture fits a phone above the fold.
+    // Keep related figures together so the dashboard reads as three small
+    // sections instead of one long strip of unrelated numbers.
     return (
-        <div className="space-y-2.5">
-            {/* Today's trading — tinted so each number is findable by colour. */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+            <section aria-labelledby="dashboard-trading-heading" className="rounded-2xl border border-[#eadfd5] bg-white p-4 sm:p-5 shadow-sm">
+                <h2 id="dashboard-trading-heading" className="mb-3 text-sm font-semibold text-surface-900">Today’s trading</h2>
+                <div className="grid grid-cols-2 gap-2.5">
                 {stats?.cash_today && <CashTodayCard compact cash={stats.cash_today} loading={isLoading} />}
-                <KpiTile icon="money" label="Sales today"   value={fmtCompact(stats?.today_sales)}
+                <KpiTile icon="sales" label="Sales today"   value={fmtCompact(stats?.today_sales)}
                     tone="text-success-700" bg="bg-success-50"
                     loading={isLoading} href="/sales/orders" />
-                <KpiTile icon="money" label="Collected today"   value={fmtCompact(stats?.today_collected)}
+                <KpiTile icon="collected" label="Collected today"   value={fmtCompact(stats?.today_collected)}
                     tone="text-success-700" bg="bg-success-50"
                     loading={isLoading} href="/sales/orders" />
                 <KpiTile icon="order" label="Orders today"  value={stats?.today_orders}
                     tone="text-brand-700" bg="bg-brand-50"
                     loading={isLoading} href="/sales/orders" />
+                </div>
+            </section>
+            <section aria-labelledby="dashboard-activity-heading" className="rounded-2xl border border-[#eadfd5] bg-white p-4 sm:p-5 shadow-sm">
+                <h2 id="dashboard-activity-heading" className="mb-3 text-sm font-semibold text-surface-900">Business activity</h2>
+                <div className="grid grid-cols-2 gap-2.5">
                 <KpiTile icon="cart-wait" label="Carts waiting"  value={stats?.carts_waiting}
                     tone="text-surface-600" bg="bg-surface-100"
                     loading={isLoading} href="/sales/orders?status=pending" />
-                <KpiTile icon="clock" label="In progress"  value={stats?.in_progress_orders}
+                <KpiTile icon="in-progress" label="In progress"  value={stats?.in_progress_orders}
                     tone="text-warning-dark" bg="bg-warning-light"
                     loading={isLoading} href="/sales/orders?status=processing" />
                 <KpiTile icon="customer" label="Customers"       value={stats?.customers}
@@ -918,9 +929,11 @@ function RoleStatGrid({
                 <KpiTile icon="box" label="Active Products" value={stats?.total_products}
                     tone="text-accent-700" bg="bg-accent-50"
                     loading={isLoading} href="/catalogue/products" />
-            </div>
-            {/* The watch-list wraps on phones so figures remain legible. */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                </div>
+            </section>
+            <section aria-labelledby="dashboard-operations-heading" className="rounded-2xl border border-[#eadfd5] bg-white p-4 sm:p-5 shadow-sm">
+                <h2 id="dashboard-operations-heading" className="mb-3 text-sm font-semibold text-surface-900">Operations to watch</h2>
+                <div className="grid grid-cols-2 gap-2.5">
                 <KpiTile icon="low-stock" label="Low Stock"        value={stats?.low_stock_products}
                     tone="text-danger" bg="bg-danger-light"
                     loading={isLoading} href="/inventory/low-stock" />
@@ -931,11 +944,12 @@ function RoleStatGrid({
                     tone="text-warning-dark" bg="bg-warning-light"
                     loading={isLoading} href="/approvals"
                     badge={stats?.pending_payment_approvals} />
-                <KpiTile icon="order" label={stats?.open_pos ? `Open POs · ${fmtCompact(stats.open_pos.kes_value)}` : "Open POs"}
+                <KpiTile icon="purchase-order" label={stats?.open_pos ? `Open POs · ${fmtCompact(stats.open_pos.kes_value)}` : "Open POs"}
                     value={stats?.open_pos?.count}
                     tone="text-info-700" bg="bg-info-50"
                     loading={isLoading} href="/procurement/purchase-orders" />
-            </div>
+                </div>
+            </section>
         </div>
     );
 }
@@ -1117,10 +1131,10 @@ export default function DashboardPage() {
             {/* Operational panels sit together on wide screens and stack on smaller ones. */}
             <div className={clsx("grid grid-cols-1 items-start gap-4", hasProductionSummary && hasQuickActions ? "xl:grid-cols-3" : (hasProductionSummary || hasQuickActions) && "xl:grid-cols-2")}>
                 {hasProductionSummary && <ProductionSummaryCard stats={stats} loading={isLoading} />}
-                {hasQuickActions && <QuickActionsPanel actions={quickActions} canViewReports={canOpenQuickAction("/reports", can)} />}
+                {hasQuickActions && <QuickActionsPanel actions={quickActions} canViewReports={canOpenQuickAction("/reports", can)} wide={hasProductionSummary} />}
 
             {/* Recent activity remains informational, after operational actions. */}
-            <div className="card h-full overflow-hidden border border-[#eadfd5] shadow-sm">
+            <div className={clsx("card h-full overflow-hidden border border-[#eadfd5] shadow-sm", hasProductionSummary && hasQuickActions && "xl:col-span-3")}>
                 <div className="card-header">
                     <h2 className="flex items-center gap-2 font-semibold text-sm text-surface-900"><span aria-hidden="true" className="text-orange-700"><ClockIcon /></span>Recent Activity</h2>
                 </div>
@@ -1291,16 +1305,16 @@ function useQuickActions(
 
 // ── Quick-actions panel ───────────────────────────────────────────────────────
 
-function QuickActionsPanel({ actions, canViewReports }: { actions: QuickAction[]; canViewReports: boolean }) {
+function QuickActionsPanel({ actions, canViewReports, wide }: { actions: QuickAction[]; canViewReports: boolean; wide: boolean }) {
     if (actions.length === 0 && !canViewReports) return null;
     return (
-        <div className="card h-full overflow-hidden border border-[#eadfd5] shadow-sm">
+        <div className={clsx("card h-full overflow-hidden border border-[#eadfd5] shadow-sm", wide && "xl:col-span-2")}>
             <div className="card-header flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-2 font-semibold text-sm text-surface-900"><svg aria-hidden="true" className="h-5 w-5 text-orange-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2 4 14h7l-1 8 10-12h-7l0-8Z" /></svg>Quick Actions</h2>
                 {canViewReports && <Link to="/reports" className="text-xs text-brand-500 hover:underline">Full reports →</Link>}
             </div>
             {/* Spacious targets wrap within their panel without clipping labels. */}
-            <div className="card-body grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className={clsx("card-body grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2", !wide && "xl:grid-cols-2")}>
                 {actions.map(({ label, href, icon, badge, highlight }) => (
                     <Link key={href} to={href}
                         className={clsx(
@@ -1338,6 +1352,5 @@ const p = { className: "w-5 h-5", fill: "none", viewBox: "0 0 24 24",
 
 const ClipboardIcon = () => <svg {...p}><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>;
 const ClockIcon    = () => <svg {...p}><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>;
-const CoinIcon     = () => <svg {...p}><ellipse cx="11" cy="7" rx="7" ry="3" fill="currentColor" fillOpacity=".12"/><path d="M4 7v4c0 1.7 3.1 3 7 3s7-1.3 7-3V7M4 11v4c0 1.7 3.1 3 7 3s7-1.3 7-3v-4M4 15v2c0 1.7 3.1 3 7 3s7-1.3 7-3v-2"/></svg>;
 const BoxIcon      = () => <svg {...p}><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>;
 const TruckIcon    = () => <svg {...p}><rect x="1" y="3" width="15" height="13" rx="1"/><path d="M16 8h4l3 5v4h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>;
