@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { Buffer } from 'node:buffer';
 import { transform } from 'esbuild';
 
 // Test the first-request helper with fake browser APIs. No real location is read.

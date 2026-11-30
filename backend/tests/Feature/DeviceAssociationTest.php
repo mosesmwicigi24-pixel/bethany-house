@@ -196,7 +196,7 @@ class DeviceAssociationTest extends TestCase
         $adminToken = $this->bearerFor($admin);
         $this->withBearer($adminToken, 'GET', "/api/v1/admin/security/sign-in-locations/{$event}")->assertOk()
             ->assertJsonPath('data.status', 'granted')->assertJsonPath('data.latitude', -1.29)
-            ->assertJsonPath('data.source', 'browser-reported')->assertJsonPath('data.account_email', $user->email)
+            ->assertJsonPath('data.source', 'device-reported')->assertJsonPath('data.account_email', $user->email)
             ->assertJsonPath('data.device', 'Mac · Chrome');
         $this->withBearer($login->json('token'), 'GET', '/api/v1/admin/auth/me')->assertOk()->assertJsonPath('location_capture', null);
         $this->travel(8)->days();
