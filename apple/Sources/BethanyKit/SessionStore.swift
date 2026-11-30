@@ -36,6 +36,9 @@ public final class SessionStore: SessionAuth {
     /// Presented when the person has been idle past the policy (client-side
     /// mirror of SessionPolicy, so the app can show the lock before the next 401).
     public private(set) var idleLockedOut = false
+    /// Who last signed in on this device, shown on the sign-in screen
+    /// (`ReturningUser`). Kept when a session ends on its own.
+    public private(set) var returning: ReturningUser?
 
     public let client: APIClient
     public let auth: AuthService
@@ -52,6 +55,7 @@ public final class SessionStore: SessionAuth {
 
     private static let tokenAccount = "bh_admin_token"
     private static let meCache = "bh_me_cache"
+    private static let returningAccount = "bh_returning_user"
 
     public init(baseURL: URL, keychain: Keychain = Keychain(), flavor: AppFlavor = .hub) {
         self.flavor = flavor
@@ -60,6 +64,7 @@ public final class SessionStore: SessionAuth {
         self.client = APIClient(baseURL: baseURL, device: device)
         self.auth = AuthService(client: client)
         self.token = keychain.string(for: Self.tokenAccount)
+        self.returning = ReturningUser(encoded: keychain.string(for: Self.returningAccount))
         Task { await client.attach(auth: self) }
     }
 
@@ -152,7 +157,15 @@ public final class SessionStore: SessionAuth {
     public func signOut() async {
         await pushRegistrar?.unregister(after: self)
         try? await auth.logout()
+        // Signing out by hand: the next person gets the ordinary sign-in.
+        forgetReturningUser()
         clearSession()
+    }
+
+    /// "Not you? Use another account" on the sign-in screen.
+    public func forgetReturningUser() {
+        keychain.remove(Self.returningAccount)
+        returning = nil
     }
 
     private func clearSession() {
@@ -183,6 +196,10 @@ public final class SessionStore: SessionAuth {
         self.me = me
         permissions = PermissionSet(me: me)
         if let data = try? HubJSON.encoder.encode(me) { try? keychain.set(data, for: Self.meCache) }
+        if let person = ReturningUser(me: me) {
+            returning = person
+            try? keychain.set(person.encoded, for: Self.returningAccount)
+        }
     }
 
     /// Which app this is; decides home and what may be shown (`AppFlavor`).

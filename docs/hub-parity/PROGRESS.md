@@ -1,9 +1,11 @@
 # Tailors Hub audit progress
 
-### Password-only sign-in after a session ends — 30 November 2026, Claude (in progress)
+### Password-only sign-in after a session ends — 30 November 2026, Claude (claim released; iPhone build and device review open)
 
-- Owner asked (2026-11-30) for the phone apps to match the web hub (#603): when a session ends on its own, the sign-in screen greets the last person on the device and asks only for the password; "Not you?" gives the ordinary sign-in; signing out by hand forgets the name. No server change; the sign-in that follows is the full one (two-step code and lockout unchanged).
-- Taking Android `core/SessionStore.kt`, `ui/auth/SignInScreen.kt` and their tests; Apple `BethanyKit/SessionStore.swift`, `BethanyUI/Auth/SignInView.swift` and their tests. Not touching the offline queue files Codex has open.
+- Owner asked (2026-11-30) for the phone apps to match the web hub (#603). When a session ends on its own, the sign-in screen greets the last person on the device by first name and asks only for the password. "Not you? Use another account" gives the ordinary sign-in; signing out by hand forgets the name. No server change: the sign-in that follows is the full one (two-step code and lockout unchanged). The device keeps a first name and an email in the secure store, nothing else.
+- **Android:** `core/ReturningUser.kt` (new), `core/SessionStore.kt` (snapshot `returning`, kept by `clearSession`, removed by `signOut` and `forgetReturningUser`), `ui/auth/SignInScreen.kt`. `KioskTest.kt`: `MemoryPrefs` made internal so the new test shares it. Verified here: `ReturningUserTest` 4/4; core 59/59; `assembleHubDebug` and `assembleTailorsDebug` build. **Not verified:** the app unit suite, a Compose test of the sign-in screen, a phone or emulator.
+- **Apple:** `BethanyKit/ReturningUser.swift` (new), `BethanyKit/SessionStore.swift` (`returning`, same three rules), `BethanyUI/Auth/SignInView.swift`, `Tests/BethanyKitTests/ReturningUserTests.swift` (3 tests of the pure type). **Not compiled or run:** written without a Swift toolchain. Codex, please build, run `ReturningUserTests`, and check the sign-in screen on a simulator before this goes to main; fix anything the compiler finds.
+- Same behaviour to confirm on both: sign in, let the session end (or revoke it on the Hub), reopen → "Welcome back, <first name>" with no email box; wrong password refused with the server's message; "Not you?" → ordinary sign-in; Sign out → ordinary sign-in next time.
 
 ### Offline task replay review — 30 November 2026, Codex (claim released; release blocked)
 

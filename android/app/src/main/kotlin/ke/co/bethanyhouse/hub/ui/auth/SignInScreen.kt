@@ -57,6 +57,7 @@ import ke.co.bethanyhouse.hub.core.SessionStore
 import ke.co.bethanyhouse.hub.ui.Palette
 import ke.co.bethanyhouse.hub.ui.Space
 import ke.co.bethanyhouse.hub.ui.components.ErrorState
+import ke.co.bethanyhouse.hub.core.ReturningUser
 import ke.co.bethanyhouse.hub.ui.components.FieldError
 import ke.co.bethanyhouse.hub.ui.hub
 import kotlinx.coroutines.launch
@@ -97,7 +98,7 @@ fun SignInScreen() {
                     when (val s = snapshot.state) {
                         is SessionStore.State.TwoFactor -> TwoFactorStep()
                         is SessionStore.State.TwoFactorSetup -> TwoFactorSetupStep()
-                        else -> CredentialsStep(signingIn = s == SessionStore.State.SigningIn, startupError = snapshot.startupError)
+                        else -> CredentialsStep(signingIn = s == SessionStore.State.SigningIn, startupError = snapshot.startupError, returning = snapshot.returning)
                     }
                 }
             }
@@ -119,10 +120,12 @@ private fun Brand(tailors: Boolean) {
 }
 
 @Composable
-private fun CredentialsStep(signingIn: Boolean, startupError: ApiError?) {
+private fun CredentialsStep(signingIn: Boolean, startupError: ApiError?, returning: ReturningUser?) {
     val env = LocalEnv.current
     val scope = rememberCoroutineScope()
-    var email by remember { mutableStateOf("") }
+    // The last person on this device is asked for the password only
+    // (core/ReturningUser); "Not you?" gives the ordinary sign-in.
+    var email by remember(returning?.email) { mutableStateOf(returning?.email ?: "") }
     var password by remember { mutableStateOf("") }
     var remember by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<ApiError?>(null) }
@@ -139,11 +142,22 @@ private fun CredentialsStep(signingIn: Boolean, startupError: ApiError?) {
     if (startupError != null && startupError.isOffline) {
         Text("Can't reach Bethany House. Check the connection; anything you opened before will still be here when you sign in.", style = MaterialTheme.typography.bodySmall, color = Palette.warning)
     }
-    OutlinedTextField(
-        value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
-        isError = error?.field("email") != null,
-    )
+    if (returning != null) {
+        Text(
+            if (returning.name.isBlank()) "Welcome back" else "Welcome back, ${returning.name}",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text("Enter your password to carry on.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hub.textSecondary)
+        Text(returning.email, style = MaterialTheme.typography.bodyMedium)
+        TextButton(onClick = { password = ""; error = null; env.session.forgetReturningUser() }) { Text("Not you? Use another account") }
+    } else {
+        OutlinedTextField(
+            value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+            isError = error?.field("email") != null,
+        )
+    }
+    // The server reports a refused sign-in against the email, shown either way.
     FieldError(error?.field("email"))
     OutlinedTextField(
         value = password, onValueChange = { password = it }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
