@@ -186,17 +186,22 @@ class ProductController extends Controller
     private function preparePublicVariantPrices(Product $product, iterable $variants, Request $request): void
     {
         $product->loadMissing('prices');
-        $parentPrices = $product->prices->whereNull('product_variant_id')
-            ->filter(fn ($row) => (float) $row->regular_price > 0)
+        $parentRows = $product->prices->whereNull('product_variant_id')
+            ->filter(fn ($row) => (float) $row->regular_price > 0);
+        $parentPrices = $parentRows
             ->groupBy(fn ($row) => strtoupper((string) $row->currency_code));
         $parentCodes = $parentPrices->keys();
+        // Existing storefront clients do not send a currency parameter.
+        // Project each active currency that the canonical resolver can price.
+        $activeCodes = DB::table('currencies')->where('is_active', true)->pluck('code')
+            ->map(fn ($code) => strtoupper((string) $code))->all();
         $asked = $request->query('currency');
         $asked = is_string($asked) && preg_match('/^[A-Za-z]{3}$/', $asked) ? strtoupper($asked) : null;
         foreach ($variants as $variant) {
             // Always resolve against the stored rows. A computed USD display
             // row must not become the source of a later ZAR conversion.
             $storedPrices = $variant->prices;
-            $codes = $variant->price_override_mode === 'inherit' ? $parentCodes->all() : [];
+            $codes = array_merge($activeCodes, $variant->price_override_mode === 'inherit' ? $parentCodes->all() : []);
             if ($asked !== null) $codes[] = $asked;
             foreach (array_unique($codes) as $currency) {
                 $direct = $storedPrices->first(fn ($row) => strtoupper((string) $row->currency_code) === $currency
@@ -209,7 +214,8 @@ class ProductController extends Controller
                     if ($parents->count() !== 1) continue;
                     $resolved = \App\Services\CurrencyPricing::priceIn($parents, $currency);
                 } else {
-                    $resolved = \App\Services\CurrencyPricing::priceIn($storedPrices, $currency, $product->id, $variant->id);
+                    $resolved = \App\Services\CurrencyPricing::priceIn($storedPrices, $currency, $product->id, $variant->id,
+                        $variant->price_override_mode === 'inherit', $parentRows);
                 }
                 if ($resolved === null) continue;
                 // Drop a zero placeholder for this currency so it cannot mask

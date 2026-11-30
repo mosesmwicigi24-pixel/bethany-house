@@ -357,6 +357,39 @@ class VariantPriceOverrideTest extends TestCase
         $this->assertStringNotContainsString('cost_price', $response->getContent());
     }
 
+    public function test_public_variants_include_new_active_currencies_without_a_currency_parameter(): void
+    {
+        DB::table('currencies')->whereIn('code', ['USD', 'ZMW'])->update(['is_active' => false]);
+        DB::table('product_prices')->where('product_id', $this->product->id)->where('currency_code', 'USD')->delete();
+        CurrencyPricing::forget(); ReportingCurrency::forget();
+        $this->set($this->owner, ['mode' => 'custom', 'kes_price' => 10500])->assertOk();
+        DB::table('currencies')->where('code', 'USD')->update(['is_active' => true, 'exchange_rate' => .0125]);
+        DB::table('currencies')->where('code', 'ZMW')->update(['is_active' => true, 'exchange_rate' => .14]);
+        CurrencyPricing::forget(); ReportingCurrency::forget();
+        $this->product->update(['status' => 'active', 'published_at' => now()->subDay()]);
+        $this->assertNull($this->price($this->variant->id, 'USD'));
+        $this->assertNull($this->price($this->variant->id, 'ZMW'));
+        DB::flushQueryLog(); DB::enableQueryLog();
+        $variantsResponse = $this->getJson("/api/v1/products/{$this->product->id}/variants")->assertOk();
+        $priceQueries = collect(DB::getQueryLog())->filter(fn ($entry) => str_contains(strtolower($entry['query']), 'product_prices'))->count();
+        DB::disableQueryLog();
+        $this->assertLessThanOrEqual(3, $priceQueries, 'Public projection must not issue one parent-price query per variant and currency.');
+        $detailResponse = $this->getJson("/api/v1/products/{$this->product->slug}")->assertOk();
+        foreach ([$variantsResponse, $detailResponse] as $index => $response) {
+            $variant = collect($response->json($index === 0 ? 'data' : 'product.variants'))->firstWhere('id', $this->variant->id);
+            foreach (['USD' => 131.25, 'ZMW' => 1470] as $code => $expected) {
+                $row = collect($variant['prices'])->firstWhere('currency_code', $code);
+                $this->assertTrue($row['is_computed']);
+                $this->assertNull($row['id']);
+                $this->assertEquals($expected, (float) $row['regular_price']);
+                $this->assertEquals($expected, CurrencyPricing::catalogue($this->product->id, $this->variant->id, $code)['regular_price']);
+            }
+            $this->assertStringNotContainsString('cost_price', $response->getContent());
+        }
+        $this->assertNull($this->price($this->variant->id, 'USD'));
+        $this->assertNull($this->price($this->variant->id, 'ZMW'));
+    }
+
     public function test_public_chained_currency_uses_stored_variant_rows_just_like_checkout(): void
     {
         // The parent has USD 120 but this inherited variant only has its KES

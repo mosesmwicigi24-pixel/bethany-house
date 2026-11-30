@@ -169,7 +169,8 @@ class CurrencyPricing
      * @param  iterable<object>  $rows
      * @return array{currency_code: string, regular_price: float, sale_price: float|null, effective_price: float, converted_from: string|null}|null
      */
-    public static function priceIn(iterable $rows, string $currency, ?int $productId = null, ?int $variantId = null): ?array
+    public static function priceIn(iterable $rows, string $currency, ?int $productId = null, ?int $variantId = null,
+        ?bool $knownInheritance = null, ?iterable $loadedParentRows = null): ?array
     {
         $currency = strtoupper($currency);
 
@@ -193,12 +194,16 @@ class CurrencyPricing
         $productId = $productId ?: (int) ($first->product_id ?? 0);
         if ($variantId > 0 && $productId > 0 && $rows->every(fn ($row) =>
             (int) ($row->product_variant_id ?? 0) === $variantId && (int) ($row->product_id ?? 0) === $productId)) {
-            $inherits = DB::table('product_variants')->where('id', $variantId)->where('product_id', $productId)
+            // A caller that already loaded the parent and variant can supply
+            // both to avoid repeated database reads for every currency.
+            $inherits = $knownInheritance ?? DB::table('product_variants')->where('id', $variantId)->where('product_id', $productId)
                 ->where('price_override_mode', 'inherit')->exists();
             if ($inherits) {
-                $parentRows = DB::table('product_prices')->where('product_id', $productId)
-                    ->whereNull('product_variant_id')->where('currency_code', $currency)->where('regular_price', '>', 0)
-                    ->orderBy('id')->limit(2)->get();
+                $parentRows = $loadedParentRows !== null
+                    ? collect($loadedParentRows)->filter(fn ($row) => strtoupper((string) $row->currency_code) === $currency && (float) $row->regular_price > 0)->values()
+                    : DB::table('product_prices')->where('product_id', $productId)
+                        ->whereNull('product_variant_id')->where('currency_code', $currency)->where('regular_price', '>', 0)
+                        ->orderBy('id')->limit(2)->get();
                 // PostgreSQL's nullable composite unique key permits duplicate
                 // product rows. Refuse rather than select an arbitrary price.
                 if ($parentRows->count() > 1) return null;
@@ -206,8 +211,10 @@ class CurrencyPricing
                 if ($rows->isEmpty()) {
                     // An inherited variant can have no usable rows at all.
                     // Its parent is then the source for conversion as well.
-                    $parentPrices = DB::table('product_prices')->where('product_id', $productId)
-                        ->whereNull('product_variant_id')->where('regular_price', '>', 0)->orderBy('id')->get();
+                    $parentPrices = $loadedParentRows !== null
+                        ? collect($loadedParentRows)->filter(fn ($row) => (float) $row->regular_price > 0)->values()
+                        : DB::table('product_prices')->where('product_id', $productId)
+                            ->whereNull('product_variant_id')->where('regular_price', '>', 0)->orderBy('id')->get();
                     if ($parentPrices->groupBy(fn ($row) => strtoupper($row->currency_code))->contains(fn ($group) => $group->count() > 1)) return null;
                     $rows = $parentPrices;
                 }
