@@ -292,6 +292,24 @@ class GenerateOpenApi extends Command
                 ],
             ],
         ],
+        'POST /api/v1/admin/security/managed-device-proofs/challenge' => [
+            'description' => 'Disabled experimental proof transport. Issuance is account scoped and bounded. It does not grant session trust.',
+            'requestBody' => ['required' => true, 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/ManagedDeviceProofRequest']]]],
+            'responses' => [
+                '200' => ['description' => 'A session-bound signed BHDP challenge', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/ManagedDeviceProofChallenge']]]],
+                '404' => ['description' => 'Disabled or no eligible association'],
+                '503' => ['description' => 'Proof service temporarily unavailable'],
+            ],
+        ],
+        'POST /api/v1/admin/security/managed-device-proofs/{challengeId}/verify' => [
+            'description' => 'Consume a one-use signature proof for this session. A valid signature does not grant trust or change login.',
+            'requestBody' => ['required' => true, 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/ManagedDeviceProofAnswer']]]],
+            'responses' => [
+                '200' => ['description' => 'Signature accepted; no session trust conferred', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/ManagedDeviceProofResult']]]],
+                '404' => ['description' => 'Disabled, invalid, expired, replayed or unavailable'],
+                '503' => ['description' => 'Proof service temporarily unavailable'],
+            ],
+        ],
         'PUT /api/v1/admin/profile/devices/{deviceId}/association' => [
             'description' => 'Record this account’s device association decision. A device identifier is not proof of physical hardware and never bypasses authentication.',
             'requestBody' => ['required' => true, 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/DeviceAssociationDecision']]]],
@@ -364,6 +382,25 @@ class GenerateOpenApi extends Command
     ];
 
     private const SCHEMAS = [
+        'ManagedDeviceProofRequest' => ['type' => 'object', 'required' => ['machine_id', 'browser'], 'properties' => [
+            'machine_id' => ['type' => 'string', 'format' => 'uuid'], 'browser' => ['type' => 'string', 'enum' => ['Chrome', 'Safari']],
+        ], 'additionalProperties' => false],
+        'ManagedDeviceProofChallenge' => ['type' => 'object', 'required' => ['challenge', 'serverSignature'], 'properties' => [
+            'serverSignature' => ['type' => 'string', 'description' => 'Ed25519 signature, unpadded base64url'],
+            'challenge' => ['type' => 'object', 'required' => ['v', 'purpose', 'issuerKeyId', 'id', 'nonce', 'audience', 'account', 'session', 'device', 'association', 'browser', 'issuedAt', 'expiresAt'], 'properties' => [
+                'v' => ['type' => 'integer', 'const' => 1], 'purpose' => ['type' => 'string'], 'issuerKeyId' => ['type' => 'string'],
+                'id' => ['type' => 'string', 'format' => 'uuid'], 'nonce' => ['type' => 'string'], 'audience' => ['type' => 'string'],
+                'account' => ['type' => 'string'], 'session' => ['type' => 'string'], 'device' => ['type' => 'string'],
+                'association' => ['type' => 'string'], 'browser' => ['type' => 'string', 'enum' => ['Chrome', 'Safari']],
+                'issuedAt' => ['type' => 'integer'], 'expiresAt' => ['type' => 'integer'],
+            ]],
+        ]],
+        'ManagedDeviceProofAnswer' => ['type' => 'object', 'required' => ['proof'], 'properties' => [
+            'proof' => ['type' => 'string', 'maxLength' => 144, 'pattern' => '^[A-Za-z0-9_-]+$'],
+        ], 'additionalProperties' => false],
+        'ManagedDeviceProofResult' => ['type' => 'object', 'required' => ['proof_valid', 'session_trusted'], 'properties' => [
+            'proof_valid' => ['type' => 'boolean', 'const' => true], 'session_trusted' => ['type' => 'boolean', 'const' => false],
+        ]],
         'Message' => ['type' => 'object', 'required' => ['message'], 'properties' => ['message' => ['type' => 'string']]],
         'Error'   => ['type' => 'object', 'required' => ['message'], 'properties' => [
             'message' => ['type' => 'string'],

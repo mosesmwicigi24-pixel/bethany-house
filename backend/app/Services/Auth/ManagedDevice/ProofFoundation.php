@@ -8,7 +8,6 @@ use App\Services\Auth\StepUp;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use RuntimeException;
 use Throwable;
 
 /**
@@ -18,7 +17,7 @@ use Throwable;
  */
 final class ProofFoundation
 {
-    private function reject(): never { throw new RuntimeException('Device verification failed.'); }
+    private function reject(): never { throw new ProofRejected('Device verification failed.'); }
 
     private function enabled(): void
     {

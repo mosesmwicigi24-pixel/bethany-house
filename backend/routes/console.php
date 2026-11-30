@@ -13,6 +13,9 @@ Artisan::command('inspire', function () {
 Schedule::call(fn () => app(\App\Services\Auth\SignInLocation::class)->purgeExpired())
     ->name('purge-expired-sign-in-locations')->everyMinute()->withoutOverlapping();
 
+Schedule::call(fn () => app(\App\Services\Auth\ManagedDevice\PurgeExpiredProofs::class)->run())
+    ->name('purge-expired-managed-device-proofs')->everyMinute()->withoutOverlapping();
+
 // ── Intelligence checks — nightly at 07:00 ───────────────────────────────────
 // Runs: budget warnings, churn risk summary, material shortage summary.
 // Manual run: php artisan intelligence:run

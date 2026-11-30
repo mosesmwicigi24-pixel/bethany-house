@@ -500,6 +500,11 @@ Route::prefix('v1')->group(function () {
 
             Route::get('/security/sign-in-locations/{eventId}', [\App\Http\Controllers\Api\SignInLocationController::class, 'show'])->whereUuid('eventId');
 
+            // Disabled experimental transport only. A valid signature does
+            // not change session trust, alerts, permissions or login behavior.
+            Route::post('/security/managed-device-proofs/challenge', [\App\Http\Controllers\Api\ManagedDeviceProofController::class, 'challenge'])->middleware('throttle:10,1');
+            Route::post('/security/managed-device-proofs/{challengeId}/verify', [\App\Http\Controllers\Api\ManagedDeviceProofController::class, 'verify'])->whereUuid('challengeId')->middleware('throttle:10,1');
+
             // A clerk's PIN is cleared by their outlet manager (shared outlet),
             // or the owner — decided in the controller, not by users.* (Phase 4C).
             Route::post('/users/{id}/terminal-pin/reset', [UserSecurityController::class, 'resetTerminalPin'])->whereNumber('id');
