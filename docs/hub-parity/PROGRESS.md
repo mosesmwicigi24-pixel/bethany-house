@@ -1,8 +1,9 @@
 # Tailors Hub audit progress
 
-### Offline task ordering fix — 30 November 2026, Codex (claimed)
+### Offline task ordering fix — 30 November 2026, Codex (claim released; prototype not release-ready)
 
 - Taking Android and Apple offline queue implementations, their tests, and production task mutation call sites for an ordering fix. Preserve clock and other queue behavior; test concurrent sends, replacements, retryable errors, independent store instances and restart. Play Store passkey setup is deferred by the owner. Work is isolated in `/private/tmp/bethany-tailors-queue`.
+- Local, uncommitted prototype in `/private/tmp/bethany-tailors-queue`: shared queue state, in-flight guard, task-lane ordering, count correction coalescing, and regression tests. Focused Android and Apple queue tests and both Android debug and iPhone simulator builds passed. Independent review requested changes: direct online writes bypass coordination, ambiguous timeouts and cross-device conflicts need durable server semantics, rejected commands need a persistent recovery flow, and cross-stage coalescing must not assume unrelated tasks are independent. Do not merge or deploy the prototype. Proposed schema/API design and open questions: `/private/tmp/tailors-offline-sync-plan.md`. Owner deferred Play Store passkey setup.
 
 ### Offline sync remediation design — 30 November 2026, Codex (claim released; unresolved)
 
