@@ -124,11 +124,15 @@ class ProductController extends Controller
             abort_if(!$redirectId, 404);
             $product = Product::with($with)->where('id', $redirectId)->published()->firstOrFail();
 
+            $this->preparePublicVariantPrices($product, $product->variants, $request);
+            (new \App\Services\PromotionService())->overlayProduct($product);
             $payload = $this->formatPublic($product);
             $payload['redirected_from'] = $slug; // clients may 301 to $payload['slug']
             return response()->json(['product' => $payload]);
         }
 
+        $this->preparePublicVariantPrices($product, $product->variants, $request);
+        (new \App\Services\PromotionService())->overlayProduct($product);
         return response()->json(['product' => $this->formatPublic($product)]);
     }
 
@@ -167,9 +171,49 @@ class ProductController extends Controller
     {
         $product  = Product::findOrFail($id);
         $variants = $product->variants()->with(['prices', 'images'])->where('is_active', true)->get();
+        $this->preparePublicVariantPrices($product, $variants, $request);
         // Overlay the parent's active promotion onto variant sale_prices (display).
         (new \App\Services\PromotionService())->overlayVariants($product, $variants);
         return response()->json(['data' => $variants]);
+    }
+
+    /**
+     * Public display only. Admin price rows remain real, editable DB rows.
+     * Supply missing parent currencies and the requested currency using the
+     * same resolver as checkout, before applying any product promotion.
+     * Computed rows have no ID or cost and are never saved.
+     */
+    private function preparePublicVariantPrices(Product $product, iterable $variants, Request $request): void
+    {
+        $product->loadMissing('prices');
+        $parentCodes = $product->prices->whereNull('product_variant_id')
+            ->filter(fn ($row) => (float) $row->regular_price > 0)
+            ->map(fn ($row) => strtoupper((string) $row->currency_code))->unique()->values();
+        $asked = $request->query('currency');
+        $asked = is_string($asked) && preg_match('/^[A-Za-z]{3}$/', $asked) ? strtoupper($asked) : null;
+        foreach ($variants as $variant) {
+            $codes = $variant->price_override_mode === 'inherit' ? $parentCodes->all() : [];
+            if ($asked !== null) $codes[] = $asked;
+            foreach (array_unique($codes) as $currency) {
+                $direct = $variant->prices->first(fn ($row) => strtoupper((string) $row->currency_code) === $currency
+                    && (float) $row->regular_price > 0);
+                if ($direct) continue;
+                $resolved = \App\Services\CurrencyPricing::priceIn($variant->prices, $currency, $product->id, $variant->id);
+                if ($resolved === null) continue;
+                // Drop a zero placeholder for this currency so it cannot mask
+                // the computed figure for clients that pick the first row.
+                $prices = $variant->prices->reject(fn ($row) => strtoupper((string) $row->currency_code) === $currency);
+                $row = new ProductPrice();
+                $row->forceFill(['product_id' => $product->id, 'product_variant_id' => $variant->id,
+                    'currency_code' => $currency, 'regular_price' => $resolved['regular_price'],
+                    'sale_price' => $resolved['sale_price'], 'sale_start_date' => null, 'sale_end_date' => null]);
+                $row->setAttribute('id', null);
+                $row->setAttribute('is_computed', true);
+                $row->setAttribute('price_origin', $resolved['converted_from'] === null ? 'inherited' : 'converted');
+                $prices->push($row);
+                $variant->setRelation('prices', $prices);
+            }
+        }
     }
 
     // =========================================================================

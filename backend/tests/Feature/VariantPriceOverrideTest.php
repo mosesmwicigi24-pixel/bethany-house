@@ -293,6 +293,70 @@ class VariantPriceOverrideTest extends TestCase
         $this->assertNull(CurrencyPricing::catalogue($this->product->id, $this->variant->id, 'EUR'));
     }
 
+    public function test_public_inherited_currency_display_matches_promoted_checkout_without_exposing_cost(): void
+    {
+        DB::table('currencies')->updateOrInsert(['code' => 'EUR'], ['name' => 'EUR', 'symbol' => 'EUR',
+            'exchange_rate' => .009, 'reporting_rate_to_kes' => 110, 'is_base' => false,
+            'is_active' => true, 'priced_from' => null]);
+        DB::table('countries')->updateOrInsert(['code' => 'FR'], ['name' => 'France', 'default_currency_code' => 'EUR', 'is_active' => true]);
+        CurrencyPricing::forget(); ReportingCurrency::forget();
+        $this->row(null, 'EUR', 110);
+        $this->product->update(['status' => 'active', 'published_at' => now()->subDay(), 'product_type' => 'variable']);
+        ProductTranslation::create(['product_id' => $this->product->id, 'language_code' => 'en', 'name' => 'Inherited variant']);
+        Promotion::create(['name' => 'Product promotion', 'type' => 'product_discount', 'discount_type' => 'percentage',
+            'discount_value' => 10, 'is_active' => true, 'starts_at' => now()->subDay(), 'ends_at' => now()->addDay(),
+            'conditions' => ['product_ids' => [$this->product->id]]]);
+        DB::table('tax_rates')->update(['is_default' => false]);
+        DB::table('tax_rates')->insert(['name' => 'VAT', 'rate' => 16, 'tax_type' => 'vat',
+            'is_active' => true, 'is_default' => true, 'created_at' => now(), 'updated_at' => now()]);
+        \Illuminate\Support\Facades\Cache::flush();
+
+        $responses = [
+            $this->getJson("/api/v1/products/{$this->product->id}/variants?currency=EUR")->assertOk(),
+            $this->getJson("/api/v1/products/{$this->product->slug}?currency=EUR")->assertOk(),
+        ];
+        foreach ($responses as $i => $response) {
+            $this->assertStringNotContainsString('cost_price', $response->getContent());
+            $variant = collect($response->json($i === 0 ? 'data' : 'product.variants'))->firstWhere('id', $this->variant->id);
+            $shown = collect($variant['prices'])->firstWhere('currency_code', 'EUR');
+            $this->assertNull($shown['id']);
+            $this->assertTrue($shown['is_computed']);
+            $this->assertSame('inherited', $shown['price_origin']);
+            $this->assertEquals(110, (float) $shown['regular_price']);
+            $this->assertEquals(99, (float) $shown['effective_price']);
+        }
+        $this->assertNull($this->price($this->variant->id, 'EUR'), 'Public display must not write an editable price row.');
+
+        $response = $this->postJson('/api/v1/storefront/orders', [
+            'customer' => ['first_name' => 'Jane', 'last_name' => 'Mwangi', 'phone' => '+254712345678'],
+            'delivery' => ['method' => 'delivery', 'address' => 'Paris', 'city' => 'Paris'],
+            'payment_method' => 'card', 'country_code' => 'FR',
+            'items' => [['slug' => $this->product->slug, 'variant_id' => $this->variant->id, 'quantity' => 1]],
+        ])->assertStatus(201)->assertJsonPath('order.currency_code', 'EUR');
+        $order = Order::where('order_number', $response->json('order.order_number'))->firstOrFail();
+        $this->assertEquals(110, (float) $order->subtotal);
+        $this->assertEquals(11, (float) $order->discount_amount);
+        $this->assertEquals(16, (float) $order->tax_amount);
+        $this->assertEquals(115, (float) $order->total_amount);
+    }
+
+    public function test_public_custom_variant_conversion_does_not_pick_the_parent_price(): void
+    {
+        $this->set($this->owner, ['mode' => 'custom', 'kes_price' => 10500])->assertOk();
+        DB::table('currencies')->updateOrInsert(['code' => 'EUR'], ['name' => 'EUR', 'symbol' => 'EUR',
+            'exchange_rate' => .009, 'reporting_rate_to_kes' => 110, 'is_base' => false,
+            'is_active' => true, 'priced_from' => null]);
+        CurrencyPricing::forget(); ReportingCurrency::forget();
+        $this->row(null, 'EUR', 110);
+        $response = $this->getJson("/api/v1/products/{$this->product->id}/variants?currency=EUR")->assertOk();
+        $variant = collect($response->json('data'))->firstWhere('id', $this->variant->id);
+        $shown = collect($variant['prices'])->firstWhere('currency_code', 'EUR');
+        $this->assertSame('converted', $shown['price_origin']);
+        $this->assertEquals(94.5, (float) $shown['effective_price']);
+        $this->assertNull($this->price($this->variant->id, 'EUR'));
+        $this->assertStringNotContainsString('cost_price', $response->getContent());
+    }
+
     public function test_cost_blind_approval_presentation_does_not_reveal_cost_percentage(): void
     {
         $this->set($this->admin, ['mode' => 'custom', 'kes_price' => 13000])->assertOk();
