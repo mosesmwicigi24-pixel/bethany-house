@@ -12,6 +12,12 @@ Enrollment transactions first lock the two user records in numeric order; they r
 
 The internal machine-revocation primitive locks and rechecks the super-admin role definition and direct assignment in the same transaction before locking the machine, using the same role-lock helper as enrollment. Proof issuance, proof consumption and revocation also recheck admin eligibility on the locked current user record, so a stale model and bearer do not override demotion. Its tests check role removal before revocation, user-type demotion, and PostgreSQL lock acquisition order; a simultaneous role-removal/revocation test is still required before production integration.
 
+### Why enrollment has no HTTP route
+
+`EnrollmentFoundation::approve` accepts a public key supplied by its caller. The draft has no authenticated managed-device/MDM provisioning channel, trusted device inventory, or implemented manager-facing fingerprint-comparison workflow that can bind that key to the intended company computer. A separate stepped-up super administrator and a user-session proof establish who authorized the operation and possession of that key; they do **not** establish physical machine identity, corporate ownership, uncompromised hardware or co-location. A request field saying a fingerprint was confirmed is not a substitute for a trusted comparison and informed user consent.
+
+Before an enrollment route is introduced, implement and independently review the authenticated provisioning and manager/user confirmation experience, target-scoped pending lookup, durable atomic audit for approval and confirmation, serialized quotas and expiry cleanup with an explicit retention policy, and concurrent PostgreSQL tests for duplicate use, role/session revocation and account switches. Protect any route with a separate disabled-by-default rollout flag, Sanctum/session and staff checks, fresh per-session step-up, strict payload limits and account scoping. The current two-person primitives do not by themselves satisfy these route-level requirements. A successful cryptographic vector test does not change that assessment.
+
 ## Verified existing behavior
 
 - The `devices` migration describes one record per browser. Its `X-Device-Id` is client-controlled browser storage, with only its hash retained. It cannot prove that two browsers are on the same physical computer.
