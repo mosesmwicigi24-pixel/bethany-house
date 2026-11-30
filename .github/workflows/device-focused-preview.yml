@@ -42,4 +42,4 @@ jobs:
           php artisan key:generate
       - name: Run device and sign-in regression tests
         working-directory: backend
-        run: php artisan test tests/Feature/Auth/ManagedDeviceProofFoundationTest.php tests/Feature/Auth/ManagedDeviceEnrollmentFoundationTest.php
+        run: php artisan test tests/Feature/Auth/ManagedDeviceProofFoundationTest.php tests/Feature/Auth/ManagedDeviceEnrollmentFoundationTest.php tests/Feature/Auth/ManagedDeviceProofHttpTest.php
