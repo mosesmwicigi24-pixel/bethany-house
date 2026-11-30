@@ -112,4 +112,22 @@ class VariantOrderLineCurrencyTest extends TestCase
         ]]])->assertOk();
         $this->assertEquals(110, (float) $this->order->fresh()->items()->firstOrFail()->unit_price);
     }
+
+    public function test_inherited_currency_price_drives_order_tax_and_total(): void
+    {
+        $variant = ProductVariant::create(['product_id' => $this->product->id, 'sku' => 'ORDER-FX-TAX',
+            'variant_name' => 'Taxed', 'attributes' => [], 'is_active' => true]);
+        ProductPrice::create(['product_id' => $this->product->id, 'currency_code' => 'EUR', 'regular_price' => 110]);
+        DB::table('tax_rates')->update(['is_default' => false]);
+        DB::table('tax_rates')->insert(['name' => 'VAT', 'rate' => 16, 'tax_type' => 'vat',
+            'is_active' => true, 'is_default' => true, 'created_at' => now(), 'updated_at' => now()]);
+        \Illuminate\Support\Facades\Cache::flush();
+        $this->putJson("/api/v1/admin/orders/{$this->order->id}/items", ['items' => [[
+            'product_id' => $this->product->id, 'product_variant_id' => $variant->id, 'quantity' => 1,
+        ]]])->assertOk();
+        $order = $this->order->fresh();
+        $this->assertEquals(110, (float) $order->subtotal);
+        $this->assertEquals(18, (float) $order->tax_amount);
+        $this->assertEquals(128, (float) $order->total_amount);
+    }
 }
