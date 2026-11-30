@@ -50,4 +50,4 @@ jobs:
           retention-days: 1
       - name: Run pricing regression tests
         working-directory: backend
-        run: php artisan test tests/Feature/VariantPriceOverrideTest.php tests/Feature/VariantPriceNotificationTest.php tests/Feature/VariantPriceConcurrencyTest.php tests/Feature/VariantPriceOpenApiContractTest.php tests/Feature/VariantPricesFollowProductTest.php tests/Feature/ProposalPricingTest.php tests/Feature/ProposalSettingsTest.php
+        run: php artisan test tests/Feature/VariantPriceOverrideTest.php tests/Feature/VariantPriceNotificationTest.php tests/Feature/VariantPriceConcurrencyTest.php tests/Feature/VariantOrderLineCurrencyTest.php tests/Feature/VariantPriceOpenApiContractTest.php tests/Feature/VariantPricesFollowProductTest.php tests/Feature/ProposalPricingTest.php tests/Feature/ProposalSettingsTest.php
