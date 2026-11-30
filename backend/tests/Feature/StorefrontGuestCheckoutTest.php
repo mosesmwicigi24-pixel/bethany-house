@@ -396,4 +396,145 @@ class StorefrontGuestCheckoutTest extends TestCase
         $res->assertStatus(422);
         $this->assertSame(0, Order::count());
     }
+
+    public function test_preview_is_read_only_and_accepted_quote_matches_the_order(): void
+    {
+        $product = $this->makeProduct([], ['KES' => 1500]);
+        $payload = $this->payload($product, ['country_code' => 'KE']);
+        $beforeCustomers = DB::table('customers')->count();
+        $preview = $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true]);
+
+        $preview->assertOk()->assertJsonPath('quote.currency_code', 'KES')
+            ->assertJsonPath('quote.lines.0.quantity', 2)
+            ->assertJsonPath('quote.lines.0.effective_unit_price', 1500)
+            ->assertJsonPath('quote.shipping_amount', 0);
+        $this->assertStringContainsString('no-store', $preview->headers->get('Cache-Control'));
+        $this->assertStringContainsString('not included', $preview->json('quote.shipping_fee_note'));
+        $this->assertStringNotContainsString('Storefront guest order', $preview->json('quote.shipping_fee_note'));
+        $this->assertSame(0, Order::count());
+        $this->assertSame($beforeCustomers, DB::table('customers')->count());
+
+        $orderResponse = $this->postJson('/api/v1/storefront/orders', [...$payload,
+            'client_request_id' => 'quoted-order-1', 'quote_token' => $preview->json('quote_token')]);
+        $orderResponse->assertCreated();
+        $order = Order::where('order_number', $orderResponse->json('order.order_number'))->firstOrFail();
+        $item = OrderItem::where('order_id', $order->id)->firstOrFail();
+        $this->assertEquals($preview->json('quote.total_amount'), (float) $order->total_amount);
+        $this->assertEquals($preview->json('quote.lines.0.regular_unit_price'), (float) $item->unit_price);
+        $this->assertEquals($preview->json('quote.lines.0.total_price'), (float) $item->total_price);
+
+        // The original request ID remains idempotent after successful creation.
+        $this->postJson('/api/v1/storefront/orders', [...$payload,
+            'client_request_id' => 'quoted-order-1', 'quote_token' => $preview->json('quote_token')])
+            ->assertOk()->assertJsonPath('order.order_number', $order->order_number);
+        $this->assertSame(1, Order::count());
+    }
+
+    public function test_changed_price_or_order_details_require_a_fresh_quote_before_any_write(): void
+    {
+        $product = $this->makeProduct([], ['KES' => 1500]);
+        $payload = $this->payload($product, ['country_code' => 'KE']);
+        $preview = $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true])->assertOk();
+        $token = $preview->json('quote_token');
+        $beforeCustomers = DB::table('customers')->count();
+
+        $changed = $payload;
+        $changed['items'][0]['quantity'] = 3;
+        $this->postJson('/api/v1/storefront/orders', [...$changed, 'quote_token' => $token])
+            ->assertStatus(422)->assertJsonPath('code', 'PRICE_CHANGED');
+        $changed = $payload;
+        $changed['delivery']['address'] = 'A different address';
+        $this->postJson('/api/v1/storefront/orders', [...$changed, 'quote_token' => $token])
+            ->assertStatus(422)->assertJsonPath('code', 'PRICE_CHANGED');
+        DB::table('product_prices')->where('product_id', $product->id)->where('currency_code', 'KES')
+            ->whereNull('product_variant_id')->update(['regular_price' => 1700]);
+        $this->postJson('/api/v1/storefront/orders', [...$payload, 'quote_token' => $token])
+            ->assertStatus(422)->assertJsonPath('code', 'PRICE_CHANGED');
+
+        $this->assertSame(0, Order::count());
+        $this->assertSame($beforeCustomers, DB::table('customers')->count());
+        $fresh = $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true])->assertOk();
+        $this->assertEquals(1700, $fresh->json('quote.lines.0.effective_unit_price'));
+        $this->postJson('/api/v1/storefront/orders', [...$payload, 'quote_token' => $fresh->json('quote_token')])
+            ->assertCreated();
+    }
+
+    public function test_expired_or_tampered_quote_is_refused_without_creating_an_order(): void
+    {
+        $product = $this->makeProduct([], ['KES' => 1500]);
+        $payload = $this->payload($product);
+        $preview = $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true])->assertOk();
+        $token = $preview->json('quote_token');
+        [$expires] = explode('.', $token, 2);
+        $this->postJson('/api/v1/storefront/orders', [...$payload, 'quote_token' => $expires . '.' . str_repeat('0', 64)])
+            ->assertStatus(422)->assertJsonPath('code', 'PRICE_CHANGED');
+        $this->travel(301)->seconds();
+        $this->postJson('/api/v1/storefront/orders', [...$payload, 'quote_token' => $token])
+            ->assertStatus(422)->assertJsonPath('code', 'PRICE_CHANGED');
+        $this->assertSame(0, Order::count());
+    }
+
+    public function test_quote_binds_selected_variant_currency_and_server_discount(): void
+    {
+        $product = $this->makeProduct(['product_type' => 'variable'], ['KES' => 5000, 'USD' => 50]);
+        $variant = ProductVariant::create([
+            'product_id' => $product->id, 'sku' => $product->sku . '-QUOTE',
+            'variant_name' => 'Quote test', 'attributes' => ['Colour' => 'Blue'], 'is_active' => true,
+        ]);
+        foreach (['KES' => 7500, 'USD' => 75] as $currency => $amount) {
+            DB::table('product_prices')->insert(['product_id' => $product->id, 'product_variant_id' => $variant->id,
+                'currency_code' => $currency, 'regular_price' => $amount, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        DB::table('product_variants')->where('id', $variant->id)->update(['price_override_mode' => 'custom']);
+        $promo = \App\Models\Promotion::create(['name' => 'Quote promotion', 'type' => 'product_discount',
+            'discount_type' => 'percentage', 'discount_value' => 20, 'is_active' => true,
+            'starts_at' => now()->subDay(), 'ends_at' => now()->addDay(), 'conditions' => ['product_ids' => [$product->id]]]);
+        $payload = $this->payload($product, ['country_code' => 'US', 'payment_method' => 'card',
+            'items' => [['slug' => $product->slug, 'variant_id' => $variant->id, 'quantity' => 1]]]);
+        $preview = $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true])->assertOk();
+        $this->assertSame('USD', $preview->json('quote.currency_code'));
+        $this->assertEquals(75, $preview->json('quote.lines.0.regular_unit_price'));
+        $this->assertEquals(60, $preview->json('quote.lines.0.effective_unit_price'));
+
+        $changedCountry = [...$payload, 'country_code' => 'KE'];
+        $this->postJson('/api/v1/storefront/orders', [...$changedCountry, 'quote_token' => $preview->json('quote_token')])
+            ->assertStatus(422)->assertJsonPath('code', 'PRICE_CHANGED');
+        $promo->update(['is_active' => false]);
+        $this->postJson('/api/v1/storefront/orders', [...$payload, 'quote_token' => $preview->json('quote_token')])
+            ->assertStatus(422)->assertJsonPath('code', 'PRICE_CHANGED');
+        $this->assertSame(0, Order::count());
+    }
+
+    public function test_quote_cannot_be_used_if_slug_is_reassigned_to_a_different_product(): void
+    {
+        $original = $this->makeProduct([], ['KES' => 1500]);
+        $replacement = $this->makeProduct([], ['KES' => 1500]);
+        $payload = $this->payload($original, ['country_code' => 'KE']);
+        $preview = $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true])->assertOk();
+        $this->assertSame($original->id, $preview->json('quote.lines.0.product_id'));
+
+        // Simulate reassignment without model hooks adding a redirect: the
+        // submitted slug still exists and its price is intentionally equal.
+        DB::table('products')->where('id', $original->id)->update(['slug' => $original->slug . '-moved']);
+        DB::table('products')->where('id', $replacement->id)->update(['slug' => $original->slug]);
+        $this->postJson('/api/v1/storefront/orders', [...$payload, 'quote_token' => $preview->json('quote_token')])
+            ->assertStatus(422)->assertJsonPath('code', 'PRICE_CHANGED');
+        $this->assertSame(0, Order::count());
+    }
+
+    public function test_quote_preserves_an_authoritative_free_promotion(): void
+    {
+        $product = $this->makeProduct([], ['KES' => 1500]);
+        \App\Models\Promotion::create(['name' => 'Free quote promotion', 'type' => 'product_discount',
+            'discount_type' => 'percentage', 'discount_value' => 100, 'is_active' => true,
+            'starts_at' => now()->subDay(), 'ends_at' => now()->addDay(), 'conditions' => ['product_ids' => [$product->id]]]);
+        $payload = $this->payload($product, ['country_code' => 'KE']);
+        $preview = $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true])->assertOk();
+        $this->assertEquals(0, $preview->json('quote.lines.0.effective_unit_price'));
+        $this->assertEquals(0, $preview->json('quote.total_amount'));
+        $response = $this->postJson('/api/v1/storefront/orders', [...$payload, 'quote_token' => $preview->json('quote_token')])
+            ->assertCreated();
+        $order = Order::where('order_number', $response->json('order.order_number'))->firstOrFail();
+        $this->assertEquals(0, (float) $order->total_amount);
+    }
 }

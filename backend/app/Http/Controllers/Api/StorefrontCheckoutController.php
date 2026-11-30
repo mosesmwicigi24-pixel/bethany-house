@@ -85,6 +85,8 @@ class StorefrontCheckoutController extends Controller
 
         $validated = $request->validate([
             'client_request_id'      => 'nullable|string|max:100',
+            'preview'                => 'sometimes|boolean',
+            'quote_token'            => 'nullable|string|max:96|regex:/^[0-9]{1,12}\.[a-f0-9]{64}$/',
             'country_code'           => 'nullable|string|size:2',
             'customer.first_name'    => 'required|string|max:100',
             'customer.last_name'     => 'required|string|max:100',
@@ -106,7 +108,7 @@ class StorefrontCheckoutController extends Controller
         ]);
 
         // ── Idempotency: same client_request_id → same order ─────────────────
-        if (!empty($validated['client_request_id'])) {
+        if (empty($validated['preview']) && !empty($validated['client_request_id'])) {
             $existing = Order::withoutViewerScope()->where('client_request_id', $validated['client_request_id'])->first();
             if ($existing) {
                 return response()->json([
@@ -218,6 +220,7 @@ class StorefrontCheckoutController extends Controller
                 'variant'         => $variant,
                 'quantity'        => $qty,
                 'unit_price'      => $regular,
+                'effective_unit_price' => $finalUnit,
                 'measurements'    => $isCustom ? $measurements : [],
                 'size'            => $size,
                 // TaxCalculationService line shape (mirrors checkout()):
@@ -245,6 +248,67 @@ class StorefrontCheckoutController extends Controller
         $totalDiscount = round($totalDiscount, 2);
         $totalAmount   = $taxCalc['total_gross']; // shipping confirmed later, see class doc
 
+        $delivery = $validated['delivery'];
+        $isPickup = $delivery['method'] === 'pickup';
+        $shippingNote = $isPickup ? null : ($countryCode === 'KE'
+            ? 'Storefront guest order — Nairobi delivery fee confirmed on dispatch (free over KES 2,000)'
+            : 'International order — freight quoted before dispatch');
+        $quoteShippingNote = $isPickup ? null : ($countryCode === 'KE'
+            ? 'Delivery charges will be confirmed later and are not included in this total.'
+            : 'International shipping will be quoted later and is not included in this total.');
+
+        // Both preview and submission use the exact same server-side pricing
+        // and tax calculation. The signed snapshot is compared before any CRM
+        // or order writes; the compared values are the ones persisted below.
+        // A later catalogue change therefore cannot change this order's price.
+        $quoteLines = [];
+        foreach ($lines as $index => $line) {
+            $quoteLines[] = [
+                'product_id' => $line['product']->id,
+                'slug' => $line['product']->slug,
+                'variant_id' => $line['variant']?->id,
+                'product_name' => $line['product']->translations->first()?->name ?? $line['product']->slug,
+                'variant_name' => $line['variant']?->variant_name,
+                'sku' => $line['variant']?->sku ?? $line['product']->sku,
+                'quantity' => $line['quantity'],
+                'regular_unit_price' => $line['unit_price'],
+                'effective_unit_price' => $line['effective_unit_price'],
+                'tax_amount' => $taxCalc['lines'][$index]['tax_amount'],
+                'total_price' => $taxCalc['lines'][$index]['subtotal_gross'],
+            ];
+        }
+        $quote = [
+            'currency_code' => $currency, 'lines' => $quoteLines,
+            'subtotal' => $taxPre['subtotal'], 'discount_amount' => $totalDiscount,
+            'tax_amount' => $taxCalc['total_tax'], 'total_amount' => $totalAmount,
+            'prices_include_tax' => $taxInclusive, 'shipping_amount' => 0,
+            'shipping_fee_note' => $quoteShippingNote,
+        ];
+        // The request ID is reserved for idempotency at submission. All other
+        // validated customer, delivery and item data is bound to the quote.
+        $quoteInputs = $validated;
+        unset($quoteInputs['preview'], $quoteInputs['quote_token'], $quoteInputs['client_request_id']);
+        if (!empty($validated['preview'])) {
+            $expires = now()->getTimestamp() + 300;
+            $quote['expires_at'] = \Carbon\Carbon::createFromTimestampUTC($expires)->toIso8601String();
+            return response()->json([
+                'quote' => $quote,
+                'quote_token' => $expires . '.' . $this->quoteSignature($expires, $quoteInputs, $quote),
+            ])->header('Cache-Control', 'no-store');
+        }
+        if (!empty($validated['quote_token'])) {
+            [$expires, $signature] = explode('.', $validated['quote_token'], 2);
+            $expires = (int) $expires;
+            $quote['expires_at'] = \Carbon\Carbon::createFromTimestampUTC($expires)->toIso8601String();
+            if ($expires <= now()->getTimestamp() || $expires > now()->getTimestamp() + 300
+                || !hash_equals($this->quoteSignature($expires, $quoteInputs, $quote), $signature)) {
+                return response()->json([
+                    'code' => 'PRICE_CHANGED',
+                    'message' => 'Your order details or prices have changed or the quote has expired. Please review a fresh quote.',
+                ], 422)->header('Cache-Control', 'no-store');
+            }
+        }
+
         $prefix      = DB::table('settings')->where('key', 'order_prefix')->value('value') ?? 'ORD-';
         $orderNumber = $prefix . strtoupper(Str::random(8));
         while (Order::withoutViewerScope()->where('order_number', $orderNumber)->exists()) {
@@ -254,8 +318,6 @@ class StorefrontCheckoutController extends Controller
         $paymentToken = hash_hmac('sha256', $orderNumber . now()->toISOString() . Str::random(8), config('app.key'));
 
         $cust     = $validated['customer'];
-        $delivery = $validated['delivery'];
-        $isPickup = $delivery['method'] === 'pickup';
 
         DB::beginTransaction();
         try {
@@ -289,11 +351,7 @@ class StorefrontCheckoutController extends Controller
                 'prices_include_tax'       => $taxInclusive,
                 'shipping_amount'          => 0,
                 'shipping_fee_overridden'  => false,
-                'shipping_fee_note'        => $isPickup
-                    ? null
-                    : ($countryCode === 'KE'
-                        ? 'Storefront guest order — Nairobi delivery fee confirmed on dispatch (free over KES 2,000)'
-                        : 'International order — freight quoted before dispatch'),
+                'shipping_fee_note'        => $shippingNote,
                 'total_amount'             => $totalAmount,
                 'delivery_type'            => $delivery['method'],
                 'payment_method'           => $validated['payment_method'],
@@ -395,6 +453,18 @@ class StorefrontCheckoutController extends Controller
             'order'        => $this->orderSummary($order),
             'payment_link' => $this->paymentLink($paymentToken),
         ], 201);
+    }
+
+    /** Sign the validated request and the exact server-resolved order amounts. */
+    private function quoteSignature(int $expires, array $inputs, array $quote): string
+    {
+        $key = (string) config('app.key');
+        if ($key === '') {
+            throw new \RuntimeException('Storefront quote signing is not configured.');
+        }
+        $material = json_encode([$expires, $inputs, $quote], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+        $quoteKey = hash_hmac('sha256', 'bethany-storefront-quote-v1', $key, true);
+        return hash_hmac('sha256', $material, $quoteKey);
     }
 
     /** Drop empty values, trim keys/values, cap lengths. */

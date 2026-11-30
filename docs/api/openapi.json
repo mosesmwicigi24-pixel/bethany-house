@@ -55584,7 +55584,7 @@
         "/api/v1/storefront/orders": {
             "post": {
                 "operationId": "post_v1_storefront_orders",
-                "summary": "Store (StorefrontCheckout)",
+                "summary": "Preview or place a storefront guest order",
                 "tags": [
                     "storefront"
                 ],
@@ -55592,30 +55592,281 @@
                     "public-api",
                     "auth"
                 ],
+                "description": "Set preview to true to calculate a read-only quote and a token valid for five minutes. Submit the same order details and quote_token after the customer reviews the server total. A changed, expired or invalid quote returns PRICE_CHANGED before order writes. Legacy requests omitting quote_token retain existing behavior; clients should not retry an ambiguous submission with a new request ID.",
                 "requestBody": {
                     "content": {
                         "application/json": {
                             "schema": {
                                 "type": "object",
-                                "additionalProperties": true
+                                "additionalProperties": true,
+                                "required": [
+                                    "customer",
+                                    "delivery",
+                                    "payment_method",
+                                    "items"
+                                ],
+                                "properties": {
+                                    "preview": {
+                                        "type": "boolean"
+                                    },
+                                    "quote_token": {
+                                        "type": "string",
+                                        "description": "Opaque five-minute token from a preview; omit only for legacy checkout"
+                                    },
+                                    "client_request_id": {
+                                        "type": "string",
+                                        "description": "Unique request ID for idempotent order submission"
+                                    },
+                                    "country_code": {
+                                        "type": "string",
+                                        "minLength": 2,
+                                        "maxLength": 2
+                                    },
+                                    "customer": {
+                                        "type": "object",
+                                        "additionalProperties": true
+                                    },
+                                    "delivery": {
+                                        "type": "object",
+                                        "additionalProperties": true
+                                    },
+                                    "payment_method": {
+                                        "type": "string",
+                                        "enum": [
+                                            "mpesa",
+                                            "card",
+                                            "cash_on_delivery"
+                                        ]
+                                    },
+                                    "items": {
+                                        "type": "array",
+                                        "minItems": 1,
+                                        "maxItems": 50,
+                                        "items": {
+                                            "type": "object",
+                                            "additionalProperties": true,
+                                            "required": [
+                                                "slug",
+                                                "quantity"
+                                            ],
+                                            "properties": {
+                                                "slug": {
+                                                    "type": "string"
+                                                },
+                                                "quantity": {
+                                                    "type": "integer",
+                                                    "minimum": 1,
+                                                    "maximum": 500
+                                                },
+                                                "variant_id": {
+                                                    "type": [
+                                                        "integer",
+                                                        "null"
+                                                    ]
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 },
                 "responses": {
                     "200": {
-                        "description": "OK",
+                        "description": "Read-only quote, or the existing order for an idempotent retry",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "quote",
+                                                "quote_token"
+                                            ],
+                                            "properties": {
+                                                "quote_token": {
+                                                    "type": "string"
+                                                },
+                                                "quote": {
+                                                    "type": "object",
+                                                    "required": [
+                                                        "currency_code",
+                                                        "lines",
+                                                        "subtotal",
+                                                        "discount_amount",
+                                                        "tax_amount",
+                                                        "total_amount",
+                                                        "prices_include_tax",
+                                                        "shipping_amount",
+                                                        "shipping_fee_note",
+                                                        "expires_at"
+                                                    ],
+                                                    "properties": {
+                                                        "currency_code": {
+                                                            "type": "string"
+                                                        },
+                                                        "subtotal": {
+                                                            "type": "number"
+                                                        },
+                                                        "discount_amount": {
+                                                            "type": "number"
+                                                        },
+                                                        "tax_amount": {
+                                                            "type": "number"
+                                                        },
+                                                        "total_amount": {
+                                                            "type": "number"
+                                                        },
+                                                        "prices_include_tax": {
+                                                            "type": "boolean"
+                                                        },
+                                                        "shipping_amount": {
+                                                            "type": "number"
+                                                        },
+                                                        "shipping_fee_note": {
+                                                            "type": [
+                                                                "string",
+                                                                "null"
+                                                            ]
+                                                        },
+                                                        "expires_at": {
+                                                            "type": "string",
+                                                            "format": "date-time"
+                                                        },
+                                                        "lines": {
+                                                            "type": "array",
+                                                            "items": {
+                                                                "type": "object",
+                                                                "required": [
+                                                                    "product_id",
+                                                                    "slug",
+                                                                    "variant_id",
+                                                                    "product_name",
+                                                                    "variant_name",
+                                                                    "sku",
+                                                                    "quantity",
+                                                                    "regular_unit_price",
+                                                                    "effective_unit_price",
+                                                                    "tax_amount",
+                                                                    "total_price"
+                                                                ],
+                                                                "properties": {
+                                                                    "product_id": {
+                                                                        "type": "integer"
+                                                                    },
+                                                                    "slug": {
+                                                                        "type": "string"
+                                                                    },
+                                                                    "variant_id": {
+                                                                        "type": [
+                                                                            "integer",
+                                                                            "null"
+                                                                        ]
+                                                                    },
+                                                                    "product_name": {
+                                                                        "type": "string"
+                                                                    },
+                                                                    "variant_name": {
+                                                                        "type": [
+                                                                            "string",
+                                                                            "null"
+                                                                        ]
+                                                                    },
+                                                                    "sku": {
+                                                                        "type": [
+                                                                            "string",
+                                                                            "null"
+                                                                        ]
+                                                                    },
+                                                                    "quantity": {
+                                                                        "type": "integer"
+                                                                    },
+                                                                    "regular_unit_price": {
+                                                                        "type": "number"
+                                                                    },
+                                                                    "effective_unit_price": {
+                                                                        "type": "number"
+                                                                    },
+                                                                    "tax_amount": {
+                                                                        "type": "number"
+                                                                    },
+                                                                    "total_price": {
+                                                                        "type": "number"
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "order"
+                                            ],
+                                            "additionalProperties": true
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "201": {
+                        "description": "Order created",
                         "content": {
                             "application/json": {
                                 "schema": {
                                     "type": "object",
+                                    "required": [
+                                        "order"
+                                    ],
                                     "additionalProperties": true
                                 }
                             }
                         }
                     },
                     "422": {
-                        "$ref": "#/components/responses/ValidationError"
+                        "description": "Validation failed, item unavailable, or the quote changed or expired",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/ValidationError"
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "code",
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "code": {
+                                                    "const": "PRICE_CHANGED"
+                                                },
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "message"
+                                            ],
+                                            "properties": {
+                                                "message": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
                     },
                     "429": {
                         "$ref": "#/components/responses/RateLimited"
