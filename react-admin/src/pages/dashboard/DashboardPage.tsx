@@ -254,7 +254,7 @@ function RevenueCard({
             <div className="card-body pb-2">
                 <div className="flex items-start justify-between gap-4 flex-wrap">
                     <div>
-                        <div className="flex items-center gap-2 mb-2"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-50 text-orange-700" aria-hidden="true"><CoinIcon /></span><p className="text-xs font-semibold text-surface-600">Sales (by order date) — {periodLabel}</p></div>
+                        <div className="flex items-center gap-2 mb-2"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-50 text-orange-700" aria-hidden="true"><MetricIcon name="sales" /></span><p className="text-xs font-semibold text-surface-600">Sales (by order date) — {periodLabel}</p></div>
                         {loading ? (
                             <div className="skeleton h-8 w-32 rounded" />
                         ) : (
@@ -465,7 +465,7 @@ function CashTodayCard({ cash, loading, compact = false }: {
     return (
         <div className="card card-body">
             <div className="flex items-center gap-2 mb-1">
-                <span aria-hidden="true" className="text-success shrink-0"><QuickLinkIcon name="money" /></span>
+                <span aria-hidden="true" className="text-success shrink-0"><MetricIcon name="cash" /></span>
                 <p className="text-xs text-surface-500">Cash today</p>
             </div>
             {isLoading ? (
@@ -805,10 +805,10 @@ function RoleStatGrid({
                 {stats?.cash_today && <CashTodayCard cash={stats.cash_today} loading={isLoading} />}
                 <StatCard label="Your Sales Today"   value={fmtCurrency(stats?.today_sales)}
                     loading={isLoading} color="bg-success-light text-success"
-                    href="/sales/orders" icon={<CoinIcon />} />
+                    href="/sales/orders" icon={<MetricIcon name="sales" />} />
                 <StatCard label="Your Collected Today" value={fmtCurrency(stats?.today_collected)}
                     loading={isLoading} color="bg-success-light text-success"
-                    href="/sales/orders" icon={<CoinIcon />} />
+                    href="/sales/orders" icon={<MetricIcon name="collected" />} />
                 <StatCard label="Your Orders Today"  value={stats?.today_orders}
                     loading={isLoading} color="bg-brand-50 text-brand-600"
                     href="/sales/orders" icon={<ClipboardIcon />} />
@@ -868,10 +868,10 @@ function RoleStatGrid({
                 {stats?.cash_today && <CashTodayCard cash={stats.cash_today} loading={isLoading} />}
                 <StatCard label="Sales today"   value={fmtCurrency(stats?.today_sales)}
                     loading={isLoading} color="bg-success-light text-success"
-                    href="/sales/orders" icon={<CoinIcon />} />
+                    href="/sales/orders" icon={<MetricIcon name="sales" />} />
                 <StatCard label="Collected today" value={fmtCurrency(stats?.today_collected)}
                     loading={isLoading} color="bg-success-light text-success"
-                    href="/sales/orders" icon={<CoinIcon />} />
+                    href="/sales/orders" icon={<MetricIcon name="collected" />} />
                 <StatCard label="Orders today (confirmed or paid)"  value={stats?.today_orders}
                     loading={isLoading} color="bg-brand-50 text-brand-600"
                     href="/sales/orders" icon={<ClipboardIcon />} />
@@ -1344,6 +1344,5 @@ const p = { className: "w-5 h-5", fill: "none", viewBox: "0 0 24 24",
 
 const ClipboardIcon = () => <svg {...p}><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>;
 const ClockIcon    = () => <svg {...p}><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>;
-const CoinIcon     = () => <svg {...p}><ellipse cx="11" cy="7" rx="7" ry="3" fill="currentColor" fillOpacity=".12"/><path d="M4 7v4c0 1.7 3.1 3 7 3s7-1.3 7-3V7M4 11v4c0 1.7 3.1 3 7 3s7-1.3 7-3v-4M4 15v2c0 1.7 3.1 3 7 3s7-1.3 7-3v-2"/></svg>;
 const BoxIcon      = () => <svg {...p}><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>;
 const TruckIcon    = () => <svg {...p}><rect x="1" y="3" width="15" height="13" rx="1"/><path d="M16 8h4l3 5v4h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>;
