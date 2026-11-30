@@ -29,10 +29,10 @@ final class ProofFoundation
     {
         $current = $user->currentAccessToken();
         if (!$current instanceof PersonalAccessToken || !$current->exists) $this->reject();
-        $storedUser = DB::table('users')->where('id', $user->id)->lockForUpdate()->first();
+        $storedUser = User::query()->whereKey($user->id)->lockForUpdate()->first();
         $token = PersonalAccessToken::query()->where('id', $current->id)
             ->where('tokenable_id', $user->id)->where('tokenable_type', $user->getMorphClass())->lockForUpdate()->first();
-        if (!$storedUser || $storedUser->status !== 'active' || !$token || $token->locked_at !== null
+        if (!$storedUser || $storedUser->status !== 'active' || !$storedUser->canAccessAdmin() || !$token || $token->locked_at !== null
             || ($token->expires_at !== null && now()->gte($token->expires_at))
             || !in_array('*', (array) $token->abilities, true) || PersonalAccessToken::isKioskOnly($token)) $this->reject();
         return $token;

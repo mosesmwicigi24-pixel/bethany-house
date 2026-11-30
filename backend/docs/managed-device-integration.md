@@ -8,7 +8,7 @@ Enrollment uses its own `BHEN` v1 binary encoding and purpose, **not** the `BHDP
 
 Enrollment transactions first lock the two user records in numeric order; they re-read approval state under lock and lock the manager role and role assignment. Existing-machine confirmation rechecks the account link under a machine lock, and a partial unique index enforces at most one active link per machine/account. The duplicate-approval test is sequential. Actual parallel PostgreSQL tests for lock ordering, role removal, logout, duplicate confirmation and revocation have not been run; no claim of deadlock freedom is made for interactions with other application transactions.
 
-The internal machine-revocation primitive locks and rechecks the super-admin role definition and direct assignment in the same transaction before locking the machine, using the same role-lock helper as enrollment. Its tests check role removal before revocation and PostgreSQL lock acquisition order; a simultaneous role-removal/revocation test is still required before production integration.
+The internal machine-revocation primitive locks and rechecks the super-admin role definition and direct assignment in the same transaction before locking the machine, using the same role-lock helper as enrollment. Proof issuance, proof consumption and revocation also recheck admin eligibility on the locked current user record, so a stale model and bearer do not override demotion. Its tests check role removal before revocation, user-type demotion, and PostgreSQL lock acquisition order; a simultaneous role-removal/revocation test is still required before production integration.
 
 ## Verified existing behavior
 

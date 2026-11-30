@@ -194,6 +194,36 @@ class ManagedDeviceProofFoundationTest extends TestCase
         }
     }
 
+    public function test_demoted_user_cannot_issue_or_consume_a_managed_proof(): void
+    {
+        [$user, $machine, $association, $private] = $this->fixture();
+        $service = app(ProofFoundation::class);
+        $challenge = $service->issue($user, $machine, $association, 'Chrome')['challenge'];
+        $proof = $this->proof($challenge, $private);
+        // Keep the previously loaded user and bearer: authorization must use
+        // the locked current database record, not a stale model or token.
+        DB::table('users')->where('id', $user->id)->update(['user_type' => 'customer']);
+        try { $service->issue($user, $machine, $association, 'Safari'); $this->fail('demoted user issued challenge'); }
+        catch (RuntimeException) { $this->assertDatabaseCount('managed_device_challenges', 1); }
+        try { $service->consume($user, $machine, $association, $challenge['id'], $proof); $this->fail('demoted user consumed proof'); }
+        catch (RuntimeException) { $this->assertNull(DB::table('managed_device_challenges')->where('id', $challenge['id'])->value('consumed_at')); }
+    }
+
+    public function test_demoted_super_admin_cannot_revoke_even_if_role_and_token_remain(): void
+    {
+        [$user, $machine] = $this->fixture();
+        $admin = $this->staffWithRoles(['super_admin']);
+        $admin->withAccessToken($admin->createAuthToken('auth_token')->accessToken);
+        app(StepUp::class)->confirmFor($admin, $admin->currentAccessToken());
+        DB::table('users')->where('id', $admin->id)->update(['user_type' => 'customer']);
+        try {
+            app(ProofFoundation::class)->revokeMachine($admin, $machine);
+            $this->fail('demoted super-admin revoked machine');
+        } catch (RuntimeException) {
+            $this->assertNull(DB::table('managed_machines')->where('id', $machine)->value('revoked_at'));
+        }
+    }
+
     public function test_revocation_locks_role_and_assignment_before_the_machine(): void
     {
         if (DB::getDriverName() !== 'pgsql') $this->markTestSkipped('PostgreSQL lock assertions');
