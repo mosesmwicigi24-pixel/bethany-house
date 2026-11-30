@@ -600,6 +600,7 @@ class CustomerController extends Controller
         }
         [$rows, $truncated, $total] = \App\Support\CustomerOrderHistory::recent($listed);
         $invoices = \App\Support\CustomerOrderHistory::invoiceNumbers($rows);
+        $paid = \App\Support\CustomerOrderHistory::paymentTotals($rows);
 
         return response()->json([
             'phone'     => DB::selectOne('SELECT normalize_phone(?) AS p', [$phone])->p,
@@ -609,7 +610,7 @@ class CustomerController extends Controller
                 'name'            => trim(($c->first_name ?? '') . ' ' . ($c->last_name ?? '')) ?: "Customer #{$c->id}",
                 'phone'           => $c->phone,
             ])->values(),
-            'orders'           => $rows->map(fn (Order $o) => \App\Support\CustomerOrderHistory::row($o, $invoices))->values(),
+            'orders'           => $rows->map(fn (Order $o) => \App\Support\CustomerOrderHistory::row($o, $invoices, $paid))->values(),
             'orders_total'     => $total,
             'orders_truncated' => $truncated,
             'since'            => $validated['since'] ?? null,

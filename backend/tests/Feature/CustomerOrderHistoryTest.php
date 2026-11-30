@@ -215,7 +215,7 @@ class CustomerOrderHistoryTest extends TestCase
         $this->assertSame('INV-T-1', $rows['T-HIST-I']['invoice_number']);
         $this->assertSame(
             ['id', 'order_number', 'customer_id', 'status', 'payment_status', 'order_type', 'channel', 'invoice_number',
-             'total_amount', 'subtotal', 'currency_code', 'created_at', 'items'],
+             'total_amount', 'subtotal', 'amount_paid', 'balance_due', 'currency_code', 'created_at', 'items'],
             array_keys($rows['T-HIST-C']),
         );
         $this->assertSame(['product_name', 'quantity', 'unit_price', 'total_price'], array_keys($rows['T-HIST-C']['items'][0]));
@@ -428,5 +428,30 @@ class CustomerOrderHistoryTest extends TestCase
         $numbers = array_column($this->getJson("/api/v1/admin/customers/{$this->amani->id}/orders")->assertOk()->json('data'), 'order_number');
 
         $this->assertEqualsCanonicalizing(['T-HIST-I', 'T-HIST-C', 'T-HIST-T', 'T-HIST-X'], $numbers);
+    }
+
+    public function test_by_phone_returns_settled_net_payments_and_open_balance(): void
+    {
+        $order = $this->o['C'];
+        $order->update(['payment_status' => 'deposit']);
+        $order->payments()->create([
+            'payment_method' => 'cash', 'status' => 'paid', 'amount' => 1200,
+            'currency_code' => 'KES', 'refund_amount' => 200,
+        ]);
+        $order->payments()->create([
+            'payment_method' => 'cash', 'status' => 'paid', 'amount' => 600,
+            'currency_code' => 'KES', 'requires_approval' => true, 'approval_status' => 'pending_review',
+        ]);
+        $order->payments()->create([
+            'payment_method' => 'cash', 'status' => 'voided', 'amount' => 300,
+            'currency_code' => 'KES',
+        ]);
+
+        $orders = collect($this->getJson('/api/v1/admin/orders/by-phone?phone=0712000111')
+            ->assertOk()->json('orders'))->keyBy('order_number');
+        $this->assertEquals(1000, $orders['T-HIST-C']['amount_paid']);
+        $this->assertEquals(3500, $orders['T-HIST-C']['balance_due']);
+        $this->assertNull($orders['T-HIST-T']['balance_due']);
+        $this->assertNull($orders['T-HIST-T']['amount_paid']);
     }
 }

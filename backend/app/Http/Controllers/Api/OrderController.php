@@ -566,7 +566,7 @@ class OrderController extends Controller
     {
         $validated = $request->validate([
             'status'          => 'required|in:pending,processing,confirmed,shipped,delivered,completed,cancelled,refunded',
-            'tracking_number' => 'sometimes|string',
+            'tracking_number' => 'sometimes|string|max:255',
             'notes'           => 'sometimes|string',
         ]);
 
@@ -698,10 +698,25 @@ class OrderController extends Controller
 
         // The status and the stock it moves change together, or not at all.
         DB::transaction(function () use ($order, $newStatus, $validated, $request) {
-            $order->update([
-                'status'          => $newStatus,
-                'tracking_number' => $validated['tracking_number'] ?? $order->tracking_number,
-            ]);
+            if ($newStatus === 'shipped' && ($tracking = trim($validated['tracking_number'] ?? '')) !== '') {
+                // The tracking number belongs to the shipment. Save it before
+                // the order observer snapshots the shipped event.
+                Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+                $shipment = $order->shipments()->whereNotIn('status', ['cancelled', 'failed'])->latest('id')->first();
+                if ($shipment) {
+                    $shipment->update(['tracking_number' => $tracking]);
+                } else {
+                    $shipment = $order->shipments()->create([
+                        'tracking_number' => $tracking,
+                        'status' => 'order_confirmed',
+                        'shipped_at' => now(),
+                    ]);
+                    $shipment->addTrackingEvent('order_confirmed', null, 'Shipment created.',
+                        addedBy: $request->user()->id);
+                }
+            }
+
+            $order->update(['status' => $newStatus]);
 
             // (Cancelling returned above, through OrderCancellation, which
             // gives back the stock the order held.)

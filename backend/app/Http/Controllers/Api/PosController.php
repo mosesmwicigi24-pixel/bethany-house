@@ -3560,6 +3560,30 @@ class PosController extends Controller
     }
 
 
+    private function pendingOrderReplay(Order $replay, int $outletId, int $actorId): JsonResponse
+    {
+        // The key deduplicates a submission. The original caller and outlet
+        // still own the replay response and its customer's public order link.
+        abort_unless((int) $replay->outlet_id === $outletId && (int) $replay->created_by === $actorId, 409,
+            'This checkout request ID is already in use.');
+
+        return response()->json([
+            'message'           => 'Order already created.',
+            'order_id'          => $replay->id,
+            'order_number'      => $replay->order_number,
+            'total_amount'      => $replay->total_amount,
+            'currency_code'     => $replay->currency_code,
+            'is_international'  => (bool) $replay->is_international,
+            'is_deposit'        => $replay->payment_status === 'deposit',
+            'deposit_amount'    => $replay->deposit_amount,
+            'order'             => $this->transformSaleOrder($replay->load(['items', 'payments'])),
+            'production_orders' => [],
+            'public_token'      => $replay->public_token,
+            'public_url'        => \App\Services\PaymentLinkService::publicUrl($replay),
+            'replay'            => true,
+        ], 200);
+    }
+
     public function createPendingOrder(Request $request): JsonResponse
     {
         $this->restoreMaskedContacts($request);
@@ -3634,24 +3658,7 @@ class PosController extends Controller
         // worse here than a duplicate payment line, because a pending order also
         // reserves stock and can raise production orders.
         if ($replay = $this->findReplayedOrder($validated['client_request_id'] ?? null)) {
-            return response()->json([
-                'message'           => 'Order already created.',
-                'order_id'          => $replay->id,
-                'order_number'      => $replay->order_number,
-                'total_amount'      => $replay->total_amount,
-                'currency_code'     => $replay->currency_code,
-                'is_international'  => false,
-                'is_deposit'        => $replay->payment_status === 'deposit',
-                'deposit_amount'    => null,
-                'order'             => $this->transformSaleOrder($replay->load(['items', 'payments'])),
-                'production_orders' => [],
-                // REAL values on the replay path, not constants like the three
-                // fields above: a retried push must still hand back a working
-                // customer link, or the retry silently costs the buyer their receipt.
-                'public_token'      => $replay->public_token,
-                'public_url'        => \App\Services\PaymentLinkService::publicUrl($replay),
-                'replay'            => true,
-            ], 200);
+            return $this->pendingOrderReplay($replay, $outletId, (int) $user->id);
         }
 
         $outlet       = Outlet::findOrFail($outletId);
@@ -4139,19 +4146,7 @@ class PosController extends Controller
             DB::rollBack();
             $replay = $this->findReplayedOrder($validated['client_request_id'] ?? null);
             if ($replay) {
-                return response()->json([
-                    'message'           => 'Order already created.',
-                    'order_id'          => $replay->id,
-                    'order_number'      => $replay->order_number,
-                    'total_amount'      => $replay->total_amount,
-                    'currency_code'     => $replay->currency_code,
-                    'is_international'  => false,
-                    'is_deposit'        => $replay->payment_status === 'deposit',
-                    'deposit_amount'    => null,
-                    'order'             => $this->transformSaleOrder($replay->load(['items', 'payments'])),
-                    'production_orders' => [],
-                    'replay'            => true,
-                ], 200);
+                return $this->pendingOrderReplay($replay, $outletId, (int) $user->id);
             }
             Log::error('POS createPendingOrder failed', ['error' => $e->getMessage()]);
             return response()->json(['message' => 'Failed to create order. Please try again.'], 500);
