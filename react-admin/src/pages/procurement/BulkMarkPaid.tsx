@@ -46,12 +46,13 @@ export function MarkOrdersPaidButton() {
     );
 }
 
-function MarkPaidModal({ onClose }: { onClose: () => void }) {
+/** `initialIds`: orders ticked on opening (those just received, say). */
+export function MarkPaidModal({ onClose, initialIds }: { onClose: () => void; initialIds?: number[] }) {
     const qc = useQueryClient();
     const toast = useToastStore();
     const { data, isLoading } = useQuery({ queryKey: ["po-owed-orders"], queryFn: () => supplierPaymentApi.owedOrders() });
 
-    const [picked, setPicked] = useState<Set<number>>(new Set());
+    const [picked, setPicked] = useState<Set<number>>(() => new Set(initialIds ?? []));
     const [supplier, setSupplier] = useState<number | "">("");
     const [step, setStep] = useState<"pick" | "confirm" | "done">("pick");
     const [method, setMethod] = useState(PRE_RECORDS[0]);
@@ -63,7 +64,7 @@ function MarkPaidModal({ onClose }: { onClose: () => void }) {
     const [requestId] = useState(newRequestId);
     const [result, setResult] = useState<{ paid: BulkPaidRow[]; skipped: BulkSkippedRow[] } | null>(null);
 
-    const orders = data?.data ?? [];
+    const orders = useMemo(() => data?.data ?? [], [data]);
     const suppliers = useMemo(() => {
         const m = new Map<number, string>();
         for (const o of orders) m.set(o.supplier_id, o.supplier);
