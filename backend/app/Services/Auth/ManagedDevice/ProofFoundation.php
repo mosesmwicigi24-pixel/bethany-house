@@ -5,6 +5,7 @@ namespace App\Services\Auth\ManagedDevice;
 use App\Models\PersonalAccessToken;
 use App\Models\User;
 use App\Services\Auth\StepUp;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -71,10 +72,15 @@ final class ProofFoundation
                 $bytes = ChallengeEncoding::encode($challenge);
                 $signature = sodium_crypto_sign_detached($bytes, $secret);
             } catch (Throwable) { $this->reject(); }
+            // PostgreSQL timestamptz interprets timezone-less bindings using
+            // the database session timezone, which may differ from Laravel's.
+            // Bind explicit UTC offsets and match the signed expiry exactly.
+            $writtenAt = now()->utc()->format('Y-m-d H:i:s.uP');
+            $expiresAt = CarbonImmutable::createFromTimestampUTC(intdiv($challenge['expiresAt'], 1000))->format('Y-m-d H:i:s.uP');
             DB::table('managed_device_challenges')->insert([
                 'id' => $challenge['id'], 'machine_id' => $machineId, 'association_id' => $associationId,
                 'user_id' => $user->id, 'token_id' => $token->id, 'challenge' => json_encode($challenge, JSON_THROW_ON_ERROR),
-                'expires_at' => now()->addSeconds(60), 'created_at' => now(), 'updated_at' => now(),
+                'expires_at' => $expiresAt, 'created_at' => $writtenAt, 'updated_at' => $writtenAt,
             ]);
             return ['challenge' => $challenge, 'serverSignature' => ChallengeEncoding::base64Url($signature)];
         });
@@ -104,8 +110,9 @@ final class ProofFoundation
                     || $challenge['session'] !== (string) $token->id || now()->getTimestamp() * 1000 >= $challenge['expiresAt']
                     || openssl_verify($bytes, $signature, $key, OPENSSL_ALGO_SHA256) !== 1) $this->reject();
             } catch (Throwable) { $this->reject(); }
+            $consumedAt = now()->utc()->format('Y-m-d H:i:s.uP');
             $changed = DB::table('managed_device_challenges')->where('id', $challengeId)->whereNull('consumed_at')
-                ->update(['consumed_at' => now(), 'updated_at' => now()]);
+                ->update(['consumed_at' => $consumedAt, 'updated_at' => $consumedAt]);
             if ($changed !== 1) $this->reject();
             return true;
         });
@@ -123,7 +130,10 @@ final class ProofFoundation
                 || !app(StepUp::class)->isFresh($freshActor, $token)) $this->reject();
             $machine = DB::table('managed_machines')->where('id', $machineId)->lockForUpdate()->first();
             if (!$machine) $this->reject();
-            if ($machine->revoked_at === null) DB::table('managed_machines')->where('id', $machineId)->update(['revoked_at' => now(), 'updated_at' => now()]);
+            if ($machine->revoked_at === null) {
+                $revokedAt = now()->utc()->format('Y-m-d H:i:s.uP');
+                DB::table('managed_machines')->where('id', $machineId)->update(['revoked_at' => $revokedAt, 'updated_at' => $revokedAt]);
+            }
         });
     }
 }

@@ -5,6 +5,7 @@ namespace Tests\Feature\Auth;
 use App\Services\Auth\ManagedDevice\ChallengeEncoding;
 use App\Services\Auth\ManagedDevice\ProofFoundation;
 use App\Services\Auth\StepUp;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -71,7 +72,7 @@ class ManagedDeviceProofFoundationTest extends TestCase
         $this->assertNotNull(DB::table('managed_device_challenges')->where('id', $result['challenge']['id'])->value('consumed_at'));
     }
 
-    public function test_wrong_session_wrong_signature_expiry_and_revocation_fail_closed(): void
+    public function test_wrong_session_and_wrong_account_fail_closed(): void
     {
         [$user, $machine, $association, $private] = $this->fixture();
         $service = app(ProofFoundation::class);
@@ -87,15 +88,69 @@ class ManagedDeviceProofFoundationTest extends TestCase
         $second->withAccessToken($second->createAuthToken('auth_token')->accessToken);
         try { $service->consume($second, $machine, $association, $id, $proof); $this->fail('cross-account proof accepted'); }
         catch (RuntimeException) { $this->assertNull(DB::table('managed_device_challenges')->where('id', $id)->value('consumed_at')); }
+    }
+
+    public function test_invalid_signature_fails_closed(): void
+    {
+        [$user, $machine, $association] = $this->fixture();
+        $service = app(ProofFoundation::class);
+        $id = $service->issue($user, $machine, $association, 'Chrome')['challenge']['id'];
         try { $service->consume($user, $machine, $association, $id, ChallengeEncoding::base64Url(random_bytes(64))); $this->fail('invalid signature accepted'); }
         catch (RuntimeException) { $this->assertNull(DB::table('managed_device_challenges')->where('id', $id)->value('consumed_at')); }
+    }
+
+    public function test_revoked_association_fails_closed(): void
+    {
+        [$user, $machine, $association, $private] = $this->fixture();
+        $service = app(ProofFoundation::class);
+        $result = $service->issue($user, $machine, $association, 'Chrome');
+        $id = $result['challenge']['id'];
+        $proof = $this->proof($result['challenge'], $private);
         DB::table('managed_machine_accounts')->where('id', $association)->update(['revoked_at' => now()]);
         try { $service->consume($user, $machine, $association, $id, $proof); $this->fail('revoked association accepted'); }
         catch (RuntimeException) { $this->assertNull(DB::table('managed_device_challenges')->where('id', $id)->value('consumed_at')); }
-        DB::table('managed_machine_accounts')->where('id', $association)->update(['revoked_at' => null]);
-        DB::table('managed_device_challenges')->where('id', $id)->update(['expires_at' => now()->subSecond()]);
+    }
+
+    public function test_expired_stored_challenge_fails_closed(): void
+    {
+        if (DB::getDriverName() !== 'pgsql') $this->markTestSkipped('PostgreSQL timestamp check');
+        [$user, $machine, $association, $private] = $this->fixture();
+        $service = app(ProofFoundation::class);
+        $result = $service->issue($user, $machine, $association, 'Chrome');
+        $id = $result['challenge']['id'];
+        $proof = $this->proof($result['challenge'], $private);
+        DB::table('managed_device_challenges')->where('id', $id)->update(['expires_at' => DB::raw("CURRENT_TIMESTAMP - INTERVAL '1 second'")]);
         $this->expectException(RuntimeException::class);
         $service->consume($user, $machine, $association, $id, $proof);
+    }
+
+    public function test_nairobi_app_and_utc_postgres_preserve_signed_ttl_and_expiry_boundary(): void
+    {
+        if (DB::getDriverName() !== 'pgsql') $this->markTestSkipped('PostgreSQL timestamp check');
+        $previousTimezone = date_default_timezone_get();
+        $previousConfigTimezone = config('app.timezone');
+        try {
+            config(['app.timezone' => 'Africa/Nairobi']);
+            date_default_timezone_set('Africa/Nairobi');
+            DB::statement("SET LOCAL TIME ZONE 'UTC'");
+            Carbon::setTestNow(Carbon::parse('2026-11-30 10:00:00', 'Africa/Nairobi'));
+            [$user, $machine, $association, $private] = $this->fixture();
+            $service = app(ProofFoundation::class);
+            $first = $service->issue($user, $machine, $association, 'Chrome');
+            $storedExpiry = DB::table('managed_device_challenges')->where('id', $first['challenge']['id'])->value('expires_at');
+            $this->assertSame(intdiv($first['challenge']['expiresAt'], 1000), Carbon::parse($storedExpiry)->getTimestamp());
+            $this->assertSame(60, Carbon::parse($storedExpiry)->getTimestamp() - Carbon::now()->getTimestamp());
+            Carbon::setTestNow(Carbon::parse('2026-11-30 10:00:59', 'Africa/Nairobi'));
+            $this->assertTrue($service->consume($user, $machine, $association, $first['challenge']['id'], $this->proof($first['challenge'], $private)));
+            $second = $service->issue($user, $machine, $association, 'Safari');
+            Carbon::setTestNow(Carbon::parse('2026-11-30 10:01:59', 'Africa/Nairobi'));
+            try { $service->consume($user, $machine, $association, $second['challenge']['id'], $this->proof($second['challenge'], $private)); $this->fail('expired proof accepted'); }
+            catch (RuntimeException) { $this->assertNull(DB::table('managed_device_challenges')->where('id', $second['challenge']['id'])->value('consumed_at')); }
+        } finally {
+            Carbon::setTestNow();
+            date_default_timezone_set($previousTimezone);
+            config(['app.timezone' => $previousConfigTimezone]);
+        }
     }
 
     public function test_revocation_requires_current_super_admin_and_fresh_step_up(): void
