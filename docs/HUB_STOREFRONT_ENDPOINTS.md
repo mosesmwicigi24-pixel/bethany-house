@@ -127,3 +127,18 @@ a garment's base slug, so its colour and size variants share one rating.
   untouched.
 
 Pinned by `tests/Feature/StorefrontProductReviewsTest.php`.
+
+## Product page content is keyed by slug — keep it with its product
+
+Page content (`banners`, `placement = 'product:<slug>'`) and links typed into
+content blocks (`link_url = '/product/<slug>'`) are plain text keys: renaming a
+product's slug does **not** carry them along. After the July slug cleanup ten
+product pages showed another product's story and three homepage links pointed
+at the wrong product until `2026_31_07_000004_product_pages_follow_slug_renames`
+moved both to each product's current slug.
+
+Any future slug rename must move `banners.placement` and re-point
+`banners.link_url` in the same change.
+
+Generated page copy (`products:seed-pages`) no longer states stock or price —
+both change after the copy is written; the storefront prints them live.
