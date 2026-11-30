@@ -435,4 +435,108 @@ class CatalogContentMigrationTest extends TestCase
         $this->assertSame('Everything for Communion, in one order.', DB::table('banners')->where('id', $banner)->value('title'));
         $this->getJson('/api/v1/products/chalice-royale')->assertOk();
     }
+
+    // ── 2026_31_07_000006: the Lord's Table slide, without a stale price or season ──
+
+    private const SLIDE_MIGRATION = '2026_31_07_000006_lords_table_slide_drops_stale_price_and_season.php';
+
+    public function test_the_lords_table_slide_loses_the_stale_price_and_season_and_keeps_every_other_word(): void
+    {
+        // Exactly as production holds them (2026-11-30): the owner's re-worded
+        // hero slide, double space and capitals included, and the seeded promo.
+        $hero = $this->pageBlock('homepage', 'home_hero', "The Lord's Table, *complete*  Set", now()->subMonths(4), [
+            'subtitle'  => 'Golden Communion Tray — one Tray Set, one delivery, ready before Holy Week. From KES 35,000.  We deliver Across the WORLD!',
+            'image_url' => 'https://hub.example.test/storage/banners/owner-upload.webp',
+            'link_url'  => '/product/golden-communion-tray', 'link_text' => 'Shop Now',
+            'styles'    => json_encode(['eyebrow' => 'Holy Week Offer', 'theme' => 'light']),
+        ]);
+        $promo = $this->pageBlock('homepage', 'home_promo', "The Lord's Table, *complete*.", now()->subMonths(4), [
+            'subtitle' => 'Golden Communion Tray — one set, one delivery, ready before Holy Week. From KES 35,000. We deliver across the world.',
+            'link_url' => '/product/golden-communion-tray', 'link_text' => 'Shop the set',
+            'styles'   => json_encode(['eyebrow' => 'Holy Week Offer', 'theme' => 'light']),
+        ]);
+
+        $this->runMigration(self::SLIDE_MIGRATION);
+
+        $h = DB::table('banners')->where('id', $hero)->first();
+        $p = DB::table('banners')->where('id', $promo)->first();
+
+        $this->assertSame('Golden Communion Tray — one Tray Set, one delivery. We deliver Across the WORLD!', $h->subtitle);
+        $this->assertSame('Golden Communion Tray — one set, one delivery. We deliver across the world.', $p->subtitle);
+        foreach ([$h, $p] as $b) {
+            $this->assertSame(['eyebrow' => 'Communion', 'theme' => 'light'], json_decode($b->styles, true));
+            $this->assertSame('/product/golden-communion-tray', $b->link_url);
+            // No price of any kind is left typed into the block.
+            $this->assertDoesNotMatchRegularExpression('/KES|\d{2},\d{3}|Holy Week/', "{$b->title} {$b->subtitle} {$b->styles}");
+        }
+        // Title, picture and button are the owner's and are untouched.
+        $this->assertSame("The Lord's Table, *complete*  Set", $h->title);
+        $this->assertSame('https://hub.example.test/storage/banners/owner-upload.webp', $h->image_url);
+        $this->assertSame('Shop Now', $h->link_text);
+
+        // The storefront reads it through the public content endpoint.
+        $slide = collect($this->getJson('/api/v1/site/content?placement=homepage')->assertOk()->json('data.home_hero'))
+            ->firstWhere('id', $hero);
+        $this->assertSame($h->subtitle, $slide['subtitle']);
+        $this->assertSame('Communion', $slide['styles']['eyebrow']);
+
+        // A second run changes nothing.
+        $before = DB::table('banners')->orderBy('id')->get(['title', 'subtitle', 'styles', 'updated_at'])->toJson();
+        $this->travel(5)->minutes();
+        $this->runMigration(self::SLIDE_MIGRATION);
+        $this->assertSame($before, DB::table('banners')->orderBy('id')->get(['title', 'subtitle', 'styles', 'updated_at'])->toJson());
+    }
+
+    public function test_the_slide_migration_leaves_every_other_block_and_every_real_price_alone(): void
+    {
+        $at = now()->subMonths(2);
+        $untouched = [
+            // Other homepage slides, including one whose text happens to hold two spaces.
+            $this->pageBlock('homepage', 'home_hero', 'Tailored for the *pulpit*', $at, [
+                'subtitle' => 'Preaching gowns and cassocks — ready in 5–7 days,  shipped across the world.',
+                'styles'   => json_encode(['eyebrow' => 'Made to Measure', 'theme' => 'slate'])]),
+            // A different, current price the owner typed on a homepage slide.
+            $this->pageBlock('homepage', 'home_promo', 'Altar wine', $at, [
+                'subtitle' => 'From KES 1,350 a bottle.', 'styles' => json_encode(['eyebrow' => 'Advent Offer'])]),
+            // The same stale words anywhere but the homepage hero and promo slots.
+            $this->pageBlock('shop', 'shop_hero', 'Shop', $at, [
+                'subtitle' => 'Ready before Holy Week. From KES 35,000.', 'styles' => json_encode(['eyebrow' => 'Holy Week Offer'])]),
+            $this->pageBlock('product:golden-communion-tray', 'product_chapter', 'Colour', $at, [
+                'subtitle' => 'From Lenten purple to Easter white.', 'styles' => json_encode(['eyebrow' => 'Liturgical Colour'])]),
+            // A homepage block with no text and no styles at all.
+            $this->pageBlock('homepage', 'home_hero', 'Bare', $at),
+        ];
+        $product = $this->makeProduct('XYULGK29K-5D98', 'golden-communion-tray', 'Golden Communion Tray');
+        DB::table('product_prices')->insert([
+            'product_id' => $product->id, 'currency_code' => 'KES', 'regular_price' => 22000,
+            'created_at' => $at, 'updated_at' => $at,
+        ]);
+        $snapshot = fn () => [
+            DB::table('banners')->whereIn('id', $untouched)->orderBy('id')->get()->toJson(),
+            DB::table('product_prices')->orderBy('id')->get()->toJson(),
+        ];
+        $before = $snapshot();
+
+        $this->runMigration(self::SLIDE_MIGRATION);
+
+        $this->assertSame($before, $snapshot());
+    }
+
+    public function test_a_stale_label_alone_or_a_stale_sentence_alone_is_still_corrected(): void
+    {
+        $labelOnly = $this->pageBlock('homepage', 'home_promo', 'Hosts', now()->subMonth(), [
+            'subtitle' => 'Fresh hosts, baked weekly.', 'styles' => json_encode(['eyebrow' => 'Holy Week Offer', 'theme' => 'navy'])]);
+        $textOnly = $this->pageBlock('homepage', 'home_hero', 'Trays', now()->subMonth(), [
+            'subtitle' => 'Stackable trays. From KES 35,000', 'styles' => json_encode(['eyebrow' => 'Our best'])]);
+
+        $this->runMigration(self::SLIDE_MIGRATION);
+
+        $a = DB::table('banners')->where('id', $labelOnly)->first();
+        $this->assertSame('Fresh hosts, baked weekly.', $a->subtitle);
+        $this->assertSame(['eyebrow' => 'Communion', 'theme' => 'navy'], json_decode($a->styles, true));
+
+        $b = DB::table('banners')->where('id', $textOnly)->first();
+        $this->assertSame('Stackable trays.', $b->subtitle);
+        $this->assertSame(['eyebrow' => 'Our best'], json_decode($b->styles, true));
+    }
 }
