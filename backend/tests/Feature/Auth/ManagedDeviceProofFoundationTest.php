@@ -137,15 +137,27 @@ class ManagedDeviceProofFoundationTest extends TestCase
             [$user, $machine, $association, $private] = $this->fixture();
             $service = app(ProofFoundation::class);
             $first = $service->issue($user, $machine, $association, 'Chrome');
-            $storedExpiry = DB::table('managed_device_challenges')->where('id', $first['challenge']['id'])->value('expires_at');
+            $stored = DB::table('managed_device_challenges')->where('id', $first['challenge']['id'])->first();
+            $storedExpiry = $stored->expires_at;
             $this->assertSame(intdiv($first['challenge']['expiresAt'], 1000), Carbon::parse($storedExpiry)->getTimestamp());
             $this->assertSame(60, Carbon::parse($storedExpiry)->getTimestamp() - Carbon::now()->getTimestamp());
+            $this->assertSame(Carbon::now()->getTimestamp(), Carbon::parse($stored->created_at)->getTimestamp());
             Carbon::setTestNow(Carbon::parse('2026-11-30 10:00:59', 'Africa/Nairobi'));
             $this->assertTrue($service->consume($user, $machine, $association, $first['challenge']['id'], $this->proof($first['challenge'], $private)));
+            $consumed = DB::table('managed_device_challenges')->where('id', $first['challenge']['id'])->first();
+            $this->assertSame(Carbon::now()->getTimestamp(), Carbon::parse($consumed->consumed_at)->getTimestamp());
+            $this->assertSame(Carbon::now()->getTimestamp(), Carbon::parse($consumed->updated_at)->getTimestamp());
             $second = $service->issue($user, $machine, $association, 'Safari');
             Carbon::setTestNow(Carbon::parse('2026-11-30 10:01:59', 'Africa/Nairobi'));
             try { $service->consume($user, $machine, $association, $second['challenge']['id'], $this->proof($second['challenge'], $private)); $this->fail('expired proof accepted'); }
             catch (RuntimeException) { $this->assertNull(DB::table('managed_device_challenges')->where('id', $second['challenge']['id'])->value('consumed_at')); }
+            $admin = $this->staffWithRoles(['super_admin']);
+            $admin->withAccessToken($admin->createAuthToken('auth_token')->accessToken);
+            app(StepUp::class)->confirmFor($admin, $admin->currentAccessToken());
+            $service->revokeMachine($admin, $machine);
+            $revoked = DB::table('managed_machines')->where('id', $machine)->first();
+            $this->assertSame(Carbon::now()->getTimestamp(), Carbon::parse($revoked->revoked_at)->getTimestamp());
+            $this->assertSame(Carbon::now()->getTimestamp(), Carbon::parse($revoked->updated_at)->getTimestamp());
         } finally {
             Carbon::setTestNow();
             date_default_timezone_set($previousTimezone);
