@@ -192,4 +192,68 @@ class VariantPriceConcurrencyTest extends TestCase
             if ($process->isRunning()) $process->stop(1);
         }
     }
+
+    public function test_new_parent_currency_insert_invalidates_a_waiting_variant_approval(): void
+    {
+        // EUR exists with a valid rate but is not yet active or priced. This
+        // exercises an inserted row, not merely a lock on an existing price.
+        DB::table('currencies')->updateOrInsert(['code' => 'EUR'], ['name' => 'EUR', 'symbol' => 'EUR',
+            'exchange_rate' => .009, 'reporting_rate_to_kes' => 110, 'is_base' => false,
+            'is_active' => false, 'priced_from' => null]);
+        CurrencyPricing::forget(); ReportingCurrency::forget();
+        $proposal = app(ProposalService::class)->propose('variant_price_override', $this->variant->id,
+            ['mode' => 'custom', 'kes_price' => 13000], $this->admin);
+        $this->assertSame(ChangeProposal::PENDING, $proposal->status);
+        $request = ApprovalRequest::where('event', $proposal->event)->where('approvable_id', $proposal->id)->latest('version')->firstOrFail();
+        DB::beginTransaction();
+        DB::table('products')->where('id', $this->product->id)->lockForUpdate()->first();
+        [$process, $tag] = $this->worker('approve', $request->id, $this->finance->id);
+        try {
+            $this->awaitProductLock($process, $tag);
+            ProductPrice::create(['product_id' => $this->product->id, 'currency_code' => 'EUR', 'regular_price' => 90]);
+            DB::commit();
+            $result = $this->workerResult($process);
+            $this->assertSame('refused', $result['outcome'], json_encode($result));
+            $this->assertSame(409, $result['status']);
+            $this->assertSame('VARIANT_PRICE_STALE', $result['body']['code']);
+            $this->assertSame('inherit', $this->variant->fresh()->price_override_mode);
+            foreach ([$this->variant, $this->sibling] as $variant) {
+                $this->assertEqualsCanonicalizing(['KES' => 10000.0, 'USD' => 100.0], $this->prices($variant));
+                $this->assertEquals(90, (float) ProductPrice::where('product_variant_id', $variant->id)->where('currency_code', 'EUR')->value('regular_price'));
+            }
+            $this->assertSame(ApprovalRequest::PENDING, $request->fresh()->status);
+            $this->assertSame(0, ApprovalSignature::where('approval_request_id', $request->id)->count());
+        } finally {
+            if (DB::transactionLevel() > 0) DB::rollBack(0);
+            if ($process->isRunning()) $process->stop(1);
+        }
+    }
+
+    public function test_custom_override_committed_before_new_parent_currency_stays_custom(): void
+    {
+        DB::table('currencies')->updateOrInsert(['code' => 'EUR'], ['name' => 'EUR', 'symbol' => 'EUR',
+            'exchange_rate' => .009, 'reporting_rate_to_kes' => 110, 'is_base' => false,
+            'is_active' => false, 'priced_from' => null]);
+        CurrencyPricing::forget(); ReportingCurrency::forget();
+        DB::beginTransaction();
+        DB::table('products')->where('id', $this->product->id)->lockForUpdate()->first();
+        [$process, $tag] = $this->worker('insert-parent-eur', $this->product->id, $this->owner->id, 90);
+        try {
+            $this->awaitProductLock($process, $tag);
+            $decision = app(ProposalService::class)->propose('variant_price_override', $this->variant->id,
+                ['mode' => 'custom', 'kes_price' => 10500], $this->owner);
+            $this->assertSame(ChangeProposal::APPLIED, $decision->status);
+            DB::commit();
+            $result = $this->workerResult($process);
+            $this->assertSame('ok', $result['outcome'], json_encode($result));
+            $this->assertSame('custom', $this->variant->fresh()->price_override_mode);
+            $this->assertEqualsCanonicalizing(['KES' => 10500.0, 'USD' => 105.0], $this->prices($this->variant));
+            $this->assertNull(ProductPrice::where('product_variant_id', $this->variant->id)->where('currency_code', 'EUR')->first());
+            $this->assertEquals(94.5, CurrencyPricing::catalogue($this->product->id, $this->variant->id, 'EUR')['regular_price']);
+            $this->assertEquals(90, (float) ProductPrice::where('product_variant_id', $this->sibling->id)->where('currency_code', 'EUR')->value('regular_price'));
+        } finally {
+            if (DB::transactionLevel() > 0) DB::rollBack(0);
+            if ($process->isRunning()) $process->stop(1);
+        }
+    }
 }

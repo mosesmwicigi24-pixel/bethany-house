@@ -8,6 +8,7 @@ $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 
 use App\Models\ApprovalRequest;
 use App\Models\ApprovalSignature;
+use App\Models\ProductPrice;
 use App\Models\User;
 use App\Services\Approvals\ApprovalEngine;
 use App\Services\Approvals\ProposalService;
@@ -29,6 +30,9 @@ try {
         $result = app(ApprovalEngine::class)->sign($request, $user, ApprovalSignature::APPROVED,
             null, (int) $request->approvable_id, (int) $request->version);
         $outcome = ['outcome' => 'ok', 'status' => $result->status];
+    } elseif ($operation === 'insert-parent-eur') {
+        $row = ProductPrice::create(['product_id' => (int) $subject, 'currency_code' => 'EUR', 'regular_price' => (float) $value]);
+        $outcome = ['outcome' => 'ok', 'id' => $row->id];
     } else {
         throw new RuntimeException('Unknown concurrency worker operation.');
     }
