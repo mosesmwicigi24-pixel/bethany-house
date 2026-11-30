@@ -13,21 +13,22 @@ import UIKit
 /// lets the app use passkeys registered in the console and vice versa.
 @MainActor
 public final class PasskeyStepUp: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
-    private let client: APIClient
+    private let session: SessionStore
     private var continuation: CheckedContinuation<ASAuthorizationPlatformPublicKeyCredentialAssertion, Error>?
 
-    public init(client: APIClient) {
-        self.client = client
+    public init(session: SessionStore) {
+        self.session = session
     }
 
     public func perform() async throws {
-        let options = try await client.post("/v1/admin/auth/step-up/passkey/options")
+        guard let context = session.captureSession() else { throw APIError(status: 0, message: "Session changed") }
+        let options = try await session.sendCredentialRequest(.init(.post, "/v1/admin/auth/step-up/passkey/options", body: .json(.object([:]))), context: context)
         guard let json = options.json,
               let challengeB64 = json["challenge"]?.string ?? json["publicKey"]?["challenge"]?.string,
               let challenge = Data(base64URL: challengeB64) else {
             throw APIError(status: 0, message: "The server did not send a passkey challenge.")
         }
-        let rpId = json["rpId"]?.string ?? json["publicKey"]?["rpId"]?.string ?? client.baseURL.host ?? "hub.bethanyhouse.co.ke"
+        let rpId = json["rpId"]?.string ?? json["publicKey"]?["rpId"]?.string ?? session.client.baseURL.host ?? "hub.bethanyhouse.co.ke"
         let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: rpId)
         let request = provider.createCredentialAssertionRequest(challenge: challenge)
         let allowed = (json["allowCredentials"]?.array ?? json["publicKey"]?["allowCredentials"]?.array ?? []).compactMap { c -> ASAuthorizationPlatformPublicKeyCredentialDescriptor? in
@@ -55,7 +56,9 @@ public final class PasskeyStepUp: NSObject, ASAuthorizationControllerDelegate, A
                 "userHandle": .string(assertion.userID.base64URL),
             ]),
         ])
-        _ = try await client.post("/v1/admin/auth/step-up/passkey", json: body)
+        try await session.sendCredentialRequest(.init(.post, "/v1/admin/auth/step-up/passkey", body: .json(body)), context: context)
+        guard session.isCurrent(context) else { throw APIError(status: 0, message: "Session changed") }
+        session.stepUpSucceeded()
     }
 
     public func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {

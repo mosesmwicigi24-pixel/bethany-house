@@ -148,8 +148,7 @@ struct StepUpDialog: View {
         defer { busy = false }
         error = nil
         do {
-            try await PasskeyStepUp(client: session.client).perform()
-            session.stepUpSucceeded()
+            try await PasskeyStepUp(session: session).perform()
         } catch {
             self.error = (error as? APIError)?.message ?? "Passkey didn't work here. Try another way."
             if let fb = challenge.fallback { method = fb }

@@ -16,6 +16,7 @@ class PushRegistration(private val client: ApiClient, private val device: Device
     private val _token = MutableStateFlow(store.get(ACCOUNT))
     val token: StateFlow<String?> = _token.asStateFlow()
     @Volatile private var registeredToken: String? = null
+    @Volatile private var registeredAccount: Int? = null
     @Volatile var lastError: ApiError? = null
         private set
 
@@ -26,20 +27,27 @@ class PushRegistration(private val client: ApiClient, private val device: Device
 
     suspend fun register(session: SessionStore) {
         val t = _token.value ?: return
-        if (session.current.state != SessionStore.State.SignedIn || t == registeredToken) return
+        val binding = session.captureBinding() ?: return
+        if (t == registeredToken && binding.accountId == registeredAccount) return
         try {
-            client.post("/v1/admin/push/subscribe-device", jsonOf("platform" to "android", "token" to t, "model" to device.model))
-            registeredToken = t
-            lastError = null
+            if (session.postIfCurrent(binding, "/v1/admin/push/subscribe-device", jsonOf("platform" to "android", "token" to t, "model" to device.model))) {
+                registeredToken = t
+                registeredAccount = binding.accountId
+                lastError = null
+            }
         } catch (e: ApiError) {
-            lastError = e
+            if (session.isCurrentBinding(binding)) lastError = e
         }
     }
 
-    suspend fun unregister(session: SessionStore) {
+    suspend fun unregister(session: SessionStore, binding: SessionStore.SessionBinding) {
         val t = registeredToken ?: _token.value ?: return
-        runCatching { client.post("/v1/admin/push/unsubscribe-device", jsonOf("token" to t)) }
-        registeredToken = null
+        try {
+            if (session.postIfCurrent(binding, "/v1/admin/push/unsubscribe-device", jsonOf("token" to t))) {
+                registeredToken = null
+                registeredAccount = null
+            }
+        } catch (_: ApiError) { /* best effort: sign-out still proceeds */ }
     }
 
     companion object { private const val ACCOUNT = "bh_fcm_token" }

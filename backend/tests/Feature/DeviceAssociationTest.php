@@ -127,6 +127,39 @@ class DeviceAssociationTest extends TestCase
         $this->assertDatabaseMissing('activity_log', ['event' => 'device_named', 'description' => 'Device named "First renamed" (was "Second private name")']);
     }
 
+    public function test_completed_sign_in_audit_records_the_account_scoped_device_and_time(): void
+    {
+        Notification::fake();
+        $owner = $this->staffWithRoles(['admin']);
+        $other = $this->staffWithRoles(['admin']);
+        $first = $this->login($owner, self::DEVICE_A)->assertOk();
+        $id = $first->json('user.current_device.id');
+        $this->withBearer($first->json('token'), 'PUT', "/api/v1/admin/profile/devices/{$id}/association", ['decision' => 'accept', 'name' => 'Private office laptop'])->assertOk();
+        $this->login($owner, self::DEVICE_A)->assertOk();
+        $row = DB::table('activity_log')->where('subject_id', $owner->id)->where('event', 'admin_login')->latest('id')->first();
+        $this->assertNotNull($row);
+        $details = json_decode($row->properties, true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame($id, $details['device_id']);
+        $this->assertSame('Private office laptop', $details['device_name']);
+        $this->assertSame('Private office laptop (Mac · Chrome)', $details['device_label']);
+        $this->assertSame('accepted', $details['device_association_status']);
+        $this->assertNotEmpty($details['signed_in_at']);
+        $this->assertNotEmpty($row->created_at);
+        $this->assertStringContainsString('Private office laptop', $row->description);
+        $this->assertStringNotContainsString(self::DEVICE_A, $row->properties);
+        $this->assertArrayNotHasKey('latitude', $details);
+        $this->assertArrayNotHasKey('longitude', $details);
+
+        // A different account using the same shared machine must not inherit
+        // or leak the owner's personal label into its audit description.
+        $this->login($other, self::DEVICE_A)->assertOk();
+        $otherRow = DB::table('activity_log')->where('subject_id', $other->id)->where('event', 'admin_login')->latest('id')->first();
+        $otherDetails = json_decode($otherRow->properties, true, flags: JSON_THROW_ON_ERROR);
+        $this->assertNull($otherDetails['device_name']);
+        $this->assertSame('pending', $otherDetails['device_association_status']);
+        $this->assertStringNotContainsString('Private office laptop', $otherRow->description . $otherRow->properties);
+    }
+
     public function test_same_network_device_histories_do_not_collide_and_removing_last_still_alerts(): void
     {
         Notification::fake();
@@ -239,6 +272,10 @@ class DeviceAssociationTest extends TestCase
         $this->withServerVariables(['REMOTE_ADDR' => '41.90.10.5'])->withHeaders(['User-Agent' => self::AGENT, 'X-Device-Id' => self::DEVICE_B])
             ->postJson('/api/v1/admin/auth/2fa/verify', ['user_id' => $user->id, 'challenge' => $next['challenge'], 'code' => $google->getCurrentOtp($secret)])->assertOk();
         Notification::assertSentTo($admin, NewDeviceSignInNotification::class);
+        $audit = DB::table('activity_log')->where('subject_id', $user->id)->where('event', 'admin_login_2fa')->latest('id')->first();
+        $auditDetails = json_decode($audit->properties, true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame((int) DB::table('devices')->where('key_hash', hash('sha256', self::DEVICE_B))->value('id'), $auditDetails['device_id']);
+        $this->assertNotEmpty($auditDetails['signed_in_at']);
     }
 
     public function test_location_view_requires_current_super_admin_role(): void

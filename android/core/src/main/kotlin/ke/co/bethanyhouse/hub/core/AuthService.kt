@@ -15,26 +15,26 @@ class AuthService(val client: ApiClient) {
     }
 
     suspend fun login(email: String, password: String, remember: Boolean): LoginOutcome =
-        outcome(client.post("/v1/admin/auth/login", jsonOf("email" to email, "password" to password, "remember_me" to remember)).json)
+        outcome(client.sendAnonymous(ApiClient.Request(ApiClient.Method.POST, "/v1/admin/auth/login", body = ApiClient.Body.Json(jsonOf("email" to email, "password" to password, "remember_me" to remember)))).json)
 
     /** Second step: a TOTP code, or a recovery code (each works once). */
     suspend fun verifyTwoFactor(userId: Int, challenge: String, code: String?, recoveryCode: String?): LoginOutcome =
-        outcome(client.post("/v1/admin/auth/2fa/verify", jsonOf(
+        outcome(client.sendAnonymous(ApiClient.Request(ApiClient.Method.POST, "/v1/admin/auth/2fa/verify", body = ApiClient.Body.Json(jsonOf(
             "user_id" to userId, "challenge" to challenge,
             "code" to (code ?: Omit), "recovery_code" to (recoveryCode ?: Omit),
-        )).json)
+        )))).json)
 
     data class TwoFactorSetup(val secret: String, val otpauthUrl: String?, val raw: JsonElement?)
 
     suspend fun beginTwoFactorSetup(userId: Int, setupToken: String): TwoFactorSetup {
-        val j = client.post("/v1/admin/auth/2fa/setup", jsonOf("user_id" to userId, "setup_token" to setupToken)).json
+        val j = client.sendAnonymous(ApiClient.Request(ApiClient.Method.POST, "/v1/admin/auth/2fa/setup", body = ApiClient.Body.Json(jsonOf("user_id" to userId, "setup_token" to setupToken)))).json
         return TwoFactorSetup(j["secret"].str ?: "", j["otpauth_url"].str ?: j["qr_url"].str, j)
     }
 
     data class TwoFactorSetupResult(val outcome: LoginOutcome, val recoveryCodes: List<String>)
 
     suspend fun confirmTwoFactorSetup(userId: Int, setupToken: String, code: String): TwoFactorSetupResult {
-        val j = client.post("/v1/admin/auth/2fa/setup/confirm", jsonOf("user_id" to userId, "setup_token" to setupToken, "code" to code)).json
+        val j = client.sendAnonymous(ApiClient.Request(ApiClient.Method.POST, "/v1/admin/auth/2fa/setup/confirm", body = ApiClient.Body.Json(jsonOf("user_id" to userId, "setup_token" to setupToken, "code" to code)))).json
         return TwoFactorSetupResult(outcome(j), j["recovery_codes"].records.mapNotNull { it.str })
     }
 
@@ -43,13 +43,28 @@ class AuthService(val client: ApiClient) {
         return meFrom(j, j["user"] ?: throw ApiError(0, "Unexpected /me response"))
     }
 
+    internal suspend fun mePinned(token: String, background: Boolean): Me {
+        val j = client.sendPinned(ApiClient.Request(ApiClient.Method.GET, "/v1/admin/auth/me", background = background), token).json
+        return meFrom(j, j["user"] ?: throw ApiError(0, "Unexpected /me response"))
+    }
+
     suspend fun logout() { client.post("/v1/admin/auth/logout") }
+    internal suspend fun logoutPinned(token: String) { client.sendPinned(ApiClient.Request(ApiClient.Method.POST, "/v1/admin/auth/logout", body = ApiClient.Body.Json(jsonOf())), token) }
 
     data class Renewal(val token: String, val expiresAt: Instant, val sessionStartedAt: Instant?, val policy: SessionPolicy?)
 
     /** `POST /admin/auth/renew` — a replacement token for the same session; 409 = not renewable. */
     suspend fun renew(): Renewal {
         val j = client.post("/v1/admin/auth/renew").json
+        return renewalFrom(j)
+    }
+
+    internal suspend fun renewPinned(token: String): Renewal {
+        val j = client.sendPinned(ApiClient.Request(ApiClient.Method.POST, "/v1/admin/auth/renew", body = ApiClient.Body.Json(jsonOf())), token).json
+        return renewalFrom(j)
+    }
+
+    private fun renewalFrom(j: JsonElement?): Renewal {
         return Renewal(
             token = j["token"].str ?: throw ApiError(0, "Unexpected renew response"),
             expiresAt = j["expires_at"].date ?: throw ApiError(0, "Unexpected renew response"),
@@ -59,13 +74,17 @@ class AuthService(val client: ApiClient) {
     }
 
     suspend fun unlockWithPin(pin: String) { client.post("/v1/admin/auth/pin/unlock", jsonOf("pin" to pin)) }
+    internal suspend fun unlockPinned(token: String, pin: String) { client.sendPinned(ApiClient.Request(ApiClient.Method.POST, "/v1/admin/auth/pin/unlock", body = ApiClient.Body.Json(jsonOf("pin" to pin))), token) }
 
     suspend fun stepUp(password: String?, code: String?) {
         client.post("/v1/admin/auth/step-up", jsonOf("password" to (password ?: Omit), "code" to (code ?: Omit)))
     }
+    internal suspend fun stepUpPinned(token: String, password: String?, code: String?) {
+        client.sendPinned(ApiClient.Request(ApiClient.Method.POST, "/v1/admin/auth/step-up", body = ApiClient.Body.Json(jsonOf("password" to (password ?: Omit), "code" to (code ?: Omit)))), token)
+    }
 
     suspend fun forgotPassword(email: String): String =
-        client.post("/v1/admin/auth/forgot-password", jsonOf("email" to email)).json["message"].str
+        client.sendAnonymous(ApiClient.Request(ApiClient.Method.POST, "/v1/admin/auth/forgot-password", body = ApiClient.Body.Json(jsonOf("email" to email)))).json["message"].str
             ?: "If that address exists, a reset link is on its way."
 
     companion object {

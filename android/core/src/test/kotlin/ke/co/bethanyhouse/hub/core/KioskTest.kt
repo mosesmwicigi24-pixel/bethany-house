@@ -2,6 +2,9 @@ package ke.co.bethanyhouse.hub.core
 
 import android.content.SharedPreferences
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.Dispatchers
+import java.util.concurrent.TimeUnit
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import kotlin.test.AfterTest
@@ -99,6 +102,27 @@ class KioskTest {
         assertEquals("DELETE", server.takeRequest().method)
         assertFalse(kiosk.isKiosk)
         assertNull(kiosk.ended.value, "leaving on purpose shows no warning")
+    }
+
+    @Test fun delayedOldLeaveCannotClearNewKiosk() = runBlocking {
+        kiosk.enter("old")
+        server.enqueue(MockResponse().setResponseCode(200).setBody("{}").setBodyDelay(400, TimeUnit.MILLISECONDS))
+        val leaving = async(Dispatchers.IO) { api.leave() }
+        assertEquals("Bearer old", server.takeRequest(3, TimeUnit.SECONDS)?.getHeader("Authorization"))
+        kiosk.enter("new"); leaving.await()
+        assertEquals("new", kiosk.token.value)
+    }
+
+    @Test fun delayedOldPunch401CannotClearNewKioskOrUseItsToken() = runBlocking {
+        kiosk.enter("old")
+        server.enqueue(MockResponse().setResponseCode(401).setBody("{}").setBodyDelay(400, TimeUnit.MILLISECONDS))
+        val punch = async(Dispatchers.IO) { runCatching { api.punch(7, "4821", true, null) } }
+        val request = server.takeRequest(3, TimeUnit.SECONDS)!!
+        assertEquals("Bearer old", request.getHeader("Authorization"))
+        assertEquals("4821", HubJson.parse(request.body.readUtf8())["pin"].str)
+        kiosk.enter("new"); assertTrue(punch.await().isFailure)
+        assertEquals("new", kiosk.token.value)
+        assertNull(kiosk.ended.value)
     }
 
     @Test fun theTokenSurvivesARestart() {

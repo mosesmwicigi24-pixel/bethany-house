@@ -42,8 +42,9 @@ struct SignInDevicePrompts: View {
         }
         }
         .task(id: eventId) {
-            guard let eventId else { return }
-            await shareLocation(eventId)
+            guard let eventId, let account = session.me?.id,
+                  let context = session.captureSession(expectedAccountID: account) else { return }
+            await shareLocation(eventId, context: context)
         }
     }
 
@@ -56,37 +57,53 @@ struct SignInDevicePrompts: View {
         }
     }
 
-    private func shareLocation(_ event: String) async {
+    private func shareLocation(_ event: String, context: SessionContext) async {
+        guard session.isCurrent(context), session.me?.raw["_location_capture"]?["event_id"]?.string == event else { return }
         busy = true; error = nil
+        let permissionAskedKey = "bh.signInLocationPermissionAsked"
+        if location.authorization == .notDetermined {
+            if !SignInLocationPermissionPolicy.shouldRequest(authorizationUndetermined: true, requestedPreviously: UserDefaults.standard.bool(forKey: permissionAskedKey)) {
+                busy = false
+                await submitLocation(event, context: context, body: ["status": .string("unavailable")])
+                return
+            }
+            UserDefaults.standard.set(true, forKey: permissionAskedKey)
+        }
         let fix = await location.currentFix(timeout: .seconds(12))
+        guard session.isCurrent(context), session.me?.raw["_location_capture"]?["event_id"]?.string == event else { busy = false; return }
         var body: [String: JSONValue] = ["status": .string(location.isDenied ? "denied" : "unavailable")]
         if let fix {
             body = ["status": .string("granted"), "latitude": .number(fix.latitude), "longitude": .number(fix.longitude),
                     "accuracy_m": .number(fix.accuracy), "captured_at": .string(HubDates.iso8601.string(from: fix.timestamp))]
         }
         busy = false
-        await submitLocation(event, body: body)
+        await submitLocation(event, context: context, body: body)
     }
 
-    private func submitLocation(_ event: String, body: [String: JSONValue]) async {
+    private func submitLocation(_ event: String, context: SessionContext, body: [String: JSONValue]) async {
+        guard session.isCurrent(context), session.me?.raw["_location_capture"]?["event_id"]?.string == event else { return }
         busy = true; error = nil
         do {
-            _ = try await session.client.put("/v1/admin/profile/sign-in-location/\(event)", json: .object(body))
+            let request = APIClient.Request(.put, "/v1/admin/profile/sign-in-location/\(event)", body: .json(.object(body)))
+            guard try await session.sendIfCurrent(context, request: request) != nil else { busy = false; return }
             suppressedEvent = event
             await session.refreshMe()
-        } catch { suppressedEvent = event; self.error = "Could not record the location. You can continue." }
+        } catch { if session.isCurrent(context) { suppressedEvent = event; self.error = "Could not record the location. You can continue." } }
         busy = false
     }
 
     private func associate(_ id: Int, account: Int, accept: Bool) async {
+        guard let context = session.captureSession(expectedAccountID: account),
+              session.me?.currentDevice?["id"]?.int == id else { return }
         busy = true; error = nil
         var body: [String: JSONValue] = ["decision": .string(accept ? "accept" : "decline")]
         if accept { body["name"] = .string(String((name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? suggestedName : name.trimmingCharacters(in: .whitespacesAndNewlines)).prefix(60))) }
         do {
-            _ = try await session.client.put("/v1/admin/profile/devices/\(id)/association", json: .object(body))
+            let request = APIClient.Request(.put, "/v1/admin/profile/devices/\(id)/association", body: .json(.object(body)))
+            guard try await session.sendIfCurrent(context, request: request) != nil else { busy = false; return }
             suppressedDevice = "\(account):\(id)"
             await session.refreshMe()
-        } catch { self.error = "Could not save this choice. Please try again." }
+        } catch { if session.isCurrent(context) { self.error = "Could not save this choice. Please try again." } }
         busy = false
     }
 }

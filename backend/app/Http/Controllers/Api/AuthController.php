@@ -668,7 +668,20 @@ class AuthController extends Controller
         }
 
         // Phase 3 - audit log
-        try { ActivityLogService::auth($event, $user); } catch (\Exception) {}
+        $device = null;
+        try {
+            $deviceId = $request->attributes->get('device_id');
+            $device = $deviceId ? app(\App\Services\Auth\Devices::class)->presentById((int) $deviceId, $user) : null;
+        } catch (\Throwable $e) {
+            // Still record the sign-in when the optional device lookup fails.
+            report($e);
+        }
+        try {
+            ActivityLogService::auth($event, $user, $device ?? ['id' => null, 'name' => null, 'label' => 'Unknown device', 'association_status' => 'unknown']);
+        } catch (\Throwable $e) {
+            // Preserve the existing non-blocking sign-in behavior, but surface audit failures.
+            report($e);
+        }
 
         return response()->json(array_merge([
             'message' => 'Login successful',

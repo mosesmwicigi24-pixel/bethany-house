@@ -20,6 +20,7 @@ public final class KioskStore {
     public static let endedOnHub = "This tablet is no longer a clock-in kiosk: it was removed on the Hub or reached its time limit. A manager can set it up again from People › Attendance › Kiosks."
 
     public private(set) var token: String?
+    fileprivate var sessionGeneration = UUID()
     /// Why the tablet last stopped being a kiosk, shown once on the sign-in screen.
     public private(set) var ended: String?
     private let keychain: Keychain
@@ -32,6 +33,7 @@ public final class KioskStore {
     public var isKiosk: Bool { token != nil }
 
     public func enter(_ token: String) {
+        sessionGeneration = UUID()
         try? keychain.set(token, for: Self.account)
         self.token = token
         ended = nil
@@ -39,6 +41,7 @@ public final class KioskStore {
 
     /// Forgets the token; `reason` is shown to whoever picks up the tablet next.
     public func clear(reason: String? = nil) {
+        sessionGeneration = UUID()
         keychain.remove(Self.account)
         token = nil
         ended = reason
@@ -96,9 +99,9 @@ public final class KioskAPI: SessionAuth, @unchecked Sendable {
     public let client: APIClient
 
     @MainActor
-    public init(baseURL: URL, store: KioskStore, device: DeviceIdentity = .current()) {
+    public init(baseURL: URL, store: KioskStore, device: DeviceIdentity = .current(), configuration: URLSessionConfiguration = .default) {
         self.store = store
-        self.client = APIClient(baseURL: baseURL, device: device)
+        self.client = APIClient(baseURL: baseURL, device: device, configuration: configuration)
     }
 
     /// The client is an actor, so attaching is async; doing it before every call
@@ -106,6 +109,18 @@ public final class KioskAPI: SessionAuth, @unchecked Sendable {
     private func ready() async { await client.attach(auth: self) }
 
     public func bearerToken() async -> String? { await MainActor.run { store.token } }
+    public func requestContext() async -> SessionContext? {
+        await MainActor.run { guard let token = store.token else { return nil }; return SessionContext(accountID: nil, token: token, generation: store.sessionGeneration) }
+    }
+    public func isRequestContextCurrent(_ context: SessionContext) async -> Bool {
+        await MainActor.run { store.token == context.token && store.sessionGeneration == context.generation }
+    }
+    public func expireIfCurrent(_ context: SessionContext) async {
+        await MainActor.run { if store.token == context.token && store.sessionGeneration == context.generation { store.clear(reason: KioskStore.endedOnHub) } }
+    }
+    public func awaitPinUnlock(for context: SessionContext) async -> Bool { false }
+    public func awaitStepUp(_ challenge: StepUpChallenge, for context: SessionContext) async -> Bool { false }
+    public func downloadHeld(_ payload: JSONValue?, for context: SessionContext) async {}
     public func sessionExpired() async { await MainActor.run { store.clear(reason: KioskStore.endedOnHub) } }
     public func awaitPinUnlock() async -> Bool { false }
     public func awaitStepUp(_ challenge: StepUpChallenge) async -> Bool { false }
@@ -134,7 +149,13 @@ public final class KioskAPI: SessionAuth, @unchecked Sendable {
     /// `DELETE /kiosk/token`: the tablet leaves kiosk mode and its token dies on the Hub.
     public func leave() async {
         await ready()
-        _ = try? await client.delete("\(Self.base)/token")
-        await MainActor.run { store.clear(reason: nil) }
+        guard let context = await requestContext() else { return }
+        await leave(context: context)
+    }
+
+    func leave(context: SessionContext) async {
+        guard await isRequestContextCurrent(context) else { return }
+        _ = try? await client.sendBound(.init(.delete, "\(Self.base)/token"), token: context.token)
+        await MainActor.run { if store.token == context.token && store.sessionGeneration == context.generation { store.clear(reason: nil) } }
     }
 }
