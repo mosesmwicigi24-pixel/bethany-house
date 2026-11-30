@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { get, post } from "@/api/client";
+import { get, post, publicRequest } from "@/api/client";
 import {
     quotationApi,
     type Quotation,
@@ -379,7 +379,7 @@ function QuotationBuilder({ editing, revise, onClose, onSaved }: { editing: Quot
     // to the current/KES only if the fetch fails.
     const { data: currencyData } = useQuery({
         queryKey: ["public-currencies"],
-        queryFn: () => get<{ data: CurrencyOption[] }>("/v1/settings/currencies"),
+        queryFn: () => get<{ data: CurrencyOption[] }>("/v1/settings/currencies", publicRequest()),
         staleTime: 5 * 60 * 1000,
     });
     const fetched = currencyData?.data ?? [];

@@ -292,3 +292,17 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
         });
     },
 }));
+
+// localStorage is shared between tabs. A different tab can replace or remove
+// its bearer without this tab receiving a synchronous notification. The API
+// client rejects the mismatch immediately; this listener also removes stale UI
+// and prompt state without touching the other tab's token or offline work.
+if (typeof window !== "undefined") {
+    window.addEventListener("storage", (event: StorageEvent) => {
+        if (!tokenStorage.isSharedTokenKey(event.key) || tokenStorage.ownsSharedSession()) return;
+        window.dispatchEvent(new CustomEvent("auth:session-changing"));
+        tokenStorage.invalidateLocalSession();
+        useAuthStore.getState().clearAuth();
+        window.dispatchEvent(new CustomEvent("auth:external-session-changed"));
+    });
+}

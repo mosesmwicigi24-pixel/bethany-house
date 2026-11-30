@@ -9,16 +9,24 @@ import { tokenStorage } from "@/api/client";
 declare global {
     interface Window {
         Pusher: typeof Pusher;
-        Echo: Echo<any>;
+        Echo: Echo<"reverb">;
     }
 }
 
-let echoInstance: Echo<any> | null = null;
+let echoInstance: Echo<"reverb"> | null = null;
+let echoToken: string | null = null;
 
-export function getEcho(): Echo<any> {
-    // Always create a fresh instance so the auth header uses the current token.
-    // Echo is initialised lazily - called only after the user is authenticated -
-    // but we still rebuild it each time getEcho() is called to pick up token changes.
+// Disconnect the previous account's socket when this tab adopts a new
+// session, signs out, or sees another tab replace the shared bearer.
+if (typeof window !== "undefined") window.addEventListener("auth:session-changing", disconnectEcho);
+
+export function getEcho(): Echo<"reverb"> {
+    const token = tokenStorage.get();
+    if (!token) {
+        disconnectEcho();
+        throw new Error("Your session changed. Please sign in again.");
+    }
+    if (echoInstance && echoToken !== token) disconnectEcho();
     if (echoInstance) return echoInstance;
 
     window.Pusher = Pusher;
@@ -47,12 +55,13 @@ export function getEcho(): Echo<any> {
         authEndpoint: `${laravelBase}/broadcasting/auth`,
         auth: {
             headers: {
-                Authorization: `Bearer ${tokenStorage.get()}`,
+                Authorization: `Bearer ${token}`,
                 Accept:        "application/json",
             },
         },
     });
 
+    echoToken = token;
     return echoInstance;
 }
 
@@ -63,6 +72,21 @@ export function getEcho(): Echo<any> {
 export function disconnectEcho(): void {
     echoInstance?.disconnect();
     echoInstance = null;
+    echoToken = null;
+}
+
+/** Leave only the captured connection; never create or alter a newer session's socket. */
+export function leaveEchoChannels(connection: Echo<"reverb"> | null, names: string[]): void {
+    if (!connection) return;
+    for (const name of names) {
+        try { connection.leave(name); } catch { /* already disconnected */ }
+    }
+}
+
+// Events already queued by the browser must not reach a replacement account.
+function currentCallback<T extends unknown[]>(callback: (...args: T) => void): (...args: T) => void {
+    const token = tokenStorage.get();
+    return (...args) => { if (token && tokenStorage.get() === token) callback(...args); };
 }
 
 /** Subscribe to the current user's private channel for real-time bell updates. */
@@ -72,7 +96,7 @@ export function subscribeToUserChannel(
 ) {
     return getEcho()
         .private(`user.${userId}`)
-        .listen(".notification.pushed", onNotification);
+        .listen(".notification.pushed", currentCallback(onNotification));
 }
 
 /**
@@ -85,7 +109,7 @@ export function subscribeToAttention(
 ) {
     return getEcho()
         .private(`user.${userId}`)
-        .listen(".attention.changed", onChange);
+        .listen(".attention.changed", currentCallback(onChange));
 }
 
 /**
@@ -93,10 +117,11 @@ export function subscribeToAttention(
  * connection or the laptop waking — so state missed while offline is fetched.
  */
 export function onEchoConnected(onConnected: () => void): () => void {
-    const conn = (getEcho() as any)?.connector?.pusher?.connection;
+    const conn = getEcho().connector?.pusher?.connection;
     if (!conn?.bind) return () => {};
-    conn.bind("connected", onConnected);
-    return () => conn.unbind?.("connected", onConnected);
+    const guarded = currentCallback(onConnected);
+    conn.bind("connected", guarded);
+    return () => conn.unbind?.("connected", guarded);
 }
 
 /** Subscribe to a comment thread for real-time comment updates. */
@@ -107,7 +132,7 @@ export function subscribeToThread(
 ) {
     return getEcho()
         .private(`thread.${model}.${id}`)
-        .listen(".comment.posted", onComment);
+        .listen(".comment.posted", currentCallback(onComment));
 }
 
 /** Subscribe to a messaging channel (Phase 3). */
@@ -117,7 +142,7 @@ export function subscribeToChannel(
 ) {
     return getEcho()
         .private(`channel.${channelId}`)
-        .listen(".message.sent", onMessage);
+        .listen(".message.sent", currentCallback(onMessage));
 }
 
 /**
@@ -136,7 +161,7 @@ export function subscribeToReaction(
 ) {
     return getEcho()
         .private(`channel.${channelId}`)
-        .listen(".reaction.updated", onReaction as (data: Record<string, unknown>) => void);
+        .listen(".reaction.updated", currentCallback(onReaction) as (data: Record<string, unknown>) => void);
 }
 
 /**
@@ -153,7 +178,7 @@ export function subscribeToRead(
 ) {
     return getEcho()
         .private(`channel.${channelId}`)
-        .listen(".read.updated", onRead as (data: Record<string, unknown>) => void);
+        .listen(".read.updated", currentCallback(onRead) as (data: Record<string, unknown>) => void);
 }
 
 /** Join a presence channel for typing indicators and online status. */
@@ -168,12 +193,12 @@ export function joinPresenceChannel(
 ) {
     const channel = getEcho()
         .join(`presence.channel.${channelId}`)
-        .here(callbacks.onHere)
-        .joining(callbacks.onJoining)
-        .leaving(callbacks.onLeaving);
+        .here(currentCallback(callbacks.onHere))
+        .joining(currentCallback(callbacks.onJoining))
+        .leaving(currentCallback(callbacks.onLeaving));
 
     if (callbacks.onTyping) {
-        channel.listenForWhisper("typing", callbacks.onTyping);
+        channel.listenForWhisper("typing", currentCallback(callbacks.onTyping));
     }
 
     return channel;

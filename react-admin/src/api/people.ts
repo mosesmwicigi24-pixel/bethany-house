@@ -1,4 +1,4 @@
-import { get, post, put, del } from "./client";
+import { get, post, put, del, publicRequest } from "./client";
 import { fetchSignedFile } from "@/api/signedFiles";
 import type { PaginatedResponse } from "@/types";
 
@@ -166,7 +166,7 @@ export const peopleApi = {
         return { url: URL.createObjectURL(file.blob), mimeType: file.contentType };
     },
 
-    dialCountries: () => get<{ data: DialCountry[] }>("/v1/countries"),
+    dialCountries: () => get<{ data: DialCountry[] }>("/v1/countries", publicRequest()),
 
     // ── Public holidays ──
     holidays: (year: number) => get<{ data: Holiday[]; year: number }>("/v1/admin/holidays", { params: { year: String(year) } }),

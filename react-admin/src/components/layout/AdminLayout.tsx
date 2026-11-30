@@ -7,7 +7,7 @@ import { BottomTabBar } from './BottomTabBar'
 import { PWAInstallBanner } from '@/components/pwa/PWAInstallBanner'
 import { CommandPalette } from '@/components/ui/CommandPalette'
 import { useAuthStore } from '@/store/auth.store'
-import { subscribeToUserChannel, subscribeToAttention, onEchoConnected, getEcho } from '@/lib/echo'
+import { subscribeToUserChannel, subscribeToAttention, onEchoConnected, getEcho, leaveEchoChannels } from '@/lib/echo'
 import MessageNotices from '@/components/comms/MessageNotices'
 import { MessagePopoutHost } from '@/components/comms/MessagePopout'
 import { refreshAttention, onAttentionAnnounced, isViewing } from '@/lib/commsAttention'
@@ -186,8 +186,9 @@ export function AdminLayout() {
         // The live socket is a bonus over the 60 s poll: a missing or broken
         // Reverb setup must never take the whole console down with it.
         let offConnected = () => {}
-        let live = false
+        let liveConnection: ReturnType<typeof getEcho> | null = null
         try {
+            liveConnection = getEcho()
             subscribeToUserChannel(user.id, data => {
                 qc.invalidateQueries({ queryKey: ['notif-count'] })
                 const d = (data as { data?: Record<string, unknown> }).data
@@ -203,14 +204,13 @@ export function AdminLayout() {
             subscribeToAttention(user.id, () => refreshAttention(qc))
             // Socket reconnected (laptop woke, network blipped): fetch what was missed.
             offConnected = onEchoConnected(() => refreshAttention(qc))
-            live = true
         } catch (e) {
             console.warn('Live updates unavailable; falling back to polling.', e)
         }
         return () => {
             offConnected(); offTabs()
             window.removeEventListener('online', onOnline)
-            if (live) { try { getEcho().leave(`user.${user.id}`) } catch { /* already gone */ } }
+            leaveEchoChannels(liveConnection, [`user.${user.id}`])
         }
     }, [user?.id])
 

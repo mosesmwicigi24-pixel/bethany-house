@@ -307,7 +307,14 @@ function GlobalEventHandlers() {
             queryClient.clear();
         };
         window.addEventListener("auth:expired", handler);
-        return () => window.removeEventListener("auth:expired", handler);
+        const clearExternalCache = () => queryClient.clear();
+        window.addEventListener("auth:session-changing", clearExternalCache);
+        window.addEventListener("auth:external-session-changed", clearExternalCache);
+        return () => {
+            window.removeEventListener("auth:expired", handler);
+            window.removeEventListener("auth:session-changing", clearExternalCache);
+            window.removeEventListener("auth:external-session-changed", clearExternalCache);
+        };
     }, [clearAuth]);
 
     return null;

@@ -1,4 +1,4 @@
-import { get, post, put, patch, del } from "./client";
+import { get, post, put, del, publicRequest } from "./client";
 import type { Proposal } from "@/api/proposals";
 import type {
     BusinessSettings,
@@ -189,7 +189,7 @@ export const paymentMethodsApi = {
     availableForSale: (currency?: string) =>
         get<{ data: PaymentMethodSetup[] }>(
             "/v1/payment-methods",
-            currency ? { params: { currency } } : undefined,
+            { ...publicRequest(), ...(currency ? { params: { currency } } : {}) },
         ),
 
     get: (id: number) =>

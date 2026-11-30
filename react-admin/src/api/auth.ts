@@ -1,9 +1,9 @@
-import { get, post, put, sessionBound } from './client'
+import { anonymousSession, get, post, put, sessionBound } from './client'
 import type { LoginCredentials, LoginResponse, User } from '@/types'
 
 export const authApi = {
   login: (credentials: LoginCredentials) =>
-    post<LoginResponse>('/v1/admin/auth/login', credentials),
+    post<LoginResponse>('/v1/admin/auth/login', credentials, anonymousSession()),
 
   logout: (token: string) =>
     post<{ message: string }>('/v1/admin/auth/logout', undefined, sessionBound(token, { nonInteractive: true })),
@@ -16,14 +16,14 @@ export const authApi = {
   verify2fa: (userId: number, code: string, challenge: string, useRecoveryCode = false) =>
     post<LoginResponse>('/v1/admin/auth/2fa/verify', useRecoveryCode
       ? { user_id: userId, recovery_code: code, challenge }
-      : { user_id: userId, code, challenge }),
+      : { user_id: userId, code, challenge }, anonymousSession()),
 
   // Staged 2FA rollout: set up two-step sign-in during sign-in (Phase 4C).
   setup2fa: (userId: number, setupToken: string) =>
-    post<{ secret_key: string; qr_code_url: string }>('/v1/admin/auth/2fa/setup', { user_id: userId, setup_token: setupToken }),
+    post<{ secret_key: string; qr_code_url: string }>('/v1/admin/auth/2fa/setup', { user_id: userId, setup_token: setupToken }, anonymousSession()),
 
   confirm2faSetup: (userId: number, setupToken: string, code: string) =>
-    post<LoginResponse>('/v1/admin/auth/2fa/setup/confirm', { user_id: userId, setup_token: setupToken, code }),
+    post<LoginResponse>('/v1/admin/auth/2fa/setup/confirm', { user_id: userId, setup_token: setupToken, code }, anonymousSession()),
 
   // Re-confirm identity for a privileged action (password, or the 2FA code).
   stepUp: (payload: { password?: string; code?: string }, token: string) =>
@@ -47,8 +47,8 @@ export const authApi = {
     put<{ message: string; terminal_pin_set: boolean }>('/v1/admin/profile/terminal-pin', payload),
 
   forgotPassword: (email: string) =>
-    post<{ message: string }>('/v1/admin/auth/forgot-password', { email }),
+    post<{ message: string }>('/v1/admin/auth/forgot-password', { email }, anonymousSession()),
 
   resetPassword: (payload: { token: string; email: string; password: string; password_confirmation: string }) =>
-    post<{ message: string }>('/v1/admin/auth/reset-password', payload),
+    post<{ message: string }>('/v1/admin/auth/reset-password', payload, anonymousSession()),
 }

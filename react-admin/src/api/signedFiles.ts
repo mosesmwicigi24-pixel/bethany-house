@@ -25,6 +25,10 @@ interface IssuedLink {
     name?: string | null;
 }
 
+function requireSession(token: string | null): asserts token is string {
+    if (!token || tokenStorage.get() !== token) throw new Error("Your session changed. Please try again.");
+}
+
 /** Absolute issuer URL from a full URL or an /api/... path. */
 function resolveIssuer(issuer: string): string {
     if (/^https?:\/\//i.test(issuer)) {
@@ -37,31 +41,40 @@ function resolveIssuer(issuer: string): string {
 }
 
 /** Ask the issuer for a fresh signed link (throws on refusal). */
-export async function issueSignedLink(issuer: string): Promise<IssuedLink> {
-    const token = tokenStorage.get();
+export async function issueSignedLink(issuer: string, initiatingToken = tokenStorage.get()): Promise<IssuedLink> {
+    const token = initiatingToken;
+    requireSession(token);
     const res = await fetch(resolveIssuer(issuer), {
         headers: {
             Authorization: token ? `Bearer ${token}` : "",
             Accept: "application/json",
         },
     });
+    requireSession(token);
     if (!res.ok) {
         throw new Error(res.status === 404 ? "File not found" : `${res.status} ${res.statusText}`);
     }
     const data = (await res.json()) as IssuedLink;
+    requireSession(token);
     if (!data?.url) throw new Error("No file link was issued");
     return data;
 }
 
 /** Issue a fresh link and download the file behind it. */
-export async function fetchSignedFile(issuer: string): Promise<SignedFile> {
-    const link = await issueSignedLink(issuer);
+export async function fetchSignedFile(issuer: string, initiatingToken = tokenStorage.get()): Promise<SignedFile> {
+    const token = initiatingToken;
+    requireSession(token);
+    const link = await issueSignedLink(issuer, token);
+    requireSession(token);
     const file = await fetch(resolveIssuer(link.url), { credentials: "omit" });
+    requireSession(token);
     if (!file.ok) {
         throw new Error(`${file.status} ${file.statusText}`);
     }
     const contentType = file.headers.get("Content-Type") ?? "application/octet-stream";
-    return { blob: await file.blob(), contentType, name: link.name ?? null };
+    const blob = await file.blob();
+    requireSession(token);
+    return { blob, contentType, name: link.name ?? null };
 }
 
 /**
@@ -69,9 +82,12 @@ export async function fetchSignedFile(issuer: string): Promise<SignedFile> {
  * so popup blockers allow it, then pointed at the fresh link once issued.
  */
 export async function openSignedFile(issuer: string): Promise<void> {
+    const token = tokenStorage.get();
+    requireSession(token);
     const tab = window.open("about:blank", "_blank");
     try {
-        const link = await issueSignedLink(issuer);
+        const link = await issueSignedLink(issuer, token);
+        requireSession(token);
         const url = resolveIssuer(link.url);
         if (tab) {
             tab.opener = null;

@@ -25,6 +25,7 @@ import {
 } from "workbox-strategies";
 import { ExpirationPlugin } from "workbox-expiration";
 import { CacheableResponsePlugin } from "workbox-cacheable-response";
+import { replayTaskSnapshot } from "./lib/taskReplay";
 
 declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: Array<{ url: string; revision: string | null }> };
 
@@ -412,10 +413,9 @@ function replayQueuedTaskUpdates(): Promise<void> {
 async function replayOnce(): Promise<void> {
     const db = await openOfflineDB();
     const queue = await db.getAll("task-updates");
-    let synced = 0;
-    for (const item of queue) {
-        try {
-            const res = await fetch(item.url, {
+    const synced = await replayTaskSnapshot(
+        queue,
+        (item) => fetch(item.url, {
                 // Piece counts are POSTs; Start/Pause/Done (and items queued
                 // before methods were recorded) are PUTs.
                 method: item.method ?? "PUT",
@@ -424,34 +424,13 @@ async function replayOnce(): Promise<void> {
                     Authorization: `Bearer ${item.token}`,
                 },
                 body: JSON.stringify(item.body),
-            });
-            // A queued sign-out (offlineQueue.ts) revokes the token once the
-            // updates before it are in. It is not the tailor's work, so it is
-            // neither counted nor reported; a refusal means the token is
-            // already gone, which is the goal.
-            const isSignOut = item.url === "/api/v1/admin/auth/logout";
-            if (isSignOut && (res.ok || isFinalRefusal(res.status))) {
-                await db.delete("task-updates", item.id);
-            } else if (res.ok) {
-                await db.delete("task-updates", item.id);
-                synced++;
-            } else if (isFinalRefusal(res.status)) {
-                // The server said no (stage still blocked, order sent to QC,
-                // task moved to someone else, sign-in expired). Replaying the
-                // same request can only get the same answer, so retrying it
-                // forever just kept it stuck in the queue. Drop it and tell
-                // the open My Tasks page why.
-                await db.delete("task-updates", item.id);
-                await notifyClients({
-                    type: "task-update-refused",
-                    message: await refusalMessage(res),
-                });
-            }
-            // 5xx, 408, 429: transient — retry on next sync.
-        } catch {
-            // Network failure — retry on next sync
-        }
-    }
+        }),
+        (id) => db.delete("task-updates", id),
+        async (res) => notifyClients({
+            type: "task-update-refused",
+            message: await refusalMessage(res),
+        }),
+    );
     if (synced > 0) {
         await notifyClients({
             type: "task-updates-synced",
@@ -461,11 +440,6 @@ async function replayOnce(): Promise<void> {
             message: synced === 1 ? "An offline update has synced." : `${synced} offline updates have synced.`,
         });
     }
-}
-
-/** A 4xx other than timeout/rate-limit: the same request will never succeed. */
-function isFinalRefusal(status: number): boolean {
-    return status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
 async function refusalMessage(res: Response): Promise<string> {

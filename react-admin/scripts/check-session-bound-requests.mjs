@@ -383,7 +383,9 @@ for (const status of [200, 403]) {
     await useAuthStore.getState().logout();
     assert.equal(useAuthStore.getState().token, null);
     assert.equal(useAuthStore.getState().user, null);
-    assert.equal(tokenStorage.get(), 'session-B');
+    assert.equal(tokenStorage.get(), null, 'a stale tab must not adopt the replacement session');
+    assert.equal(globalThis.localStorage.getItem('bh_admin_token'), 'session-B', 'replacement token must remain intact');
+    tokenStorage.set('session-B'); // Explicit sign-in in this tab can adopt a session.
     tokenStorage.remove();
 }
 

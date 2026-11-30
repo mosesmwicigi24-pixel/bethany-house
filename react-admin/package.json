@@ -10,7 +10,7 @@
     "lint": "node scripts/lint-baseline.mjs",
     "type-check": "tsc --noEmit",
     "check:nav": "node scripts/check-nav-gates.mjs && node scripts/check-dashboard-actions.mjs",
-    "check:device-security": "node scripts/check-device-security.mjs && node scripts/check-session-bound-requests.mjs && node scripts/check-offline-session.mjs && node scripts/check-credential-prompts.mjs"
+    "check:device-security": "node scripts/check-device-security.mjs && node scripts/check-session-bound-requests.mjs && node scripts/check-offline-session.mjs && node scripts/check-credential-prompts.mjs && node scripts/check-task-replay-order.mjs && node scripts/check-cross-tab-session.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

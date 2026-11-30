@@ -30,7 +30,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { clsx } from "clsx";
 import { posApi, REVEAL_REASONS } from "@/api/pos";
 import type { RevealReason } from "@/api/pos";
-import { get } from "@/api/client";
+import { get, publicRequest } from "@/api/client";
 import { paymentMethodsApi } from "@/api/setup";
 import type {
     CartItem,
@@ -1940,7 +1940,7 @@ export default function PosPage() {
         queryKey: ["currencies-active"],
         queryFn: () =>
             get<{ data: Array<{ code: string; name: string; is_active?: boolean; sellable?: boolean }> }>(
-                "/v1/settings/currencies",
+                "/v1/settings/currencies", publicRequest(),
             ),
         staleTime: 300_000,
     });
@@ -1958,7 +1958,7 @@ export default function PosPage() {
         queryKey: ["countries-all"],
         queryFn: () =>
             get<{ data: Array<{ code: string; name: string; flag: string | null; default_currency_code: string | null; sale_currency?: string | null; phone_code?: string | null; is_active: boolean }> }>(
-                "/v1/countries",
+                "/v1/countries", publicRequest(),
             ),
         staleTime: 300_000,
     });
