@@ -1574,6 +1574,9 @@ Route::prefix('v1')->group(function () {
                         ->middleware('permission:procurement.approve,sanctum');
                     Route::post('/{id}/cancel',  [PurchaseOrderController::class, 'cancel'])
                         ->middleware('permission:procurement.create,sanctum');
+                    // Several orders received at once; each goes through receive() below.
+                    Route::post('/receive/bulk', [PurchaseOrderController::class, 'receiveBulk'])
+                        ->middleware('permission:procurement.receive,sanctum');
                     Route::post('/{id}/receive', [PurchaseOrderController::class, 'receive'])
                         ->middleware('permission:procurement.receive,sanctum');
                     Route::post('/{id}/return',  [PurchaseOrderController::class, 'return'])

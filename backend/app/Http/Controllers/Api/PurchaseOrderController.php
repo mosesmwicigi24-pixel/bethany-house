@@ -786,7 +786,12 @@ class PurchaseOrderController extends Controller
     // POST /api/v1/admin/purchase-orders/{id}/receive  (GRN)
     // =========================================================================
 
-    public function receive(Request $request, $id)
+    /**
+     * $receivedOn is not a request field: only receiveBulk passes it (a super
+     * admin catching up receipts on each order's own date). A single receipt
+     * is always dated the day it is entered.
+     */
+    public function receive(Request $request, $id, ?string $receivedOn = null)
     {
         $validated = $request->validate([
             'items'                       => 'required|array|min:1',
@@ -821,7 +826,7 @@ class PurchaseOrderController extends Controller
             $grn = GoodsReceivedNote::create([
                 'purchase_order_id' => $purchaseOrder->id,
                 'outlet_id'         => $validated['outlet_id'] ?? null,
-                'received_date'     => now()->toDateString(),
+                'received_date'     => $receivedOn ?? now()->toDateString(),
                 'notes'             => $validated['notes'] ?? null,
                 'received_by'       => $request->user()->id,
             ]);
@@ -928,6 +933,101 @@ class PurchaseOrderController extends Controller
             DB::rollBack();
             return ServerError::respond($e, 'Failed to receive items.');
         }
+    }
+
+    // =========================================================================
+    // POST /api/v1/admin/purchase-orders/receive/bulk
+    //
+    // Several purchase orders received in one go (owner, 2026-11-30): every
+    // line still outstanding on each order, into one place. Each order goes
+    // through receive() above — the same checks, stock, cost and GRN, one GRN
+    // per order, each order in full or not at all — so there is no second
+    // receiving rule. An order that cannot be received is reported, and the
+    // rest still go. Pressing it twice receives nothing twice: a received
+    // order is no longer receivable.
+    //
+    // date_mode "order_date" dates each receipt on the day its order was made
+    // (catching up orders that arrived before they were entered). Backdating
+    // is the super admin's alone; everyone else receives today.
+    // =========================================================================
+
+    public function receiveBulk(Request $request)
+    {
+        $validated = $request->validate([
+            'purchase_order_ids'   => 'required|array|min:1|max:200',
+            'purchase_order_ids.*' => 'integer|distinct',
+            'location_type'        => 'required|in:warehouse,outlet',
+            'outlet_id'            => 'nullable|required_if:location_type,outlet|exists:outlets,id',
+            'date_mode'            => 'nullable|in:today,order_date',
+            'notes'                => 'nullable|string|max:1000',
+        ]);
+
+        $ownDate = ($validated['date_mode'] ?? 'today') === 'order_date';
+        abort_if($ownDate && !$request->user()->hasRole('super_admin'), 403,
+            'Only the super admin dates a receipt on the order\'s own date.');
+
+        $outletId = $validated['location_type'] === 'outlet' ? (int) $validated['outlet_id'] : null;
+        $received = [];
+        $skipped  = [];
+
+        foreach ($validated['purchase_order_ids'] as $poId) {
+            $po = PurchaseOrder::with('items')->find($poId);
+            if (!$po) {
+                $skipped[] = ['id' => (int) $poId, 'po_number' => null, 'reason' => 'Purchase order not found.'];
+                continue;
+            }
+
+            $lines = [];
+            foreach ($po->items as $item) {
+                $left = self::hundredths($item->quantity) - self::hundredths($item->quantity_received);
+                if ($left > 0) {
+                    $lines[] = ['po_item_id' => $item->id, 'quantity_received' => $left / 100, 'quality_status' => 'passed'];
+                }
+            }
+            if ($lines === []) {
+                $skipped[] = ['id' => $po->id, 'po_number' => $po->po_number, 'reason' => 'Nothing is left to receive on this order.'];
+                continue;
+            }
+
+            $one = Request::create("/api/v1/admin/purchase-orders/{$po->id}/receive", 'POST', [
+                'items'         => $lines,
+                'location_type' => $validated['location_type'],
+                'outlet_id'     => $outletId,
+                'notes'         => $validated['notes'] ?? null,
+            ]);
+            $one->setUserResolver(fn () => $request->user());
+
+            try {
+                $response = $this->receive($one, $po->id, $ownDate ? $po->order_date?->toDateString() : null);
+            } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+                $response = $e->getResponse();          // e.g. the approver may not also receive
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                $skipped[] = ['id' => $po->id, 'po_number' => $po->po_number, 'reason' => collect($e->errors())->flatten()->first() ?? 'Could not be received.'];
+                continue;
+            }
+
+            $body = method_exists($response, 'getData') ? (array) $response->getData(true) : [];
+            if ($response->getStatusCode() >= 400) {
+                $skipped[] = ['id' => $po->id, 'po_number' => $po->po_number, 'reason' => $body['message'] ?? 'Could not be received.'];
+                continue;
+            }
+
+            $received[] = [
+                'id'             => $po->id,
+                'po_number'      => $po->po_number,
+                'receipt_number' => $body['receipt_number'] ?? null,
+                'received_date'  => $ownDate ? $po->order_date?->toDateString() : now()->toDateString(),
+                'lines'          => count($lines),
+                'cost_notes'     => $body['cost_notes'] ?? [],
+            ];
+        }
+
+        return response()->json([
+            'message'  => count($received) . ' purchase order' . (count($received) === 1 ? '' : 's') . ' received'
+                . ($skipped ? ', ' . count($skipped) . ' skipped.' : '.'),
+            'received' => $received,
+            'skipped'  => $skipped,
+        ]);
     }
 
     // =========================================================================
