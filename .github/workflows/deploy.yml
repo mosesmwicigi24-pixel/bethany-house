@@ -129,6 +129,10 @@ jobs:
           NODE_ENV: production
         run: node scripts/check-dashboard-roles.mjs
 
+      - name: Check device location permission handling
+        working-directory: react-admin
+        run: npm run check:device-security
+
       - name: Check lint regressions
         working-directory: react-admin
         run: npm run lint

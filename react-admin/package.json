@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "lint": "node scripts/lint-baseline.mjs",
     "type-check": "tsc --noEmit",
-    "check:nav": "node scripts/check-nav-gates.mjs && node scripts/check-dashboard-actions.mjs"
+    "check:nav": "node scripts/check-nav-gates.mjs && node scripts/check-dashboard-actions.mjs",
+    "check:device-security": "node scripts/check-device-security.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
