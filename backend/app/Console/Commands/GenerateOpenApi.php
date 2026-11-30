@@ -297,7 +297,7 @@ class GenerateOpenApi extends Command
                     ['type' => 'object', 'required' => ['code', 'message'], 'properties' => ['code' => ['const' => 'PRICE_CHANGED'], 'message' => ['type' => 'string']]],
                     ['type' => 'object', 'required' => ['message'], 'properties' => ['message' => ['type' => 'string']]],
                 ]]]]],
-                '429' => ['description' => 'The checkout auth limiter returns CHECKOUT_THROTTLED before the controller runs; other 429 responses may have an uncertain outcome.',
+                '429' => ['description' => 'The separate checkout limiter allows 10 total requests and 5 order submissions per minute per IP. It returns CHECKOUT_THROTTLED before the controller runs; other 429 responses may have an uncertain outcome.',
                     'headers' => ['Retry-After' => ['description' => 'Seconds until a checkout-limiter retry', 'schema' => ['type' => 'integer']]],
                     'content' => ['application/json' => ['schema' => ['anyOf' => [
                         ['type' => 'object', 'required' => ['code', 'message', 'retry_after_seconds'], 'properties' => [

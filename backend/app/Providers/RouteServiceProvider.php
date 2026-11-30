@@ -50,23 +50,34 @@ class RouteServiceProvider extends ServiceProvider
             return Limit::perMinute(5)
                 ->by($request->ip())
                 ->response(function (Request $request, array $headers) {
-                    // The checkout client must distinguish this response,
-                    // which occurs before its controller runs, from a generic
-                    // proxy/network failure after an order might exist. Keep
-                    // the same shared auth limiter and retry window.
-                    if ($request->isMethod('POST') && $request->is('api/v1/storefront/orders')) {
-                        return response()->json([
-                            'code' => 'CHECKOUT_THROTTLED',
-                            'message' => 'Too many checkout requests. Please wait and try again.',
-                            'retry_after_seconds' => (int) ($headers['Retry-After'] ?? 60),
-                        ], 429, $headers);
-                    }
                     return response()->json([
                         'message' => 'Too many login attempts. Please try again later.',
                         'retry_after_seconds' => $headers['Retry-After'] ?? 60,
                         'error' => 'rate_limit_exceeded'
                     ], 429, $headers);
                 });
+        });
+
+        // Reviewed checkout uses two requests (preview and submit). A separate
+        // 10/minute IP bucket permits five reviews + submissions without
+        // consuming the login budget. Keep the former 5/minute order cap for
+        // legacy clients that submit directly without a preview.
+        RateLimiter::for('storefront-checkout', function (Request $request) {
+            $response = function (Request $request, array $headers) {
+                // This typed response occurs before the controller runs;
+                // a generic proxy/network 429 may have an unknown outcome.
+                return response()->json([
+                    'code' => 'CHECKOUT_THROTTLED',
+                    'message' => 'Too many checkout requests. Please wait and try again.',
+                    'retry_after_seconds' => (int) ($headers['Retry-After'] ?? 60),
+                ], 429, $headers);
+            };
+            $ip = $request->ip();
+            $limits = [Limit::perMinute(10)->by('all:' . $ip)->response($response)];
+            if (!$request->boolean('preview')) {
+                $limits[] = Limit::perMinute(5)->by('submit:' . $ip)->response($response);
+            }
+            return $limits;
         });
 
         // ═══════════════════════════════════════════════════════════════════════

@@ -545,12 +545,12 @@ class StorefrontGuestCheckoutTest extends TestCase
         $this->assertEquals(0, (float) $order->total_amount);
     }
 
-    public function test_checkout_throttle_is_typed_before_order_writes_without_weakening_login_limit(): void
+    public function test_checkout_throttle_is_typed_and_has_a_separate_login_bucket(): void
     {
         $product = $this->makeProduct([], ['KES' => 1500]);
         $payload = $this->payload($product, ['country_code' => 'KE']);
         $beforeCustomers = DB::table('customers')->count();
-        for ($i = 0; $i < 5; $i++) {
+        for ($i = 0; $i < 10; $i++) {
             $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true])->assertOk();
         }
         $response = $this->postJson('/api/v1/storefront/orders', $payload)
@@ -559,9 +559,45 @@ class StorefrontGuestCheckoutTest extends TestCase
         $this->assertSame(0, Order::count());
         $this->assertSame($beforeCustomers, DB::table('customers')->count());
 
-        // Login remains in the same rate-limit bucket and keeps its own
-        // existing error response, rather than acquiring the checkout code.
+        // Checkout traffic must not use the login budget. The independent
+        // login bucket still stops the sixth login attempt from this IP.
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson('/api/v1/admin/auth/login', [])->assertStatus(422);
+        }
         $this->postJson('/api/v1/admin/auth/login', [])
             ->assertStatus(429)->assertJsonPath('error', 'rate_limit_exceeded')->assertJsonMissingPath('code');
+    }
+
+    public function test_checkout_throttle_keeps_the_five_per_minute_cap_for_legacy_submissions(): void
+    {
+        $product = $this->makeProduct([], ['KES' => 1500]);
+        $payload = $this->payload($product, ['country_code' => 'KE']);
+        // The overall bucket has room; the independent submission bucket is
+        // the reason the sixth direct order is stopped before any write.
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson('/api/v1/storefront/orders', $payload)->assertCreated();
+        }
+        $beforeCustomers = DB::table('customers')->count();
+        $this->postJson('/api/v1/storefront/orders', $payload)
+            ->assertStatus(429)->assertJsonPath('code', 'CHECKOUT_THROTTLED')->assertHeader('Retry-After');
+        $this->assertSame(5, Order::count());
+        $this->assertSame($beforeCustomers, DB::table('customers')->count());
+    }
+
+    public function test_checkout_throttle_allows_five_reviews_and_submissions_per_minute(): void
+    {
+        $product = $this->makeProduct([], ['KES' => 1500]);
+        $payload = $this->payload($product, ['country_code' => 'KE']);
+        $tokens = [];
+        for ($i = 0; $i < 5; $i++) {
+            $tokens[] = $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true])
+                ->assertOk()->json('quote_token');
+        }
+        foreach ($tokens as $token) {
+            $this->postJson('/api/v1/storefront/orders', [...$payload, 'quote_token' => $token])->assertCreated();
+        }
+        $this->assertSame(5, Order::count());
+        $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true])
+            ->assertStatus(429)->assertJsonPath('code', 'CHECKOUT_THROTTLED');
     }
 }

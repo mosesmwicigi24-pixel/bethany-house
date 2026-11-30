@@ -55590,7 +55590,7 @@
                 ],
                 "x-throttle": [
                     "public-api",
-                    "auth"
+                    "storefront-checkout"
                 ],
                 "description": "Set preview to true to calculate a read-only quote and a token valid for five minutes. Submit the same order details and quote_token after the customer reviews the server total. A changed, expired or invalid quote returns PRICE_CHANGED before order writes. Legacy requests omitting quote_token retain existing behavior; clients should not retry an ambiguous submission with a new request ID.",
                 "requestBody": {
@@ -55869,7 +55869,7 @@
                         }
                     },
                     "429": {
-                        "description": "The checkout auth limiter returns CHECKOUT_THROTTLED before the controller runs; other 429 responses may have an uncertain outcome.",
+                        "description": "The separate checkout limiter allows 10 total requests and 5 order submissions per minute per IP. It returns CHECKOUT_THROTTLED before the controller runs; other 429 responses may have an uncertain outcome.",
                         "headers": {
                             "Retry-After": {
                                 "description": "Seconds until a checkout-limiter retry",
