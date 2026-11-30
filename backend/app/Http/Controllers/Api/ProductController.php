@@ -203,12 +203,21 @@ class ProductController extends Controller
                 $row->forceFill(['product_id' => $product->id, 'product_variant_id' => null,
                     'currency_code' => $currency, 'regular_price' => $resolved['regular_price'],
                     'sale_price' => $resolved['sale_price'], 'sale_start_date' => null, 'sale_end_date' => null]);
+                if ($resolved['regular_price'] > 0 && $resolved['sale_price'] !== null && $resolved['effective_price'] === 0.0) {
+                    $row->markResolvedZeroEffectivePrice();
+                }
                 $row->setAttribute('id', null);
                 $row->setAttribute('is_computed', true);
                 $row->setAttribute('price_origin', 'converted');
                 $prices->push($row);
                 $product->setRelation('prices', $prices);
             }
+            // The public list historically includes both types in this
+            // relation. Keep both, but put parent rows first so clients that
+            // select the first row for a currency see the parent quote.
+            $product->setRelation('prices', $product->prices->sortBy(
+                fn ($row) => $row->product_variant_id === null ? 0 : 1
+            )->values());
         }
     }
 
@@ -260,6 +269,9 @@ class ProductController extends Controller
                 $row->forceFill(['product_id' => $product->id, 'product_variant_id' => $variant->id,
                     'currency_code' => $currency, 'regular_price' => $resolved['regular_price'],
                     'sale_price' => $resolved['sale_price'], 'sale_start_date' => null, 'sale_end_date' => null]);
+                if ($resolved['regular_price'] > 0 && $resolved['sale_price'] !== null && $resolved['effective_price'] === 0.0) {
+                    $row->markResolvedZeroEffectivePrice();
+                }
                 $row->setAttribute('id', null);
                 $row->setAttribute('is_computed', true);
                 $row->setAttribute('price_origin', $resolved['converted_from'] === null ? 'inherited' : 'converted');

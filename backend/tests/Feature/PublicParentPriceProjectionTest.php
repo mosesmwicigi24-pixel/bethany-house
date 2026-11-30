@@ -7,6 +7,7 @@ use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\ProductPrice;
 use App\Models\ProductTranslation;
+use App\Models\ProductVariant;
 use App\Models\Promotion;
 use App\Services\CurrencyPricing;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -16,6 +17,32 @@ use Tests\TestCase;
 class PublicParentPriceProjectionTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_listing_places_projected_parent_price_before_a_variant_in_the_same_currency(): void
+    {
+        DB::table('currencies')->update(['is_active' => false]);
+        foreach ([['KES', 1, true], ['ZMW', .14, false]] as [$code, $rate, $base]) {
+            DB::table('currencies')->updateOrInsert(['code' => $code], ['name' => $code, 'symbol' => $code,
+                'exchange_rate' => $rate, 'reporting_rate_to_kes' => 1, 'is_base' => $base,
+                'is_active' => true, 'priced_from' => null]);
+        }
+        CurrencyPricing::forget();
+        $product = Product::factory()->create(['status' => 'active', 'published_at' => now()->subDay(), 'product_type' => 'variable']);
+        ProductPrice::create(['product_id' => $product->id, 'currency_code' => 'KES', 'regular_price' => 100]);
+        $variant = ProductVariant::create(['product_id' => $product->id, 'sku' => $product->sku . '-VAR',
+            'variant_name' => 'Variant', 'attributes' => [], 'is_active' => true]);
+        DB::table('product_prices')->insert(['product_id' => $product->id, 'product_variant_id' => $variant->id,
+            'currency_code' => 'ZMW', 'regular_price' => 500, 'created_at' => now(), 'updated_at' => now()]);
+
+        $response = $this->getJson('/api/v1/products?per_page=100')->assertOk();
+        $shown = collect($response->json('data'))->firstWhere('id', $product->id);
+        $zmwRows = collect($shown['prices'])->where('currency_code', 'ZMW')->values();
+        $this->assertCount(2, $zmwRows);
+        $this->assertNull($zmwRows[0]['product_variant_id']);
+        $this->assertEquals(14, (float) $zmwRows[0]['effective_price']);
+        $this->assertSame($variant->id, $zmwRows[1]['product_variant_id']);
+        $this->assertEquals(500, (float) $zmwRows[1]['effective_price']);
+    }
 
     public function test_zero_placeholder_is_projected_but_future_and_expired_sales_are_not_applied(): void
     {

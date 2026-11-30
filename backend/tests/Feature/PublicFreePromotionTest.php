@@ -10,6 +10,7 @@ use App\Models\ProductTranslation;
 use App\Models\ProductVariant;
 use App\Models\Promotion;
 use App\Services\CurrencyPricing;
+use App\Support\ReportingCurrency;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -85,5 +86,60 @@ class PublicFreePromotionTest extends TestCase
         $this->assertEquals(1000, (float) $row['effective_price']);
         $this->assertEquals(1000, CurrencyPricing::catalogue($simple->id, null, 'KES')['effective_price']);
         $this->assertNull(CurrencyPricing::catalogue($unpriced->id, null, 'KES'));
+    }
+
+    public function test_converted_sale_rounded_to_zero_matches_parent_variant_and_checkout_even_with_promotion(): void
+    {
+        DB::table('currencies')->update(['is_active' => false]);
+        foreach ([['KES', 1, true], ['ZMW', .14, false]] as [$code, $rate, $base]) {
+            DB::table('currencies')->updateOrInsert(['code' => $code], ['name' => $code, 'symbol' => $code,
+                'exchange_rate' => $rate, 'reporting_rate_to_kes' => $base ? 1 : 6.5,
+                'is_base' => $base, 'is_active' => true, 'priced_from' => null]);
+        }
+        DB::table('countries')->updateOrInsert(['code' => 'ZM'], ['name' => 'Zambia',
+            'default_currency_code' => 'ZMW', 'is_active' => true]);
+        CurrencyPricing::forget(); ReportingCurrency::forget();
+        $simple = $this->product('simple', .04);
+        $variable = $this->product('variable', .04);
+        foreach ([$simple, $variable] as $product) {
+            DB::table('product_prices')->where('product_id', $product->id)->whereNull('product_variant_id')
+                ->where('currency_code', 'KES')->update(['sale_price' => .02]);
+        }
+        $variant = ProductVariant::create(['product_id' => $variable->id, 'sku' => $variable->sku . '-SMALL',
+            'variant_name' => 'Small', 'attributes' => ['Size' => 'Small'], 'is_active' => true]);
+        ProductPrice::create(['product_id' => $variable->id, 'product_variant_id' => $variant->id,
+            'currency_code' => 'KES', 'regular_price' => .04]);
+
+        foreach ([false, true] as $withPromotion) {
+            if ($withPromotion) {
+                Promotion::create(['name' => 'Small sale promotion', 'type' => 'product_discount', 'discount_type' => 'percentage',
+                    'discount_value' => 5, 'is_active' => true, 'starts_at' => now()->subDay(), 'ends_at' => now()->addDay(),
+                    'conditions' => ['product_ids' => [$simple->id, $variable->id]]]);
+            }
+            $list = $this->getJson('/api/v1/products?per_page=100')->assertOk();
+            $simpleData = collect($list->json('data'))->firstWhere('id', $simple->id);
+            $parentRow = collect($simpleData['prices'])->firstWhere('currency_code', 'ZMW');
+            $this->assertEquals(.01, (float) $parentRow['regular_price']);
+            $this->assertEquals(0, (float) $parentRow['effective_price']);
+            $variants = $this->getJson("/api/v1/products/{$variable->id}/variants")->assertOk();
+            $variantData = collect($variants->json('data'))->firstWhere('id', $variant->id);
+            $variantRow = collect($variantData['prices'])->firstWhere('currency_code', 'ZMW');
+            $this->assertEquals(.01, (float) $variantRow['regular_price']);
+            $this->assertEquals(0, (float) $variantRow['effective_price']);
+            foreach ([[$simple, null], [$variable, $variant->id]] as [$product, $variantId]) {
+                $line = ['slug' => $product->slug, 'quantity' => 1];
+                if ($variantId !== null) $line['variant_id'] = $variantId;
+                $response = $this->postJson('/api/v1/storefront/orders', [
+                    'customer' => ['first_name' => 'Jane', 'last_name' => 'Mwangi', 'phone' => '+260971234567'],
+                    'delivery' => ['method' => 'pickup'], 'payment_method' => 'card',
+                    'country_code' => 'ZM', 'items' => [$line],
+                ])->assertCreated()->assertJsonPath('order.currency_code', 'ZMW');
+                $order = Order::where('order_number', $response->json('order.order_number'))->firstOrFail();
+                $item = OrderItem::where('order_id', $order->id)->firstOrFail();
+                $this->assertEquals(.01, (float) $item->unit_price);
+                $this->assertEquals(.01, (float) $item->discount_amount);
+                $this->assertEquals(0, (float) $order->total_amount);
+            }
+        }
     }
 }

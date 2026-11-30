@@ -9,13 +9,13 @@ class ProductPrice extends Model
 {
     use HasFactory;
 
-    // Display-only state for a resolved free promotion. It is deliberately
-    // not an Eloquent attribute: it must never be saved as a product price.
-    private bool $zeroPromotionApplied = false;
+    // Display-only state for an authoritative resolved zero (a promotion or
+    // a converted sale rounded to zero). Never stored as a product price.
+    private bool $resolvedZeroEffectivePrice = false;
 
-    public function markZeroPromotionApplied(): void
+    public function markResolvedZeroEffectivePrice(): void
     {
-        $this->zeroPromotionApplied = true;
+        $this->resolvedZeroEffectivePrice = true;
     }
 
     protected $fillable = [
@@ -240,7 +240,7 @@ class ProductPrice extends Model
 
     public function getEffectivePriceAttribute(): float
     {
-        if ($this->zeroPromotionApplied) return 0.0;
+        if ($this->resolvedZeroEffectivePrice) return 0.0;
         $regular = (float) $this->regular_price;
         $sale    = $this->sale_price !== null ? (float) $this->sale_price : null;
 
