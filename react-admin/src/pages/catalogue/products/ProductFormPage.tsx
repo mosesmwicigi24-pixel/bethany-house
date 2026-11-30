@@ -39,6 +39,7 @@ import {
 import { Spinner } from "@/components/ui/Spinner";
 import { Modal } from "@/components/ui/Modal";
 import BomTab from "./components/BomTab";
+import MeasurementProfilesTab, { type MeasurementField as ProfileMeasurementField, type ProfileName } from "./components/MeasurementProfilesTab";
 import TaxRateSelector from "@/components/products/TaxRateSelector";
 import { settingsApi } from "@/api/setup";
 import type { ApiError } from "@/types";
@@ -4601,12 +4602,25 @@ export default function ProductFormPage() {
                         />
                     )}
 
-                    {activeTab === "measurements" && (
-                        <MeasurementsTab
-                            measurements={watch("measurements") ?? []}
-                            onChange={(m) => setValue("measurements", m, { shouldDirty: true })}
+                    {/* Keep both profile drafts mounted while navigating between product tabs. */}
+                    <div hidden={activeTab !== "measurements"}>
+                        <MeasurementProfilesTab
+                            key={isEditing ? id : "new"}
+                            productId={isEditing ? Number(id) : null}
+                            profiles={(product as typeof product & { measurement_profiles?: Record<ProfileName, ProfileMeasurementField[] | null> | null })?.measurement_profiles}
+                            versions={(product as typeof product & { measurement_profile_versions?: Partial<Record<ProfileName, string>> })?.measurement_profile_versions}
+                            legacyFields={watch("measurements") ?? []}
+                            canEdit={canEditImagesAndVariants}
                         />
-                    )}
+                        <details className="mt-5 rounded-2xl border border-surface-200 bg-white p-4">
+                            <summary className="cursor-pointer text-sm font-semibold text-surface-800">Existing shared measurement fields</summary>
+                            <p className="my-3 text-sm text-surface-600">These fields are the earlier shared list used by older workflows. They are separate from the Men and Ladies sheets above and are saved with the product. The preset buttons below replace the shared list's standard fields.</p>
+                            <MeasurementsTab
+                                measurements={watch("measurements") ?? []}
+                                onChange={(m) => setValue("measurements", m, { shouldDirty: true })}
+                            />
+                        </details>
+                    </div>
 
                     {activeTab === "stages" && (
                         <ProductionStagesTab

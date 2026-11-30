@@ -71,6 +71,7 @@ import ke.co.bethanyhouse.hub.ui.components.fmtNumber
 import ke.co.bethanyhouse.hub.ui.components.jrows
 import ke.co.bethanyhouse.hub.ui.hub
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -105,6 +106,15 @@ internal class ProductFormModel {
     val prices: SnapshotStateList<PriceRow> = mutableStateListOf(PriceRow(rowId = null, currency = "KES"))
     var metaTitle by mutableStateOf(""); var metaDescription by mutableStateOf(""); var metaKeywords by mutableStateOf(""); var canonical by mutableStateOf(""); var ogTitle by mutableStateOf(""); var ogDescription by mutableStateOf("")
     val measurements: SnapshotStateList<Measurement> = mutableStateListOf()
+    val menMeasurements: SnapshotStateList<Measurement> = mutableStateListOf()
+    val ladiesMeasurements: SnapshotStateList<Measurement> = mutableStateListOf()
+    var menBaseline by mutableStateOf<List<Measurement>>(emptyList())
+    var ladiesBaseline by mutableStateOf<List<Measurement>>(emptyList())
+    var menConfigured by mutableStateOf(false)
+    var ladiesConfigured by mutableStateOf(false)
+    val profileVersions = mutableStateMapOf<String, String>()
+    var savingProfile by mutableStateOf(false)
+    val hasProfileDraftChanges: Boolean get() = menMeasurements.toList() != menBaseline || ladiesMeasurements.toList() != ladiesBaseline
     val features: SnapshotStateList<ProductFeature> = mutableStateListOf()
     val stageIds: SnapshotStateList<Int> = mutableStateListOf()
     val taxRateIds: SnapshotStateList<Int> = mutableStateListOf()
@@ -134,6 +144,18 @@ internal class ProductFormModel {
         metaTitle = seo["meta_title"].str ?: ""; metaDescription = seo["meta_description"].str ?: ""; metaKeywords = seo["meta_keywords"].str ?: ""
         canonical = seo["canonical_url"].str ?: ""; ogTitle = seo["og_title"].str ?: ""; ogDescription = seo["og_description"].str ?: ""
         measurements.clear(); measurements += p["measurements"].records.map { Measurement(name = it["name"].str ?: "", unit = it["unit"].str ?: "", required = it["required"].bool ?: true) }
+        fun profile(key: String, defaults: List<String>): Pair<Boolean, List<Measurement>> {
+            val raw = p["measurement_profiles"][key]
+            if (raw.isNull) return false to defaults.map { Measurement(name = it, unit = "Inches") }
+            return true to raw.records.map { Measurement(name = it["name"].str ?: "", unit = it["unit"].str ?: "", required = it["required"].bool ?: true) }
+        }
+        val men = profile("men", listOf("Neck", "Shoulders", "Sleeves", "Wrist", "Arm Hole", "Upper Arm", "Chest", "Stomach", "Shirt Length", "Full Length"))
+        val ladies = profile("ladies", listOf("Neck", "Shoulders", "Sleeves", "Wrist", "Arm Hole", "Upper Arm", "Bodice", "Waist", "Hips", "Blouse Length", "Full Length"))
+        menConfigured = men.first; ladiesConfigured = ladies.first
+        menMeasurements.clear(); menMeasurements += men.second; menBaseline = menMeasurements.toList()
+        ladiesMeasurements.clear(); ladiesMeasurements += ladies.second; ladiesBaseline = ladiesMeasurements.toList()
+        profileVersions.clear()
+        listOf("men", "ladies").forEach { key -> p["measurement_profile_versions"][key].str?.let { profileVersions[key] = it } }
         features.clear(); features += p["features"].records.map { ProductFeature(icon = it["icon"].str ?: "", text = it["text"].str ?: "") }
         stageIds.clear(); stageIds += p["production_stage_ids"].records.mapNotNull { it.int }
         taxRateIds.clear(); taxRateIds += p["tax_rate_ids"].records.mapNotNull { it.int }
@@ -260,7 +282,7 @@ fun ProductFormScreen(id: Int?) {
                     if (productStatus != "active") OutlinedButton(onClick = { scope.launch { put("publish") } }) { Text("Publish") }
                     if (productStatus != "archived") ConfirmButton("Archive product", "The product leaves the storefront and the till; it stays on record.", destructive = true, action = { put("archive") }) { Text("Archive") }
                 }
-                if (canSave) Button(enabled = !saving && model.name.isNotEmpty() && model.sku.isNotEmpty(), onClick = { scope.launch { save() } }) { if (saving) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text(if (isEditing) "Save" else "Create product") }
+                if (canSave) Button(enabled = !saving && !model.savingProfile && !model.hasProfileDraftChanges && model.name.isNotEmpty() && model.sku.isNotEmpty(), onClick = { scope.launch { save() } }) { if (saving) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text(if (isEditing) "Save" else "Create product") }
                 else if (canEditCost) Text("You hold cost only: propose a KES cost on the Pricing tab.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.hub.textSecondary)
             }
             val tabList = buildList {
@@ -276,7 +298,7 @@ fun ProductFormScreen(id: Int?) {
                 "variants" -> if (id != null) ProductVariantsTab(id, model.product ?: JsonNull, currencies) { load() } else needSave()
                 "features" -> FeaturesTab(model)
                 "seo" -> SeoTab(model, error)
-                "measurements" -> MeasurementsTab(model)
+                "measurements" -> MeasurementsTab(model, id, canSave)
                 "stages" -> StagesTab(model, stages)
                 "bom" -> if (id != null) BomTab(id, model.product ?: JsonNull) else needSave()
                 else -> ContentTab(model, error, categories, taxRates, isEditing, categoryName)
@@ -374,8 +396,57 @@ private fun SeoTab(m: ProductFormModel, error: ApiError?) {
 }
 
 @Composable
-private fun MeasurementsTab(m: ProductFormModel) {
-    SectionCard("Measurements taken for a made-to-order piece") {
+private fun MeasurementsTab(m: ProductFormModel, productId: Int?, canSave: Boolean) {
+    val env = LocalEnv.current
+    val scope = rememberCoroutineScope()
+    var profile by remember(productId) { mutableStateOf("men") }
+    var message by remember(productId) { mutableStateOf<String?>(null) }
+    if (productId != null && m.profileVersions.isNotEmpty()) SectionCard("Measurement sheets") {
+        Text("Keep separate sheets for each garment pattern. Save each sheet on its own.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hub.textSecondary)
+        SegmentedTabs(listOf("men" to "Men", "ladies" to "Ladies"), profile) { if (!m.savingProfile) { profile = it; message = null } }
+        val rows = if (profile == "men") m.menMeasurements else m.ladiesMeasurements
+        val configured = if (profile == "men") m.menConfigured else m.ladiesConfigured
+        Text(if (configured) "Saved sheet" else "Suggested fields · not saved yet", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.hub.textSecondary)
+        rows.forEachIndexed { i, row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+                Field("Measurement", row.name, { v -> rows[i] = row.copy(name = v) }, Modifier.weight(1.4f), enabled = canSave && !m.savingProfile)
+                Field("Unit", row.unit, { v -> rows[i] = row.copy(unit = v) }, Modifier.weight(0.7f), enabled = canSave && !m.savingProfile)
+                IconButton(enabled = canSave && !m.savingProfile, onClick = { rows.removeAll { it.id == row.id } }) { Icon(Icons.Default.RemoveCircleOutline, contentDescription = "Remove ${row.name}", tint = Palette.danger) }
+            }
+            ToggleRow("Required", row.required, { v -> if (canSave && !m.savingProfile) rows[i] = row.copy(required = v) })
+        }
+        TextButton(enabled = canSave && !m.savingProfile, onClick = { rows += Measurement(unit = "Inches") }) { Text("Add measurement") }
+        message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.danger) }
+        if (canSave) Button(enabled = !m.savingProfile, onClick = {
+            val selected = profile
+            val version = m.profileVersions[selected]
+            if (version == null) { message = "Reload to get the latest sheet before saving."; return@Button }
+            val snapshot = rows.toList()
+            m.savingProfile = true; message = null
+            scope.launch {
+                try {
+                    val body = jsonOf("expected_version" to version, "fields" to snapshot.map { jsonOf("name" to it.name, "unit" to it.unit.ifEmpty { null }, "required" to it.required) })
+                    val r = env.client.put("/v1/admin/products/$productId/measurement-profiles/$selected", body)
+                    val newVersion = r.json["version"].str
+                    val savedFields = r.json["fields"] as? JsonArray
+                    if (newVersion == null || savedFields == null) message = "The server did not confirm the save. Reload before trying again."
+                    else {
+                        val saved = savedFields.map { Measurement(name = it["name"].str ?: "", unit = it["unit"].str ?: "", required = it["required"].bool ?: false) }
+                        m.profileVersions[selected] = newVersion
+                        if (selected == "men") { m.menMeasurements.clear(); m.menMeasurements.addAll(saved); m.menBaseline = saved; m.menConfigured = true }
+                        else { m.ladiesMeasurements.clear(); m.ladiesMeasurements.addAll(saved); m.ladiesBaseline = saved; m.ladiesConfigured = true }
+                        env.toasts.show("${if (selected == "men") "Men" else "Ladies"} sheet saved")
+                    }
+                } catch (e: ApiError) {
+                    message = if (e.status == 409) "This sheet changed elsewhere. Reload to review before saving." else (e.firstFieldError ?: e.message)
+                } catch (e: Exception) { message = "Could not confirm the save. Reload to check before trying again." }
+                finally { m.savingProfile = false }
+            }
+        }) { if (m.savingProfile) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text("Save ${if (profile == "men") "Men" else "Ladies"} sheet") }
+        if (m.hasProfileDraftChanges) Text("Save your sheet changes before saving the product.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.hub.textSecondary)
+    }
+    SectionCard("Existing shared measurements") {
+        Text("Used by existing sales flows until a measurement sheet is selected.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.hub.textSecondary)
         m.measurements.forEachIndexed { i, mm ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
                 Field("Name", mm.name, { v -> m.measurements[i] = mm.copy(name = v) }, Modifier.weight(1.4f), placeholder = "e.g. Chest")

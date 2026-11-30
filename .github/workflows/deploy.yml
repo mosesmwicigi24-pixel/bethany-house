@@ -133,6 +133,10 @@ jobs:
         working-directory: react-admin
         run: npm run check:variant-price
 
+      - name: Check POS measurement sheet decisions
+        working-directory: react-admin
+        run: npm run check:pos-measurements
+
       - name: Check lint regressions
         working-directory: react-admin
         run: npm run lint
@@ -165,6 +169,16 @@ jobs:
       # docs/api/openapi.json is generated from the routes (native apps Step 2)
       # and is the contract the Swift and Kotlin clients are built from. A
       # route change without a regenerated file fails here.
+      - name: Generate contract for review
+        working-directory: backend
+        run: php artisan openapi:generate --out=/tmp/bethany-openapi.json
+
+      - name: Upload generated contract
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-api-contract
+          path: /tmp/bethany-openapi.json
+
       - name: OpenAPI contract is current
         working-directory: backend
         run: php artisan openapi:generate --check

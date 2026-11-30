@@ -878,6 +878,9 @@ Route::prefix('v1')->group(function () {
                     ->middleware('permission:products.import,sanctum');
                 Route::put('/{id}',                           [ProductController::class, 'update'])
                     ->middleware('permission:products.edit,sanctum');
+                Route::put('/{id}/measurement-profiles/{profile}', [ProductController::class, 'updateMeasurementProfile'])
+                    ->whereIn('profile', ['men', 'ladies'])
+                    ->middleware('permission:products.edit,sanctum');
                 Route::delete('/{id}',                        [ProductController::class, 'destroy'])
                     ->middleware('permission:products.delete,sanctum');
                 Route::put('/{id}/publish',                   [ProductController::class, 'publish'])

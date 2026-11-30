@@ -53,12 +53,18 @@ export interface PosMeasurementField {
     required: boolean;
 }
 
+export type PosMeasurementProfile = "men" | "ladies";
+export type PosMeasurementProfiles = Partial<Record<PosMeasurementProfile, PosMeasurementField[] | null>>;
+export type PosMeasurementProfileVersions = Partial<Record<PosMeasurementProfile, string>>;
+
 export interface PosProduct {
     id: number;
     name: string;
     sku: string;
     is_producible: boolean;
     measurements: PosMeasurementField[];
+    measurement_profiles?: PosMeasurementProfiles | null;
+    measurement_profile_versions?: PosMeasurementProfileVersions | null;
     category: { id: number; name: string } | null;
     image_url: string | null;
     variants: PosVariant[];
@@ -194,6 +200,11 @@ export interface PosOrderItem {
     // survive a restore without the cashier re-entering them.
     // Null for regular (non-MTO) lines or orders created before migration.
     measurement_values?: Record<string, string> | null;
+    measurement_profile_snapshot?: {
+        profile: PosMeasurementProfile;
+        version: string;
+        fields: PosMeasurementField[];
+    } | null;
 }
 
 export interface PosSale {

@@ -98,6 +98,7 @@ class ProductController extends Controller
         // so an out-of-stock item is never quoted. `aliases` serialises via the
         // model cast automatically.
         $products->getCollection()->each->append(['in_stock', 'available_qty']);
+        $products->getCollection()->each->append('measurement_profile_versions');
         $this->preparePublicProductPrices($products->getCollection(), $request);
         // Overlay any active promotion's discounted sale_price (DISPLAY) — the
         // same PromotionService that checkout CHARGES from, so shelf == charge.
@@ -145,6 +146,8 @@ class ProductController extends Controller
             ->published()->featured()
             ->limit(12)->get();
 
+        $products->each->append('measurement_profile_versions');
+
         return response()->json(['data' => $products]);
     }
 
@@ -154,6 +157,8 @@ class ProductController extends Controller
             ->published()
             ->orderBy('published_at', 'desc')
             ->limit(12)->get();
+
+        $products->each->append('measurement_profile_versions');
 
         return response()->json(['data' => $products]);
     }
@@ -166,6 +171,8 @@ class ProductController extends Controller
         $query = Product::with(['images', 'translations'])->published();
         $this->applyCatalogSearch($query, $request->q, $lang);
         $products = $query->limit(20)->get();
+
+        $products->each->append('measurement_profile_versions');
 
         return response()->json(['data' => $products]);
     }
@@ -438,6 +445,55 @@ class ProductController extends Controller
         // cost_price rides on every price row; products.view reaches outlet
         // managers, products.view_cost does not.
         return response()->json(['product' => CostVisibility::forViewer($detail, request()->user())]);
+    }
+
+    /** Save exactly one sheet without replacing the other or legacy fields. */
+    public function updateMeasurementProfile(Request $request, $id, string $profile)
+    {
+        $validated = $request->validate([
+            'fields' => 'present|array|max:30',
+            'fields.*' => 'required|array:name,unit,required',
+            'fields.*.name' => 'required|string|max:100',
+            'fields.*.unit' => 'nullable|string|max:30',
+            'fields.*.required' => 'required|boolean',
+            'expected_version' => 'required|string|regex:/^[a-f0-9]{64}$/',
+        ]);
+        if (!array_is_list($validated['fields'])) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['fields' => 'Measurements must be a list.']);
+        }
+        $fields = [];
+        $seen = [];
+        foreach ($validated['fields'] as $field) {
+            $name = trim($field['name']);
+            $key = mb_strtolower($name);
+            if ($name === '' || isset($seen[$key])) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['fields' => 'Each measurement needs a unique name.']);
+            }
+            if (\App\Support\MeasurementProfiles::reservedName($name)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['fields' => 'Gender is reserved for the selected measurement sheet.']);
+            }
+            $seen[$key] = true;
+            $unit = trim((string) ($field['unit'] ?? ''));
+            $fields[] = ['name' => $name, 'unit' => $unit === '' ? null : $unit, 'required' => (bool) $field['required']];
+        }
+
+        return DB::transaction(function () use ($id, $profile, $validated, $fields) {
+            $product = Product::whereKey($id)->lockForUpdate()->firstOrFail();
+            $sheets = \App\Support\MeasurementProfiles::sheets($product->measurement_profiles);
+            if (!hash_equals(\App\Support\MeasurementProfiles::version($sheets[$profile]), $validated['expected_version'])) {
+                return response()->json(['message' => 'This measurement sheet changed. Reload before saving.'], 409);
+            }
+            $sheets[$profile] = $fields;
+            $product->measurement_profiles = $sheets;
+            $product->save();
+            return response()->json([
+                'profile' => $profile,
+                'fields' => $fields,
+                'version' => \App\Support\MeasurementProfiles::version($fields),
+                'measurement_profiles' => $sheets,
+                'measurement_profile_versions' => \App\Support\MeasurementProfiles::versions($sheets),
+            ]);
+        });
     }
 
     /**
@@ -1531,6 +1587,8 @@ class ProductController extends Controller
             // Per-product measurement fields ({name, unit, required}) so pickers can
             // render the structured MTO-style measurement form on selection.
             'measurements'        => $product->measurements ?? [],
+            'measurement_profiles' => $product->measurement_profiles,
+            'measurement_profile_versions' => \App\Support\MeasurementProfiles::versions($product->measurement_profiles),
             'en_translation'      => $enTrans ? ['name' => $enTrans->name, 'short_description' => $enTrans->short_description] : null,
             'primary_image'       => $primary ? ['id' => $primary->id, 'image_url' => $primary->image_url, 'alt_text' => $primary->alt_text] : null,
             'base_price'          => $basePrice ? ['regular_price' => $basePrice->regular_price, 'sale_price' => $basePrice->sale_price, 'currency_code' => 'KES'] : null,
@@ -1583,6 +1641,8 @@ class ProductController extends Controller
             'video_url'           => $product->video_url,
             'seo'                 => $product->seo->values(),
             'measurements'        => $product->measurements ?? [],
+            'measurement_profiles' => $product->measurement_profiles,
+            'measurement_profile_versions' => \App\Support\MeasurementProfiles::versions($product->measurement_profiles),
             // features/aliases were populated for the whole catalog on
             // 2026-07-30 but this formatter never exposed them — the admin
             // Features tab loaded an empty list (and a Save from that state
