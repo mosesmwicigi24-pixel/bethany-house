@@ -55869,7 +55869,46 @@
                         }
                     },
                     "429": {
-                        "$ref": "#/components/responses/RateLimited"
+                        "description": "The checkout auth limiter returns CHECKOUT_THROTTLED before the controller runs; other 429 responses may have an uncertain outcome.",
+                        "headers": {
+                            "Retry-After": {
+                                "description": "Seconds until a checkout-limiter retry",
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        },
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "anyOf": [
+                                        {
+                                            "type": "object",
+                                            "required": [
+                                                "code",
+                                                "message",
+                                                "retry_after_seconds"
+                                            ],
+                                            "properties": {
+                                                "code": {
+                                                    "const": "CHECKOUT_THROTTLED"
+                                                },
+                                                "message": {
+                                                    "type": "string"
+                                                },
+                                                "retry_after_seconds": {
+                                                    "type": "integer"
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "type": "object",
+                                            "additionalProperties": true
+                                        }
+                                    ]
+                                }
+                            }
+                        }
                     }
                 }
             }

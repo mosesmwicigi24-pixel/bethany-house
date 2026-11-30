@@ -442,10 +442,6 @@ class StorefrontGuestCheckoutTest extends TestCase
         $changed['items'][0]['quantity'] = 3;
         $this->postJson('/api/v1/storefront/orders', [...$changed, 'quote_token' => $token])
             ->assertStatus(422)->assertJsonPath('code', 'PRICE_CHANGED');
-        $changed = $payload;
-        $changed['delivery']['address'] = 'A different address';
-        $this->postJson('/api/v1/storefront/orders', [...$changed, 'quote_token' => $token])
-            ->assertStatus(422)->assertJsonPath('code', 'PRICE_CHANGED');
         DB::table('product_prices')->where('product_id', $product->id)->where('currency_code', 'KES')
             ->whereNull('product_variant_id')->update(['regular_price' => 1700]);
         $this->postJson('/api/v1/storefront/orders', [...$payload, 'quote_token' => $token])
@@ -457,6 +453,17 @@ class StorefrontGuestCheckoutTest extends TestCase
         $this->assertEquals(1700, $fresh->json('quote.lines.0.effective_unit_price'));
         $this->postJson('/api/v1/storefront/orders', [...$payload, 'quote_token' => $fresh->json('quote_token')])
             ->assertCreated();
+    }
+
+    public function test_quote_binds_delivery_address_before_any_order_is_created(): void
+    {
+        $product = $this->makeProduct([], ['KES' => 1500]);
+        $payload = $this->payload($product, ['country_code' => 'KE']);
+        $preview = $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true])->assertOk();
+        $payload['delivery']['address'] = 'A different address';
+        $this->postJson('/api/v1/storefront/orders', [...$payload, 'quote_token' => $preview->json('quote_token')])
+            ->assertStatus(422)->assertJsonPath('code', 'PRICE_CHANGED');
+        $this->assertSame(0, Order::count());
     }
 
     public function test_expired_or_tampered_quote_is_refused_without_creating_an_order(): void
@@ -536,5 +543,25 @@ class StorefrontGuestCheckoutTest extends TestCase
             ->assertCreated();
         $order = Order::where('order_number', $response->json('order.order_number'))->firstOrFail();
         $this->assertEquals(0, (float) $order->total_amount);
+    }
+
+    public function test_checkout_throttle_is_typed_before_order_writes_without_weakening_login_limit(): void
+    {
+        $product = $this->makeProduct([], ['KES' => 1500]);
+        $payload = $this->payload($product, ['country_code' => 'KE']);
+        $beforeCustomers = DB::table('customers')->count();
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true])->assertOk();
+        }
+        $response = $this->postJson('/api/v1/storefront/orders', $payload)
+            ->assertStatus(429)->assertJsonPath('code', 'CHECKOUT_THROTTLED')->assertHeader('Retry-After');
+        $this->assertGreaterThan(0, $response->json('retry_after_seconds'));
+        $this->assertSame(0, Order::count());
+        $this->assertSame($beforeCustomers, DB::table('customers')->count());
+
+        // Login remains in the same rate-limit bucket and keeps its own
+        // existing error response, rather than acquiring the checkout code.
+        $this->postJson('/api/v1/admin/auth/login', [])
+            ->assertStatus(429)->assertJsonPath('error', 'rate_limit_exceeded')->assertJsonMissingPath('code');
     }
 }

@@ -202,7 +202,9 @@ class GenerateOpenApi extends Command
         if ($write && !isset($responses['422'])) {
             $responses['422'] = ['$ref' => '#/components/responses/ValidationError'];
         }
-        $responses['429'] = ['$ref' => '#/components/responses/RateLimited'];
+        if (!isset($responses['429'])) {
+            $responses['429'] = ['$ref' => '#/components/responses/RateLimited'];
+        }
         ksort($responses);
         $op['responses'] = $responses;
 
@@ -295,6 +297,14 @@ class GenerateOpenApi extends Command
                     ['type' => 'object', 'required' => ['code', 'message'], 'properties' => ['code' => ['const' => 'PRICE_CHANGED'], 'message' => ['type' => 'string']]],
                     ['type' => 'object', 'required' => ['message'], 'properties' => ['message' => ['type' => 'string']]],
                 ]]]]],
+                '429' => ['description' => 'The checkout auth limiter returns CHECKOUT_THROTTLED before the controller runs; other 429 responses may have an uncertain outcome.',
+                    'headers' => ['Retry-After' => ['description' => 'Seconds until a checkout-limiter retry', 'schema' => ['type' => 'integer']]],
+                    'content' => ['application/json' => ['schema' => ['anyOf' => [
+                        ['type' => 'object', 'required' => ['code', 'message', 'retry_after_seconds'], 'properties' => [
+                            'code' => ['const' => 'CHECKOUT_THROTTLED'], 'message' => ['type' => 'string'], 'retry_after_seconds' => ['type' => 'integer'],
+                        ]],
+                        ['type' => 'object', 'additionalProperties' => true],
+                    ]]]]],
             ],
         ],
         'GET /api/v1/admin/products/{id}' => [

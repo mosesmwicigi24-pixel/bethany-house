@@ -50,6 +50,17 @@ class RouteServiceProvider extends ServiceProvider
             return Limit::perMinute(5)
                 ->by($request->ip())
                 ->response(function (Request $request, array $headers) {
+                    // The checkout client must distinguish this response,
+                    // which occurs before its controller runs, from a generic
+                    // proxy/network failure after an order might exist. Keep
+                    // the same shared auth limiter and retry window.
+                    if ($request->isMethod('POST') && $request->is('api/v1/storefront/orders')) {
+                        return response()->json([
+                            'code' => 'CHECKOUT_THROTTLED',
+                            'message' => 'Too many checkout requests. Please wait and try again.',
+                            'retry_after_seconds' => (int) ($headers['Retry-After'] ?? 60),
+                        ], 429, $headers);
+                    }
                     return response()->json([
                         'message' => 'Too many login attempts. Please try again later.',
                         'retry_after_seconds' => $headers['Retry-After'] ?? 60,
