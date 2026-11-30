@@ -146,6 +146,52 @@ final class ManagedDeviceTests: XCTestCase {
         XCTAssertTrue(try roundtrip(message(100,issued:base+30_001),now:base+30_001))
         XCTAssertFalse(try roundtrip(message(0,issued:base),now:base+1))
     }
+    func testBHENNodeInteropAndStrictEnrollment() throws {
+        let url = Bundle.module.url(forResource:"bhen-vector",withExtension:"json",subdirectory:"Resources") ?? Bundle.module.url(forResource:"bhen-vector",withExtension:"json")!
+        let raw = try JSONSerialization.jsonObject(with:Data(contentsOf:url)) as! [String:Any]
+        var fields = raw["challenge"] as! [String:Any]
+        let c = try JSONDecoder().decode(EnrollmentChallenge.self,from:JSONSerialization.data(withJSONObject:fields))
+        let canonical = try c.canonicalBytes()
+        XCTAssertEqual(canonical.map { String(format:"%02x",$0) }.joined(), raw["canonicalHex"] as? String)
+        XCTAssertTrue(try SignatureInterop.issuerKey(spki:Base64URL.decode(raw["issuerSpki"] as! String)).isValidSignature(Base64URL.decode(raw["serverSignature"] as! String),for:canonical))
+        XCTAssertTrue(try SignatureInterop.verifyDeviceSignature(spki:Base64URL.decode(raw["deviceSpki"] as! String),signatureDER:Base64URL.decode(raw["proof"] as! String),message:canonical))
+        let signer = InMemoryDeviceSigner(deviceID:c.machineId), issuer = Curve25519.Signing.PrivateKey()
+        let prefix = Data([0x30,0x2a,0x30,0x05,0x06,0x03,0x2b,0x65,0x70,0x03,0x21,0x00])
+        fields["fingerprint"] = Data(SHA256.hash(data:signer.publicKeySPKI)).map { String(format:"%02x",$0) }.joined()
+        let updated = try JSONDecoder().decode(EnrollmentChallenge.self,from:JSONSerialization.data(withJSONObject:fields))
+        let signature = try issuer.signature(for:updated.canonicalBytes())
+        func request(_ f:[String:Any]) throws -> Data { try JSONSerialization.data(withJSONObject:["challenge":f,"serverSignature":Base64URL.encode(signature)]) }
+        let expected = EnrollmentExpectedContext(approval:c.id,machine:c.machineId,manager:c.manager,managerSession:c.managerSession,account:c.account,session:c.session)
+        let trust = [c.issuerKeyId:prefix+issuer.publicKey.rawRepresentation]
+        let proof = try EnrollmentProof.sign(requestData:request(fields),issuerSPKI:trust,expected:expected,signer:signer,nowMillis:c.issuedAt+1000)
+        XCTAssertTrue(SignatureInterop.verifyDeviceSignature(spki:signer.publicKeySPKI,signatureDER:proof,message:try updated.canonicalBytes()))
+        let script = "const c=require('node:crypto');const [p,m,s]=process.argv.slice(1);const k=c.createPublicKey({key:Buffer.from(p,'base64url'),format:'der',type:'spki'});process.exit(c.verify('sha256',Buffer.from(m,'base64url'),k,Buffer.from(s,'base64url'))?0:1)"
+        let p = Process(); p.executableURL = URL(fileURLWithPath:"/usr/bin/env"); p.arguments = ["node","-e",script,Base64URL.encode(signer.publicKeySPKI),Base64URL.encode(try updated.canonicalBytes()),Base64URL.encode(proof)]; try p.run(); p.waitUntilExit(); XCTAssertEqual(p.terminationStatus,0)
+        for key in ["audience","issuerKeyId","id","machineId","fingerprint","manager","managerSession","account","session","nonce"] {
+            var bad = fields; bad[key] = "tampered"
+            XCTAssertThrowsError(try EnrollmentProof.sign(requestData:request(bad),issuerSPKI:trust,expected:expected,signer:signer,nowMillis:c.issuedAt+1000))
+        }
+        // A trusted issuer's valid signature on a different audience must
+        // still be rejected, even if local expected account/session match.
+        var wrongAudience = fields; wrongAudience["audience"] = "https://other.example.invalid"
+        var wrongBytes = Data([0x42,0x48,0x45,0x4e,0x02])
+        for key in ["audience","issuerKeyId","id","machineId","fingerprint","manager","managerSession","account","session"] {
+            let value = Data((wrongAudience[key] as! String).utf8); var length = UInt16(value.count).bigEndian
+            withUnsafeBytes(of:&length) { wrongBytes.append(contentsOf:$0) }; wrongBytes.append(value)
+        }
+        wrongBytes.append(try Base64URL.decode(c.nonce))
+        for time in [c.issuedAt,c.expiresAt] { var value = UInt64(time).bigEndian; withUnsafeBytes(of:&value) { wrongBytes.append(contentsOf:$0) } }
+        let wrongSignature = try issuer.signature(for:wrongBytes)
+        let wrongRequest = try JSONSerialization.data(withJSONObject:["challenge":wrongAudience,"serverSignature":Base64URL.encode(wrongSignature)])
+        XCTAssertThrowsError(try EnrollmentProof.sign(requestData:wrongRequest,issuerSPKI:trust,expected:expected,signer:signer,nowMillis:c.issuedAt+1000))
+        var oldVersion = fields; oldVersion["v"] = 1
+        XCTAssertThrowsError(try EnrollmentProof.sign(requestData:request(oldVersion),issuerSPKI:trust,expected:expected,signer:signer,nowMillis:c.issuedAt+1000))
+        var noAudience = fields; noAudience.removeValue(forKey:"audience")
+        XCTAssertThrowsError(try EnrollmentProof.sign(requestData:request(noAudience),issuerSPKI:trust,expected:expected,signer:signer,nowMillis:c.issuedAt+1000))
+        XCTAssertThrowsError(try EnrollmentProof.sign(requestData:request(fields),issuerSPKI:trust,expected:expected,signer:signer,nowMillis:c.expiresAt))
+        let wrong = EnrollmentExpectedContext(approval:c.id,machine:c.machineId,manager:c.manager,managerSession:c.managerSession,account:c.account,session:"other")
+        XCTAssertThrowsError(try EnrollmentProof.sign(requestData:request(fields),issuerSPKI:trust,expected:wrong,signer:signer,nowMillis:c.issuedAt+1000))
+    }
     func testIssuerRotation() throws {
         let (v,raw) = try fixture(); let c = v.challenge; let svc = try service(v).0
         let next = Curve25519.Signing.PrivateKey(); let prefix = Data([0x30,0x2a,0x30,0x05,0x06,0x03,0x2b,0x65,0x70,0x03,0x21,0x00])

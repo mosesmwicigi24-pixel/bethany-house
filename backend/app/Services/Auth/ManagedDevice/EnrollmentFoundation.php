@@ -85,28 +85,17 @@ final class EnrollmentFoundation
         return [$normalized, hash('sha256', $der), $public];
     }
 
-    /** Distinct enrollment purpose: the research BHDP sign-in helper cannot yet decode this. */
+    /** Separate versioned enrollment domain and audience; not a BHDP proof. */
     private function bytes(array $fields): string
     {
-        $out = 'BHEN' . chr(1);
-        foreach (['issuerKeyId', 'id', 'machineId', 'fingerprint', 'manager', 'managerSession', 'account', 'session'] as $key) {
-            $value = $fields[$key] ?? null;
-            if (!is_string($value) || !preg_match('/\A[A-Za-z0-9._:-]{1,128}\z/D', $value)) $this->reject();
-            $out .= pack('n', strlen($value)) . $value;
-        }
-        try { $nonce = ChallengeEncoding::decodeBase64Url($fields['nonce'] ?? null, 32); }
+        try { return EnrollmentChallengeEncoding::encode($fields); }
         catch (Throwable) { $this->reject(); }
-        $issued = $fields['issuedAt'] ?? null;
-        $expires = $fields['expiresAt'] ?? null;
-        if (!is_int($issued) || !is_int($expires) || $issued < 0 || $expires <= $issued
-            || $expires - $issued > 300000 || $expires > 9007199254740991) $this->reject();
-        return $out . $nonce . pack('N2', intdiv($issued, 4294967296), $issued % 4294967296)
-            . pack('N2', intdiv($expires, 4294967296), $expires % 4294967296);
     }
 
     private function approvalFields(object $row): array
     {
         return [
+            'v' => 2, 'audience' => config('managed_device.audience'),
             'issuerKeyId' => $row->issuer_key_id, 'id' => $row->id, 'machineId' => $row->machine_id,
             'fingerprint' => $row->key_fingerprint, 'manager' => (string) $row->approver_id,
             'managerSession' => (string) $row->approver_token_id, 'account' => (string) $row->target_user_id,
