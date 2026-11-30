@@ -6,7 +6,7 @@ import { useAuthStore } from "@/store/auth.store";
 type LocationDetails = {
     event_id: string;
     account_name: string;
-    account_email: string;
+    account_email: string | null;
     device: string;
     status: "pending" | "granted" | "denied" | "unavailable" | "expired";
     latitude: number | null;
