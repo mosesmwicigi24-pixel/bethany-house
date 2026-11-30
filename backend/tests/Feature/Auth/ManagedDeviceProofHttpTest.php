@@ -135,12 +135,45 @@ class ManagedDeviceProofHttpTest extends TestCase
         $this->withBearer($token, 'POST', self::BASE . '/challenge', $this->payload($machine))->assertOk();
     }
 
+    public function test_purge_limits_each_batch_and_leaves_live_proofs(): void
+    {
+        [$user, $token, $private, $machine] = $this->fixture();
+        $live = $this->withBearer($token, 'POST', self::BASE . '/challenge', $this->payload($machine))->assertOk()->json('challenge.id');
+        $prototype = (array) DB::table('managed_device_challenges')->where('id', $live)->first();
+        $expiredAt = now()->subMinute()->utc()->format('Y-m-d H:i:s.uP');
+        $expired = [];
+        for ($i = 0; $i < 501; $i++) {
+            $row = $prototype;
+            $row['id'] = (string) Str::uuid();
+            $row['expires_at'] = $expiredAt;
+            $expired[] = $row;
+        }
+        DB::table('managed_device_challenges')->insert($expired);
+        $purge = app(PurgeExpiredProofs::class);
+        $this->assertSame(500, $purge->run());
+        $this->assertDatabaseHas('managed_device_challenges', ['id' => $live]);
+        $this->assertSame(1, $purge->run());
+        $this->assertSame(0, $purge->run());
+        $this->assertDatabaseCount('managed_device_challenges', 1);
+    }
+
     public function test_both_routes_register_a_strict_throttle(): void
     {
         foreach ([self::BASE . '/challenge', self::BASE . '/' . Str::uuid() . '/verify'] as $path) {
             $route = Route::getRoutes()->match(Request::create($path, 'POST'));
             $this->assertContains('throttle:10,1', $route->gatherMiddleware());
         }
+    }
+
+    public function test_http_throttle_is_enforced_for_authenticated_requests(): void
+    {
+        $this->withMiddleware(ThrottleRequests::class);
+        [$user, $token] = $this->fixture();
+        $unknown = $this->payload((string) Str::uuid());
+        for ($i = 0; $i < 10; $i++) {
+            $this->withBearer($token, 'POST', self::BASE . '/challenge', $unknown)->assertNotFound();
+        }
+        $this->withBearer($token, 'POST', self::BASE . '/challenge', $unknown)->assertStatus(429);
     }
 
     public function test_quota_lock_precedes_the_user_challenge_count(): void
