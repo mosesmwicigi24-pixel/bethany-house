@@ -1,5 +1,10 @@
 # Tailors Hub audit progress
 
+### Password-only sign-in after a session ends — 30 November 2026, Claude (in progress)
+
+- Owner asked (2026-11-30) for the phone apps to match the web hub (#603): when a session ends on its own, the sign-in screen greets the last person on the device and asks only for the password; "Not you?" gives the ordinary sign-in; signing out by hand forgets the name. No server change; the sign-in that follows is the full one (two-step code and lockout unchanged).
+- Taking Android `core/SessionStore.kt`, `ui/auth/SignInScreen.kt` and their tests; Apple `BethanyKit/SessionStore.swift`, `BethanyUI/Auth/SignInView.swift` and their tests. Not touching the offline queue files Codex has open.
+
 ### Offline task replay review — 30 November 2026, Codex (claim released; release blocked)
 
 - Investigating the independent review finding that replacement task updates can overtake an in-flight replay. Taking Android `core/OfflineStore.kt`, `core/OfflineStoreTest.kt`, and task replay call sites if needed; inspect Apple parity and clock sending before changing shared queue behavior. Work is isolated in `/private/tmp/bethany-tailors-queue`; production release is blocked pending review.
