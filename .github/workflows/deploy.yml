@@ -129,6 +129,10 @@ jobs:
           NODE_ENV: production
         run: node scripts/check-dashboard-roles.mjs
 
+      - name: Check variant and order price decisions
+        working-directory: react-admin
+        run: npm run check:variant-price
+
       - name: Check lint regressions
         working-directory: react-admin
         run: npm run lint

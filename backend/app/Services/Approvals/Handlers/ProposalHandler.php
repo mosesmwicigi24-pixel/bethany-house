@@ -59,6 +59,17 @@ abstract class ProposalHandler extends ApprovalHandler
      */
     abstract public function normalise(array $new, int $subjectId): array;
 
+    /** Normalise with the actual maker when a rule depends on their authority. */
+    public function normaliseForMaker(array $new, int $subjectId, User $maker): array
+    {
+        return $this->normalise($new, $subjectId);
+    }
+
+    /** Reject a decision built against a different live snapshot. */
+    public function assertPreparedAgainst(array $live, array $new, int $subjectId): void
+    {
+    }
+
     /**
      * Measure a change: ['direct_basis' => ?float, 'band_basis' => ?float,
      * 'direct_ok' => bool, ...detail]. band_basis null on a valued event means

@@ -1,0 +1,88 @@
+name: Storefront quote integration
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quote-over-http:
+    name: Real Hub and storefront quote contract
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: quote_integration_test
+          POSTGRES_USER: testing
+          POSTGRES_PASSWORD: testing
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U testing -d quote_integration_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: quote_integration_test
+      DB_USERNAME: testing
+      DB_PASSWORD: testing
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      MAIL_MAILER: array
+      QUEUE_CONNECTION: sync
+      BROADCAST_CONNECTION: 'null'
+      NEXT_PUBLIC_HUB_API: http://127.0.0.1:18765/api/v1
+      STOREFRONT_ROOT: ${{ github.workspace }}/storefront-fixture/storefront
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the reviewed storefront client
+        uses: actions/checkout@v4
+        with:
+          repository: mosesmwicigi24-pixel/bethanywebsite
+          # Update intentionally when the coordinated storefront PR changes.
+          ref: 0eeb1af5837e0aa8804781033d940a67c1dee068
+          path: storefront-fixture
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, pdo, pdo_pgsql, pgsql, gd, zip, intl, bcmath
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated Hub dependencies
+        working-directory: backend
+        run: |
+          cp .env.example .env
+          composer install --no-interaction --prefer-dist --no-progress
+          php artisan key:generate
+          php artisan migrate --force
+      - name: Install storefront dependencies
+        working-directory: storefront-fixture/storefront
+        run: npm ci --ignore-scripts
+      - name: Run checkout regression tests in the disposable database
+        working-directory: backend
+        run: |
+          test "$APP_ENV" = testing
+          test "$DB_HOST" = 127.0.0.1
+          test "$DB_DATABASE" = quote_integration_test
+          php artisan test --compact tests/Feature/StorefrontGuestCheckoutTest.php
+      - name: Exercise real quote and submission over localhost
+        working-directory: backend
+        run: |
+          php artisan serve --host=127.0.0.1 --port=18765 > /tmp/bethany-quote-ci-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:18765/api/v1/products?per_page=1 > /dev/null; then break; fi
+            if [ "$attempt" = 30 ]; then cat /tmp/bethany-quote-ci-server.log; exit 1; fi
+            sleep 1
+          done
+          node tests/Integration/storefront_quote_live.cjs

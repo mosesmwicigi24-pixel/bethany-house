@@ -42,13 +42,14 @@ import BomTab from "./components/BomTab";
 import TaxRateSelector from "@/components/products/TaxRateSelector";
 import { settingsApi } from "@/api/setup";
 import type { ApiError } from "@/types";
-import type { ProductTaxRate } from "@/api/products";
+import type { Currency } from "@/types/setup";
 import { clsx } from "clsx";
 import { RecordHistory } from "@/components/audit/AuditParts";
 import { PendingChanges, PROPOSALS_QUERY_KEY } from "@/components/approvals/PendingChanges";
 import { proposeChange, waitsForApproval } from "@/api/proposals";
 import { autoPrice, followers, convertPrice, rateOf, baseOf } from "@/lib/autoPrice";
 import { price } from "@/lib/customerMoney";
+import { hasProductPrice, hasVariantPriceSale, usesLegacyVariantPrices, variantPriceDecision, type VariantPriceDecision, type VariantPriceMode } from "@/lib/variantPriceOverride";
 
 // ── Schema ────────────────────────────────────────────────────────────────────
 
@@ -1090,13 +1091,10 @@ function VariantGenerator({
             ) : (
                 <div className="space-y-3">
                     <p className="text-xs text-surface-400 bg-surface-50 rounded-lg px-3 py-2">
-                        Set pricing for each generated variant. SKUs are
-                        auto-generated - edit them if needed.
-                        {productPrices.some((p) => Number(p.regular_price) > 0) && (
-                            <span className="ml-1 text-brand-600 font-medium">
-                                Every variant sells at the product's price. Change it on the Pricing tab and all variants follow.
-                            </span>
-                        )}
+                        {hasProductPrice(productPrices)
+                            ? "New variants start with the product's price. After saving, edit a variant to give it a custom KES price; its other currencies will update together."
+                            : "This product has no price yet. Set starting prices for the new variants below, or set a product price first so variants can follow it."}{" "}
+                        SKUs are auto-generated and can be edited below.
                         <span className="block mt-1 text-surface-500">
                             Cost: every variant uses the product's KES cost until you give it its own (edit the variant).
                         </span>
@@ -1191,9 +1189,8 @@ function VariantGenerator({
                                                         step="0.01"
                                                         min="0"
                                                         placeholder="Price"
-                                                        // A variant sells at its product's price: fixed once the product has one.
-                                                        disabled={productPrices.some((p) => p.currency_code === c.code && Number(p.regular_price) > 0)}
-                                                        title={productPrices.some((p) => p.currency_code === c.code && Number(p.regular_price) > 0) ? "Set on the Pricing tab" : undefined}
+                                                        disabled={hasProductPrice(productPrices)}
+                                                        title={hasProductPrice(productPrices) ? "New variants use the product's price. Edit a variant after saving to set a custom price." : undefined}
                                                         value={v.prices[ci]?.regular_price ?? ""}
                                                         onChange={(e) => {
                                                             const newVal = Number(e.target.value);
@@ -1435,6 +1432,10 @@ function EditVariantModal({
     productPrices?: { currency_code: string; regular_price: number; sale_price?: number | null; cost_price?: number | null }[];
 }) {
     const toast = useToastStore();
+    const [priceMode, setPriceMode] = useState<VariantPriceMode>("inherit");
+    const [customKesPrice, setCustomKesPrice] = useState("");
+    const [acknowledgeSaleRemoval, setAcknowledgeSaleRemoval] = useState(false);
+    const [priceError, setPriceError] = useState<string | null>(null);
     // Cost is need-to-know (products.view_cost). Without it the API sends no
     // cost_price and ignores one on save, so the box would only ever be empty.
     const { can } = usePermissions();
@@ -1476,6 +1477,12 @@ function EditVariantModal({
 
     useEffect(() => {
         if (!open) return;
+        const mode = editing.price_override_mode === "custom" ? "custom" : "inherit";
+        const kesPrice = editing.prices?.find((p) => p.currency_code === "KES")?.regular_price;
+        setPriceMode(mode);
+        setCustomKesPrice(mode === "custom" && kesPrice != null ? String(kesPrice) : "");
+        setAcknowledgeSaleRemoval(false);
+        setPriceError(null);
         reset({
             sku: editing.sku,
             variant_name: editing.variant_name,
@@ -1500,9 +1507,9 @@ function EditVariantModal({
                         const v = p ? Number(p.regular_price) : fallback ? Number(fallback.regular_price) : 0;
                         return v > 0 ? v : (null as unknown as number);
                     })(),
-                    sale_price: p?.sale_price
-                        ? Number(p.sale_price)
-                        : (fallback?.sale_price ? Number(fallback.sale_price) : null),
+                    sale_price: p
+                        ? (p.sale_price != null ? Number(p.sale_price) : null)
+                        : (fallback?.sale_price != null ? Number(fallback.sale_price) : null),
                     // Cost: the variant's own KES cost only. Blank means it
                     // uses the product's (CostBasis) — copying the product's
                     // figure in here would pin it, and a later product cost
@@ -1517,7 +1524,7 @@ function EditVariantModal({
     }, [editing, open]);
 
     const mutation = useMutation({
-        mutationFn: (v: VariantForm) =>
+        mutationFn: ({ values: v, priceOverride }: { values: VariantForm; priceOverride?: VariantPriceDecision }) =>
             productsApi.updateVariant(productId, editing.id, {
                 sku: v.sku.toUpperCase(),
                 variant_name: v.variant_name,
@@ -1525,6 +1532,7 @@ function EditVariantModal({
                 weight: v.weight ?? null,
                 is_default: v.is_default,
                 is_active: v.is_active,
+                ...(priceOverride ? { price_override: priceOverride } : {}),
                 prices: withCostOnKesOnly(v.prices.map((p) => ({
                     ...p,
                     sale_price: p.sale_price ?? null,
@@ -1542,6 +1550,38 @@ function EditVariantModal({
     });
 
     const attrs = watch("attributes") ?? {};
+    const originalMode: VariantPriceMode = editing.price_override_mode === "custom" ? "custom" : "inherit";
+    const originalKesRaw = editing.prices?.find((p) => p.currency_code === "KES")?.regular_price;
+    const originalKes = originalKesRaw != null && Number.isFinite(Number(originalKesRaw)) ? Number(originalKesRaw) : null;
+    const parentKesPrice = productPrices.find((p) => p.currency_code === "KES")?.regular_price;
+    const hasParentKesPrice = Number(parentKesPrice) > 0;
+    const legacyVariantPricing = usesLegacyVariantPrices(originalMode, productPrices);
+    const hasVariantSale = hasVariantPriceSale(editing.prices ?? [], productPrices, originalMode);
+    const saveVariant = (values: VariantForm) => {
+        if (legacyVariantPricing) {
+            setPriceError(null);
+            mutation.mutate({ values });
+            return;
+        }
+        const result = variantPriceDecision({
+            mode: priceMode,
+            originalMode,
+            kesText: customKesPrice,
+            originalKes,
+            hasSale: hasVariantSale,
+            acknowledgeSaleRemoval,
+        });
+        if (result.error) {
+            setPriceError(result.error);
+            return;
+        }
+        if (result.decision?.mode === "custom" && !hasParentKesPrice) {
+            setPriceError("Set a product KES price before creating a custom variant price.");
+            return;
+        }
+        setPriceError(null);
+        mutation.mutate({ values, priceOverride: result.decision });
+    };
 
     // The product's KES cost — what this variant uses while its own is blank.
     const productKesCostRaw = productPrices.find((x) => x.currency_code === COST_CURRENCY)?.cost_price;
@@ -1551,8 +1591,6 @@ function EditVariantModal({
     const ownKesCost = ownKesCostRaw === null || ownKesCostRaw === undefined || ownKesCostRaw === "" || !Number.isFinite(Number(ownKesCostRaw))
         ? null : Number(ownKesCostRaw);
     const effectiveKesCost = ownKesCost ?? productKesCost;
-
-    const hasProductPrices = productPrices.some((p) => Number(p.regular_price) > 0);
 
     return (
         <Modal
@@ -1566,7 +1604,7 @@ function EditVariantModal({
                         Cancel
                     </button>
                     <button
-                        onClick={handleSubmit((v) => mutation.mutate(v))}
+                        onClick={handleSubmit(saveVariant)}
                         disabled={mutation.isPending}
                         className="btn-primary btn-sm"
                     >
@@ -1634,13 +1672,45 @@ function EditVariantModal({
                             Pricing
                         </p>
                     </div>
-                    {hasProductPrices && (
-                        <p className="mb-2 rounded-lg bg-surface-50 px-3 py-2 text-xs text-surface-600">
-                            A variant sells at the product's price. To change it, use the product's{" "}
-                            <span className="font-semibold">Pricing</span> tab and every variant follows.
-                            {canSeeCost ? " Its cost is its own and can be set here." : ""}
+                    {legacyVariantPricing ? (
+                        <p className="mb-3 rounded-lg bg-surface-50 px-3 py-2 text-xs text-surface-600">
+                            This product has no price yet, so you can edit this variant's starting prices below.
+                            Set a product KES price to use the automatic custom-price and inheritance options.
                         </p>
-                    )}
+                    ) : (<fieldset className="mb-3 space-y-2 rounded-lg border border-line bg-surface-50 p-3">
+                        <legend className="px-1 text-xs font-semibold text-surface-700">Selling price</legend>
+                        <label className="flex items-start gap-2 text-sm text-surface-700">
+                            <input type="radio" name="variant-price-mode" checked={priceMode === "inherit"}
+                                onChange={() => { setPriceMode("inherit"); setPriceError(null); }} />
+                            <span>Use product price <span className="block text-xs text-surface-500">Follows the product's price and sale, including future changes.</span></span>
+                        </label>
+                        <label className="flex items-start gap-2 text-sm text-surface-700">
+                            <input type="radio" name="variant-price-mode" checked={priceMode === "custom"}
+                                onChange={() => { setPriceMode("custom"); setPriceError(null); }} />
+                            <span>Set a custom price for this variant</span>
+                        </label>
+                        {priceMode === "custom" && (
+                            <div className="space-y-2 pl-5">
+                                <Field label="Custom price (KES)" error={priceError ?? undefined} required>
+                                    <FieldInput className={`input text-sm w-full ${priceError ? "input-error" : ""}`}
+                                        type="text" inputMode="decimal" value={customKesPrice}
+                                        onChange={(e) => { setCustomKesPrice(e.target.value); setPriceError(null); }}
+                                        placeholder="Enter price in KES" />
+                                </Field>
+                                <p className="text-xs text-surface-500">Other currencies update using the configured exchange rates when this change takes effect. Current prices remain in place while approval is pending. Separate product-wide promotions may still apply.</p>
+                                {hasVariantSale && (
+                                    <label className="flex items-start gap-2 text-xs text-surface-700">
+                                        <input type="checkbox" checked={acknowledgeSaleRemoval} onChange={(e) => setAcknowledgeSaleRemoval(e.target.checked)} />
+                                        <span>I understand the existing sale price and schedule for this variant will be removed when the custom price takes effect.</span>
+                                    </label>
+                                )}
+                            </div>
+                        )}
+                        {priceMode === "inherit" && originalMode === "custom" && (
+                            <p className="pl-5 text-xs text-surface-500">Saving restores the product's current price and sale for this variant.</p>
+                        )}
+                    </fieldset>)}
+                    <p className="mb-2 text-xs text-surface-500">{legacyVariantPricing ? "Variant prices" : "Current saved prices"}{canSeeCost ? " and variant cost" : ""}</p>
                     {currencies.map((currency, i) => {
                         const baseCur  = baseOf(currencies);
                         const isBase   = currency.code === baseCur?.code;
@@ -1651,8 +1721,8 @@ function EditVariantModal({
                         // hub's way (autoPrice): KES fills every other row; a
                         // row the rand is priced from (USD) fills the rand.
                         // A row can still be typed over by hand afterwards.
-                        // The product has a price in this currency: the variant's is that, fixed.
-                        const followsProduct = productPrices.some((x) => x.currency_code === currency.code && Number(x.regular_price) > 0);
+                        // Selling prices are changed together through the KES decision above.
+                        const followsProduct = !legacyVariantPricing;
                         const regReg  = register(`prices.${i}.regular_price`);
                         const saleReg = register(`prices.${i}.sale_price`);
                         // A price is saved to the cent in every currency (the
@@ -2754,13 +2824,13 @@ export default function ProductFormPage() {
     });
 
     const product = productData?.product;
-    const categories = catsData?.data ?? [];
-    const currencies: any[] = Object.values(
-        ((currData?.data ?? []) as any[])
+    const categories = useMemo(() => catsData?.data ?? [], [catsData]);
+    const currencies: Currency[] = Object.values(
+        (currData?.data ?? [])
             .filter((c) => c.is_active)
             .reduce(
                 (acc, c) => ({ ...acc, [c.code]: c }),
-                {} as Record<string, any>,
+                {} as Record<string, Currency>,
             ),
     );
 
@@ -4279,6 +4349,13 @@ export default function ProductFormPage() {
                                                                     </span>
                                                                 )}
                                                             </div>
+                                                            {canEditImagesAndVariants && (
+                                                                <button type="button" onClick={() => setEditingVariant(v)}
+                                                                    className="mt-1 text-xs font-medium text-brand-600 underline underline-offset-2 sm:hidden"
+                                                                    aria-label={`Edit ${v.variant_name} and price`}>
+                                                                    Edit price
+                                                                </button>
+                                                            )}
                                                         </td>
                                                         <td className="py-2.5">
                                                             <span className="text-xs font-mono bg-surface-100 text-surface-500 px-1.5 py-0.5 rounded">

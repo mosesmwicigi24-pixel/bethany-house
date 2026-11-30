@@ -199,10 +199,12 @@ class GenerateOpenApi extends Command
         if ($perms || $roles || $stepUp || $staffOnly) {
             $responses['403'] = ['$ref' => '#/components/responses/Forbidden'];
         }
-        if ($write) {
+        if ($write && !isset($responses['422'])) {
             $responses['422'] = ['$ref' => '#/components/responses/ValidationError'];
         }
-        $responses['429'] = ['$ref' => '#/components/responses/RateLimited'];
+        if (!isset($responses['429'])) {
+            $responses['429'] = ['$ref' => '#/components/responses/RateLimited'];
+        }
         ksort($responses);
         $op['responses'] = $responses;
 
@@ -248,6 +250,115 @@ class GenerateOpenApi extends Command
 
     /** Hand-written contracts for what a native client needs on day one. */
     private const OPERATIONS = [
+        'POST /api/v1/storefront/orders' => [
+            'summary' => 'Preview or place a storefront guest order',
+            'description' => 'Set preview to true to calculate a read-only quote and a token valid for five minutes. Submit the same order details and quote_token after the customer reviews the server total. A changed, expired or invalid quote returns PRICE_CHANGED before order writes. Quoted variable products require a selected variant. During rollout legacy requests omitting quote_token retain existing parent-price behavior even when no variant is selected; this may bypass variant-specific pricing. Clients should not retry an ambiguous submission with a new request ID.',
+            'requestBody' => ['content' => ['application/json' => ['schema' => [
+                'type' => 'object', 'additionalProperties' => true,
+                'required' => ['customer', 'delivery', 'payment_method', 'items'],
+                'properties' => [
+                    'preview' => ['type' => 'boolean'],
+                    'quote_token' => ['type' => 'string', 'description' => 'Opaque five-minute token from a preview; omit only for legacy checkout'],
+                    'client_request_id' => ['type' => 'string', 'description' => 'Unique request ID for idempotent order submission'],
+                    'country_code' => ['type' => 'string', 'minLength' => 2, 'maxLength' => 2],
+                    'customer' => ['type' => 'object', 'additionalProperties' => true],
+                    'delivery' => ['type' => 'object', 'additionalProperties' => true],
+                    'payment_method' => ['type' => 'string', 'enum' => ['mpesa', 'card', 'cash_on_delivery']],
+                    'items' => ['type' => 'array', 'minItems' => 1, 'maxItems' => 50, 'items' => [
+                        'type' => 'object', 'additionalProperties' => true, 'required' => ['slug', 'quantity'], 'properties' => [
+                            'slug' => ['type' => 'string'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 500],
+                            'variant_id' => ['type' => ['integer', 'null']],
+                        ],
+                    ]],
+                ],
+            ]]]],
+            'responses' => [
+                '200' => ['description' => 'Read-only quote, or the existing order for an idempotent retry', 'content' => ['application/json' => ['schema' => ['anyOf' => [
+                    ['type' => 'object', 'required' => ['quote', 'quote_token'], 'properties' => [
+                        'quote_token' => ['type' => 'string'],
+                        'quote' => ['type' => 'object', 'required' => ['currency_code', 'lines', 'subtotal', 'discount_amount', 'tax_amount', 'total_amount', 'prices_include_tax', 'shipping_amount', 'shipping_fee_note', 'expires_at'], 'properties' => [
+                            'currency_code' => ['type' => 'string'], 'subtotal' => ['type' => 'number'],
+                            'discount_amount' => ['type' => 'number'], 'tax_amount' => ['type' => 'number'], 'total_amount' => ['type' => 'number'],
+                            'prices_include_tax' => ['type' => 'boolean'], 'shipping_amount' => ['type' => 'number'],
+                            'shipping_fee_note' => ['type' => ['string', 'null']], 'expires_at' => ['type' => 'string', 'format' => 'date-time'],
+                            'lines' => ['type' => 'array', 'items' => ['type' => 'object', 'required' => ['product_id', 'slug', 'variant_id', 'product_name', 'variant_name', 'sku', 'quantity', 'regular_unit_price', 'effective_unit_price', 'tax_amount', 'total_price'], 'properties' => [
+                                'product_id' => ['type' => 'integer'], 'slug' => ['type' => 'string'], 'variant_id' => ['type' => ['integer', 'null']],
+                                'product_name' => ['type' => 'string'], 'variant_name' => ['type' => ['string', 'null']], 'sku' => ['type' => ['string', 'null']],
+                                'quantity' => ['type' => 'integer'], 'regular_unit_price' => ['type' => 'number'], 'effective_unit_price' => ['type' => 'number'],
+                                'tax_amount' => ['type' => 'number'], 'total_price' => ['type' => 'number'],
+                            ]]],
+                        ]],
+                    ]],
+                    ['type' => 'object', 'required' => ['order'], 'additionalProperties' => true],
+                ]]]]],
+                '201' => ['description' => 'Order created', 'content' => ['application/json' => ['schema' => ['type' => 'object', 'required' => ['order'], 'additionalProperties' => true]]]],
+                '422' => ['description' => 'Validation failed, item unavailable, or the quote changed or expired', 'content' => ['application/json' => ['schema' => ['anyOf' => [
+                    ['$ref' => '#/components/schemas/ValidationError'],
+                    ['type' => 'object', 'required' => ['code', 'message'], 'properties' => ['code' => ['const' => 'PRICE_CHANGED'], 'message' => ['type' => 'string']]],
+                    ['type' => 'object', 'required' => ['message'], 'properties' => ['message' => ['type' => 'string']]],
+                ]]]]],
+                '429' => ['description' => 'The separate checkout limiter allows 10 total requests and 5 order submissions per minute per IP. It returns CHECKOUT_THROTTLED before the controller runs; other 429 responses may have an uncertain outcome.',
+                    'headers' => ['Retry-After' => ['description' => 'Seconds until a checkout-limiter retry', 'schema' => ['type' => 'integer']]],
+                    'content' => ['application/json' => ['schema' => ['anyOf' => [
+                        ['type' => 'object', 'required' => ['code', 'message', 'retry_after_seconds'], 'properties' => [
+                            'code' => ['const' => 'CHECKOUT_THROTTLED'], 'message' => ['type' => 'string'], 'retry_after_seconds' => ['type' => 'integer'],
+                        ]],
+                        ['type' => 'object', 'additionalProperties' => true],
+                    ]]]]],
+            ],
+        ],
+        'GET /api/v1/admin/products/{id}' => [
+            'summary' => 'Get product detail including variant price modes',
+            'description' => 'Each variant states whether its current selling prices inherit the product or use a custom price. Pending proposals do not change that live mode.',
+            'responses' => [
+                '200' => [
+                    'description' => 'Product detail',
+                    'content' => ['application/json' => ['schema' => [
+                        'type' => 'object', 'additionalProperties' => true, 'properties' => [
+                            'product' => ['type' => 'object', 'additionalProperties' => true, 'properties' => [
+                                'variants' => ['type' => 'array', 'items' => [
+                                    'type' => 'object', 'additionalProperties' => true, 'properties' => [
+                                        'price_override_mode' => ['type' => 'string', 'enum' => ['inherit', 'custom']],
+                                    ],
+                                ]],
+                            ]],
+                        ],
+                    ]]],
+                ],
+                '404' => ['description' => 'Product not found'],
+            ],
+        ],
+        'PUT /api/v1/admin/products/{productId}/variants/{variantId}' => [
+            'summary' => 'Update a product variant and optionally propose a variant-wide selling price',
+            'description' => 'Omitting price_override leaves its selling-price mode untouched. A custom KES price derives all currencies using configured customer rates; inherit resets to the product prices. The live mode and prices remain unchanged while a proposal awaits approval. clear_sale acknowledges replacing a conflicting variant sale.',
+            'requestBody' => ['content' => ['application/json' => ['schema' => [
+                'type' => 'object', 'additionalProperties' => true, 'properties' => [
+                    'price_override' => ['oneOf' => [
+                        ['type' => 'object', 'required' => ['mode', 'kes_price'], 'properties' => [
+                            'mode' => ['const' => 'custom'], 'kes_price' => ['description' => 'Positive KES amount, at most 9999999999.99. Numeric strings are accepted as well as numbers.', 'oneOf' => [
+                                ['type' => 'number', 'exclusiveMinimum' => 0, 'maximum' => 9999999999.99],
+                                ['type' => 'string'],
+                            ]],
+                            'clear_sale' => ['type' => 'boolean'],
+                        ]],
+                        ['type' => 'object', 'required' => ['mode'], 'properties' => ['mode' => ['const' => 'inherit']]],
+                    ]],
+                ],
+            ]]]],
+            'responses' => ['200' => ['description' => 'Variant updated; proposals indicate whether prices were applied or await approval',
+                'content' => ['application/json' => ['schema' => ['type' => 'object', 'properties' => [
+                    'message' => ['type' => 'string'],
+                    'variant' => ['type' => 'object', 'additionalProperties' => true, 'properties' => ['price_override_mode' => ['type' => 'string', 'enum' => ['inherit', 'custom']]]],
+                    'proposals' => ['type' => 'array', 'items' => ['type' => 'object', 'additionalProperties' => true, 'properties' => [
+                        'id' => ['type' => 'integer'], 'event' => ['type' => 'string'],
+                        'status' => ['type' => 'string', 'enum' => ['pending', 'scheduled', 'applied', 'rejected', 'expired', 'cancelled']],
+                        'direct' => ['type' => 'boolean'],
+                    ]]],
+                ]]]]],
+                '404' => ['description' => 'Product or variant not found'],
+                '409' => ['description' => 'An open proposal or changed pricing facts conflict with this request', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Error']]]],
+            ],
+        ],
         'POST /api/v1/admin/auth/login' => [
             'summary'     => 'Staff sign-in',
             'description' => 'Password step. Answers with a session, a 2FA challenge, or a forced 2FA setup token. Locked accounts answer 423.',

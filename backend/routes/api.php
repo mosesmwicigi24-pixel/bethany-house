@@ -241,7 +241,7 @@ Route::prefix('v1')->group(function () {
         // guest customer details and made-to-order measurements. See
         // StorefrontCheckoutController for the full contract.
         Route::post('/storefront/orders', [\App\Http\Controllers\Api\StorefrontCheckoutController::class, 'store'])
-            ->middleware('throttle:auth');
+            ->middleware('throttle:storefront-checkout');
         Route::get('/storefront/orders/{token}', [\App\Http\Controllers\Api\StorefrontCheckoutController::class, 'status']);
 
         // Neema assistant bridge — lead capture + shipping estimate. Called
