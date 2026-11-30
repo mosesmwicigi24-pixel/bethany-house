@@ -1,0 +1,114 @@
+<?php
+
+namespace Tests\Feature\Auth;
+
+use App\Services\Auth\ManagedDevice\ChallengeEncoding;
+use App\Services\Auth\ManagedDevice\ProofFoundation;
+use App\Services\Auth\StepUp;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use RuntimeException;
+use Tests\Concerns\SignsInForReal;
+use Tests\TestCase;
+
+/** Database-backed tests only; this does not test managed enrollment or browsers. */
+class ManagedDeviceProofFoundationTest extends TestCase
+{
+    use RefreshDatabase, SignsInForReal;
+
+    private function fixture(): array
+    {
+        $issuer = sodium_crypto_sign_keypair();
+        config(['managed_device.enabled' => true, 'managed_device.issuer_key_id' => 'test-issuer',
+            'managed_device.issuer_secret_base64' => base64_encode(sodium_crypto_sign_secretkey($issuer))]);
+        $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
+        $this->assertNotFalse($key);
+        $public = openssl_pkey_get_details($key)['key'];
+        $user = $this->staffWithRoles(['admin']);
+        $user->withAccessToken($user->createAuthToken('auth_token')->accessToken);
+        $machine = (string) Str::uuid();
+        $association = (string) Str::uuid();
+        DB::table('managed_machines')->insert(['id' => $machine, 'public_key_pem' => $public,
+            'key_fingerprint' => hash('sha256', $public), 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('managed_machine_accounts')->insert(['id' => $association, 'machine_id' => $machine,
+            'user_id' => $user->id, 'created_at' => now(), 'updated_at' => now()]);
+        return [$user, $machine, $association, $key, $issuer];
+    }
+
+    private function proof(array $challenge, $privateKey): string
+    {
+        $this->assertTrue(openssl_sign(ChallengeEncoding::encode($challenge), $signature, $privateKey, OPENSSL_ALGO_SHA256));
+        return ChallengeEncoding::base64Url($signature);
+    }
+
+    public function test_challenge_encoding_matches_the_independent_node_python_vector(): void
+    {
+        $vector = json_decode(file_get_contents(base_path('../research/managed-device/test_vectors.json')), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame($vector['canonical_hex'], bin2hex(ChallengeEncoding::encode($vector['challenge'])));
+    }
+
+    public function test_feature_is_disabled_and_does_not_issue_or_consume_by_default(): void
+    {
+        [$user, $machine, $association] = $this->fixture();
+        config(['managed_device.enabled' => false]);
+        try { app(ProofFoundation::class)->issue($user, $machine, $association, 'Chrome'); $this->fail('expected refusal'); }
+        catch (RuntimeException $e) { $this->assertSame('Device verification failed.', $e->getMessage()); }
+        $this->assertDatabaseCount('managed_device_challenges', 0);
+    }
+
+    public function test_valid_proof_is_session_bound_signed_and_single_use(): void
+    {
+        [$user, $machine, $association, $private, $issuer] = $this->fixture();
+        $service = app(ProofFoundation::class);
+        $result = $service->issue($user, $machine, $association, 'Safari');
+        $bytes = ChallengeEncoding::encode($result['challenge']);
+        $this->assertTrue(sodium_crypto_sign_verify_detached(ChallengeEncoding::decodeBase64Url($result['serverSignature'], 64), $bytes, sodium_crypto_sign_publickey($issuer)));
+        $proof = $this->proof($result['challenge'], $private);
+        $this->assertTrue($service->consume($user, $machine, $association, $result['challenge']['id'], $proof));
+        try { $service->consume($user, $machine, $association, $result['challenge']['id'], $proof); $this->fail('replay accepted'); }
+        catch (RuntimeException $e) { $this->assertSame('Device verification failed.', $e->getMessage()); }
+        $this->assertNotNull(DB::table('managed_device_challenges')->where('id', $result['challenge']['id'])->value('consumed_at'));
+    }
+
+    public function test_wrong_session_wrong_signature_expiry_and_revocation_fail_closed(): void
+    {
+        [$user, $machine, $association, $private] = $this->fixture();
+        $service = app(ProofFoundation::class);
+        $result = $service->issue($user, $machine, $association, 'Chrome');
+        $id = $result['challenge']['id'];
+        $proof = $this->proof($result['challenge'], $private);
+        $originalToken = $user->currentAccessToken();
+        $user->withAccessToken($user->createAuthToken('other_session')->accessToken);
+        try { $service->consume($user, $machine, $association, $id, $proof); $this->fail('cross-session proof accepted'); }
+        catch (RuntimeException) { $this->assertNull(DB::table('managed_device_challenges')->where('id', $id)->value('consumed_at')); }
+        $user->withAccessToken($originalToken);
+        $second = $this->staffWithRoles(['admin']);
+        $second->withAccessToken($second->createAuthToken('auth_token')->accessToken);
+        try { $service->consume($second, $machine, $association, $id, $proof); $this->fail('cross-account proof accepted'); }
+        catch (RuntimeException) { $this->assertNull(DB::table('managed_device_challenges')->where('id', $id)->value('consumed_at')); }
+        try { $service->consume($user, $machine, $association, $id, ChallengeEncoding::base64Url(random_bytes(64))); $this->fail('invalid signature accepted'); }
+        catch (RuntimeException) { $this->assertNull(DB::table('managed_device_challenges')->where('id', $id)->value('consumed_at')); }
+        DB::table('managed_machine_accounts')->where('id', $association)->update(['revoked_at' => now()]);
+        try { $service->consume($user, $machine, $association, $id, $proof); $this->fail('revoked association accepted'); }
+        catch (RuntimeException) { $this->assertNull(DB::table('managed_device_challenges')->where('id', $id)->value('consumed_at')); }
+        DB::table('managed_machine_accounts')->where('id', $association)->update(['revoked_at' => null]);
+        DB::table('managed_device_challenges')->where('id', $id)->update(['expires_at' => now()->subSecond()]);
+        $this->expectException(RuntimeException::class);
+        $service->consume($user, $machine, $association, $id, $proof);
+    }
+
+    public function test_revocation_requires_current_super_admin_and_fresh_step_up(): void
+    {
+        [$user, $machine] = $this->fixture();
+        try { app(ProofFoundation::class)->revokeMachine($user, $machine); $this->fail('non-admin revoked machine'); }
+        catch (RuntimeException) { $this->assertNull(DB::table('managed_machines')->where('id', $machine)->value('revoked_at')); }
+        $admin = $this->staffWithRoles(['super_admin']);
+        $admin->withAccessToken($admin->createAuthToken('auth_token')->accessToken);
+        try { app(ProofFoundation::class)->revokeMachine($admin, $machine); $this->fail('stale step-up accepted'); }
+        catch (RuntimeException) { $this->assertNull(DB::table('managed_machines')->where('id', $machine)->value('revoked_at')); }
+        app(StepUp::class)->confirmFor($admin, $admin->currentAccessToken());
+        app(ProofFoundation::class)->revokeMachine($admin, $machine);
+        $this->assertNotNull(DB::table('managed_machines')->where('id', $machine)->value('revoked_at'));
+    }
+}

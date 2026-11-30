@@ -1,6 +1,8 @@
 # Managed computer recognition: backend integration requirements
 
-**Status: design only. No managed-machine backend, migration, route or production change is implemented by this document.** The Node/Swift code under `research/managed-device` is an in-memory protocol demonstration, not authentication, real enrollment, replay protection, attestation or an installable helper.
+**Status: experimental backend foundation only; not integrated or production-ready.** The draft contains an additive schema, disabled-by-default configuration and an internal session-bound challenge primitive, but no route, enrollment or sign-in integration. No trust decision uses it. The Node/Swift code under `research/managed-device` is an in-memory protocol demonstration, not authentication, real enrollment, durable replay protection, attestation or an installable helper. No production change has been made.
+
+The backend primitive uses the BHDP v1 binary layout, signs issued challenges with Ed25519 and checks a P-256/SHA-256 DER signature before marking the challenge consumed under PostgreSQL row locks. It returns only a boolean and does not persist a trusted session or suppress any alert. Its independent canonical-vector and feature tests must pass on the production database engine before even this narrow behavior is considered verified. Route protection, provisioning and authorization are deliberately not supplied: **independent authenticated manager approval and affected-user confirmation are mandatory prerequisites, not optional flags**. The current internal revocation operation is not a complete audited management workflow. The full session admission policy, account and role changes under concurrency, session renewal/logout races, cryptographic interoperability, rate limits, denial-of-service resistance, cleanup and real browser transport remain to be reviewed and tested before connecting any caller.
 
 ## Verified existing behavior
 
