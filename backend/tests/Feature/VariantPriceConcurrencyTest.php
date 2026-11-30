@@ -109,13 +109,20 @@ class VariantPriceConcurrencyTest extends TestCase
     private function awaitProductLock(Process $process, string $tag): void
     {
         $deadline = microtime(true) + 20;
+        $holder = (int) DB::selectOne('SELECT pg_backend_pid() AS pid')->pid;
+        $waiting = null;
         do {
-            $waiting = DB::selectOne("SELECT wait_event_type, query FROM pg_stat_activity WHERE application_name = ?", [$tag]);
-            if ($waiting && $waiting->wait_event_type === 'Lock' && str_contains(strtolower($waiting->query), 'products')) return;
+            // Statistics snapshots can otherwise stay cached until the end of
+            // this transaction, obscuring the worker's later lock wait.
+            DB::statement('SELECT pg_stat_clear_snapshot()');
+            $waiting = DB::selectOne('SELECT pid, state, wait_event_type, wait_event, query, CASE WHEN ? = ANY(pg_blocking_pids(pid)) THEN 1 ELSE 0 END AS blocked_by_holder FROM pg_stat_activity WHERE application_name = ?', [$holder, $tag]);
+            if ($waiting && (int) $waiting->blocked_by_holder === 1 && $waiting->wait_event_type === 'Lock'
+                && str_contains(strtolower($waiting->query), 'products')) return;
             if (!$process->isRunning()) $this->fail('Worker exited before reaching the product lock: ' . $process->getOutput() . $process->getErrorOutput());
             usleep(50000);
         } while (microtime(true) < $deadline);
-        $this->fail('Worker did not reach the PostgreSQL product lock before the deadline.');
+        $this->fail('Worker did not reach the held product lock: ' . json_encode($waiting)
+            . ' output=' . $process->getOutput() . ' error=' . $process->getErrorOutput());
     }
 
     private function workerResult(Process $process): array
