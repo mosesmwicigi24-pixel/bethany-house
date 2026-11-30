@@ -45,6 +45,15 @@ try {
     const markup = renderToStaticMarkup(React.createElement(QueryClientProvider, { client }, React.createElement(MemoryRouter, null, React.createElement(Dashboard))));
     assert.equal(markup.includes('Sales (by order date)'), profile.showSales, `${profile.name}: sales visibility`);
     assert.equal(markup.includes('Your team now'), profile.showTeam, `${profile.name}: team visibility`);
+    const workdayTabs = markup.match(/<div role="tablist" aria-label="Your workday"[^>]*>(.*?)<\/div>/)?.[1];
+    if (profile.showTeam) {
+      assert.ok(workdayTabs, `${profile.name}: workday tabs are available`);
+      assert.equal((workdayTabs.match(/role="tab"/g) ?? []).length, 3, `${profile.name}: three workday choices`);
+      assert.ok(workdayTabs.includes('Your day') && workdayTabs.includes('Your team') && workdayTabs.includes('Needs you'), `${profile.name}: meaningful workday labels`);
+      assert.equal((workdayTabs.match(/aria-selected="true"/g) ?? []).length, 1, `${profile.name}: one selected workday tab`);
+    } else {
+      assert.equal(workdayTabs, undefined, `${profile.name}: team-only tabs are not exposed`);
+    }
     if (profile.link) assert.ok(markup.includes(`href="${profile.link}"`), `${profile.name}: ${profile.link} link`);
     if (profile.name === 'procurement_officer') assert.ok(!markup.includes('/procurement/grn'), 'procurement: old receipt route');
     if (!profile.permissions.includes('reports.executive') && profile.name !== 'super_admin' && !profile.roles?.includes('super_admin')) assert.ok(!markup.includes('Full reports'), `${profile.name}: restricted report link`);
@@ -54,9 +63,9 @@ try {
   // not execute events; these checks confirm warning/retry presentation, not a
   // successful network retry or production accounting reconciliation.
   Object.assign(useAuthStore.getInitialState(), { user: { first_name: 'Test', roles: [{ name: 'super_admin' }], permissions: [] } });
-  const renderSales = (response, failed = false) => {
+  const renderSales = (response, failed = false, alerts = []) => {
     const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false, retryOnMount: false } } });
-    client.setQueryData(['dashboard'], { stats: {}, alerts: [], recent_activity: [] });
+    client.setQueryData(['dashboard'], { stats: {}, alerts, recent_activity: [] });
     client.setQueryData(['time-clock-status'], { active_entry: null, today_shift: null });
     const key = ['dashboard-sales-summary', 7];
     if (response !== undefined) client.setQueryData(key, response);
@@ -160,6 +169,26 @@ try {
   const paidChannels = channelDetails({ ...emptyBuckets, till_revenue: '120', till_count: '2' });
   assert.ok(paidChannels.includes('Till') && paidChannels.includes('KES 120') && paidChannels.includes('2 orders') && paidChannels.includes('100%'), 'valid channel values still render');
   assert.ok(!paidChannels.includes('temporarily unavailable'), 'valid channel values are available');
+  const alertMarkup = renderSales(response(125), false, [
+    { type: 'warning', icon: 'payment', message: '3 payments need approval', action_label: 'Review', action_url: '/approvals' },
+    { type: 'danger', icon: 'production', message: '2 production orders are overdue', action_label: 'View', action_url: '/production' },
+    { type: 'warning', icon: 'stock', message: '4 products are running low', action_label: 'View', action_url: '/inventory/low-stock' },
+  ]);
+  const alertTabs = alertMarkup.match(/<div role="tablist" aria-label="Choose an alert"[^>]*>(.*?)<\/div>/)?.[1];
+  assert.ok(alertTabs, 'mobile alert choices are available');
+  assert.equal((alertTabs.match(/role="tab"/g) ?? []).length, 3, 'three alert choices render');
+  assert.ok(alertTabs.includes('Payments') && alertTabs.includes('Production') && alertTabs.includes('Stock'), 'alert labels identify their subject');
+  assert.equal((alertTabs.match(/aria-selected="true"/g) ?? []).length, 1, 'exactly one alert is selected');
+  assert.ok(alertTabs.includes('Urgent: 2 production orders are overdue'), 'urgent alert retains its accessible label');
+  const trendMarkup = renderSales({ summary: { total_revenue: 0, total_orders: 1 }, daily_breakdown: [
+    { date: '2026-11-28', revenue: 0 }, { date: '2026-11-29', revenue: -120 }, { date: '2026-11-30', revenue: 'invalid' },
+  ] });
+  assert.ok(trendMarkup.includes('Sales trend for 7 days: daily sales by order date'), 'sales bar chart has an accessible description');
+  assert.ok(trendMarkup.includes('View daily sales as text'), 'daily chart offers a text alternative');
+  const trendText = trendMarkup.slice(trendMarkup.indexOf('View daily sales as text'), trendMarkup.indexOf('</details>', trendMarkup.indexOf('View daily sales as text'))).replace(/<[^>]*>/g, '');
+  assert.ok(trendText.includes('2026-11-28: KES 0'), 'text trend preserves a real zero');
+  assert.ok(trendText.includes('2026-11-29: KES -120'), 'text trend preserves negative sales');
+  assert.ok(trendText.includes('2026-11-30: Unavailable'), 'text trend labels invalid values unavailable');
   const initialFailure = renderSales(undefined, true);
   assert.ok(initialFailure.includes('Sales summary is temporarily unavailable.'), 'initial failure explains missing data');
   assert.ok(initialFailure.includes('Try again'), 'initial failure offers a retry');
