@@ -143,6 +143,13 @@ jobs:
              WHERE n.nspname = 'public' AND t.relname = 'product_variants'
                AND c.conname = 'product_variants_price_override_mode_check'
           ) THEN 'present' ELSE 'absent' END;
+          SELECT 'override_constraint_validated=' || COALESCE((
+            SELECT CASE WHEN c.convalidated THEN 'yes' ELSE 'no' END
+              FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+              JOIN pg_namespace n ON n.oid = t.relnamespace
+             WHERE n.nspname = 'public' AND t.relname = 'product_variants'
+               AND c.conname = 'product_variants_price_override_mode_check'
+          ), 'absent');
           SQL
           REMOTE
         timeout-minutes: 3
