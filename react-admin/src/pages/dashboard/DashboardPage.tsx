@@ -1,9 +1,10 @@
+import { canOpenQuickAction } from "./quickActionAccess";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, Link } from "react-router-dom";
 import {
     AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer,
-    BarChart, Bar, Cell, PieChart, Pie,
+    Cell, PieChart, Pie,
 } from "recharts";
 import { get } from "@/api/client";
 import { reportsApi } from "@/api/reports";
@@ -53,6 +54,24 @@ interface DashboardStats {
     unread_notifications?: number;
 }
 
+interface TailorHomeTask {
+    id: number;
+    status?: string | null;
+    blocked_by_stage?: string | null;
+    stage?: { name?: string | null } | null;
+    production_order?: {
+        due_date?: string | null;
+        status?: string | null;
+        order_number?: string | null;
+        product?: { translations?: { name?: string | null }[] | null } | null;
+    } | null;
+}
+
+interface SalesSummaryResponse {
+    summary?: Record<string, unknown>;
+    daily_breakdown?: Array<{ date: string; revenue: number; orders: number }>;
+}
+
 interface DashboardAlert {
     type: "warning" | "danger" | "info";
     icon: string;
@@ -85,17 +104,17 @@ function AlertBar({ alerts }: { alerts: DashboardAlert[] }) {
     const navigate = useNavigate();
     if (!alerts.length) return null;
     return (
-        <div className="space-y-2 mb-6">
+        <div className="space-y-2.5 mb-6" aria-label="Items needing attention">
             {alerts.map((a, i) => (
                 <div key={i} className={clsx(
-                    "flex items-center justify-between gap-3 px-4 py-3 rounded-xl text-sm",
+                    "flex items-center justify-between gap-3 px-4 py-3.5 rounded-2xl text-sm shadow-sm",
                     a.type === "danger"  ? "bg-danger-light text-danger border border-danger/20"  :
                     a.type === "warning" ? "bg-warning-light text-warning-dark border border-warning/20" :
                                           "bg-info-light text-info border border-info/20",
                 )}>
-                    <span className="flex items-center gap-2">
-                        <AlertIconSvg name={a.icon} />
-                        {a.message}
+                    <span className="flex items-center gap-3 min-w-0 font-medium">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/70" aria-hidden="true"><AlertIconSvg name={a.icon} /></span>
+                        <span>{a.message}</span>
                     </span>
                     <button
                         onClick={() => navigate(a.action_url)}
@@ -142,20 +161,20 @@ function RevenueCard({
     }));
 
     return (
-        <div className="card overflow-hidden lg:col-span-2">
+        <div className="card overflow-hidden lg:col-span-2 border border-surface-200/70 shadow-sm">
             <div className="card-body pb-2">
                 <div className="flex items-start justify-between gap-4 flex-wrap">
                     <div>
-                        <p className="text-xs text-surface-500 mb-1">Sales (by order date) — {periodLabel}</p>
+                        <div className="flex items-center gap-2 mb-2"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600" aria-hidden="true"><CoinIcon /></span><p className="text-xs font-semibold text-surface-600">Sales (by order date) — {periodLabel}</p></div>
                         {loading ? (
                             <div className="skeleton h-8 w-32 rounded" />
                         ) : (
-                            <p className="text-3xl font-bold text-surface-900 tabular-nums">
+                            <p className="text-3xl sm:text-4xl font-bold tracking-tight text-surface-900 tabular-nums">
                                 {fmtCompact(revenue)}
                             </p>
                         )}
                         {!loading && (
-                            <div className="flex items-center gap-3 mt-1 flex-wrap">
+                            <div className="flex items-center gap-3 mt-2 flex-wrap">
                                 <span className="text-xs text-surface-500">{orders?.toLocaleString() ?? 0} orders</span>
                                 <span className="text-xs text-surface-400">·</span>
                                 <span className="text-xs text-surface-500">avg {fmtCompact(avgValue)}</span>
@@ -173,7 +192,7 @@ function RevenueCard({
                     )}
                 </div>
             </div>
-            <div className="h-28 px-1 pb-2">
+            <div className="h-36 px-3 pb-3" role="img" aria-label={`Sales trend for ${periodLabel}`}>
                 {loading ? (
                     <div className="skeleton h-full w-full rounded-xl" />
                 ) : chartData.length > 0 ? (
@@ -190,7 +209,7 @@ function RevenueCard({
                             <YAxis hide />
                             <Tooltip
                                 contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid var(--color-border-tertiary)" }}
-                                formatter={(v: any) => [fmtCompact(Number(v ?? 0)), "Revenue"]}
+                                formatter={(v: unknown) => [fmtCompact(Number(v ?? 0)), "Revenue"]}
                                 labelStyle={{ color: "var(--color-text-secondary)" }}
                             />
                             <Area type="monotone" dataKey="revenue" stroke="#6366F1"
@@ -244,9 +263,9 @@ function ChannelSplitCard({ summary, loading }: { summary: Record<string, unknow
     const counts: Record<string, number> = Object.fromEntries(rows.map((r) => [r.name, r.count]));
 
     return (
-        <div className="card card-body">
+        <div className="card card-body border border-surface-200/70 shadow-sm">
             <div className="flex items-center justify-between gap-2 mb-3">
-                <p className="text-xs font-medium text-surface-500">Channel split</p>
+                <p className="text-xs font-semibold text-surface-600">Channel split</p>
                 <span className="text-2xs text-surface-400">
                     {rows.reduce((n, r) => n + r.count, 0).toLocaleString()} orders
                 </span>
@@ -257,7 +276,7 @@ function ChannelSplitCard({ summary, loading }: { summary: Record<string, unknow
                 <p className="text-xs text-surface-400 py-6 text-center">No sales in this period.</p>
             ) : (
                 <div className="flex items-center gap-4">
-                    <div className="h-24 w-24 shrink-0">
+                    <div className="h-28 w-28 shrink-0" role="img" aria-label="Sales share by channel">
                         <ResponsiveContainer width="100%" height="100%">
                             <PieChart>
                                 <Pie data={rows} dataKey="value" nameKey="name"
@@ -265,7 +284,7 @@ function ChannelSplitCard({ summary, loading }: { summary: Record<string, unknow
                                     {rows.map((d) => <Cell key={d.name} fill={d.color} />)}
                                 </Pie>
                                 <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid var(--color-border-tertiary)" }}
-                                    formatter={(v: any) => [fmtCompact(Number(v ?? 0)), "Revenue"]} />
+                                    formatter={(v: unknown) => [fmtCompact(Number(v ?? 0)), "Revenue"]} />
                             </PieChart>
                         </ResponsiveContainer>
                     </div>
@@ -367,20 +386,28 @@ function KpiTile({ label, value, tone = "text-surface-900", bg, href, loading, b
     label: string; value?: number | string; tone?: string; bg?: string;
     href?: string; loading?: boolean; badge?: number;
 }) {
+    const icon = label.toLowerCase().includes("cash") || label.toLowerCase().includes("collected") || label.toLowerCase().includes("sales") ? "expense"
+        : label.toLowerCase().includes("customer") ? "customer"
+        : label.toLowerCase().includes("stock") || label.toLowerCase().includes("product") ? "box"
+        : label.toLowerCase().includes("transit") ? "shipment"
+        : label.toLowerCase().includes("progress") ? "production"
+        : label.toLowerCase().includes("approv") ? "check"
+        : label.toLowerCase().includes("order") || label.toLowerCase().includes("cart") ? "cart" : "clipboard";
     const body = (
         <div className={clsx(
-            "relative rounded-xl px-2.5 py-2.5 h-full transition-all",
+            "relative rounded-2xl px-4 py-3.5 min-h-[88px] h-full border border-white/70 shadow-sm transition-all",
             bg ?? "bg-white border border-line",
             href && "hover:opacity-80 active:scale-[0.98]",
         )}>
+            <span className={clsx("absolute top-3 right-3 flex h-8 w-8 items-center justify-center rounded-xl bg-white/60", tone)} aria-hidden="true"><QuickLinkIcon name={icon} /></span>
             {loading ? (
                 <div className="skeleton h-5 w-12 rounded mb-1" />
             ) : (
-                <p className={clsx("text-base sm:text-lg font-bold leading-tight tabular-nums truncate", tone)}>
+                <p className={clsx("text-lg sm:text-xl font-bold leading-tight tabular-nums pr-8 break-words", tone)}>
                     {value ?? "—"}
                 </p>
             )}
-            <p className="text-2xs text-surface-500 mt-0.5 leading-tight truncate">{label}</p>
+            <p className="text-xs text-surface-600 mt-1.5 leading-snug">{label}</p>
             {!!badge && badge > 0 && (
                 <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-danger text-white text-2xs font-bold flex items-center justify-center">
                     {badge > 99 ? "99+" : badge}
@@ -415,9 +442,9 @@ function TailorHome({ stats, isLoading, can }: {
 }) {
     // Same smart-sorted feed as My Tasks (IntelligenceService orders it by
     // deadline-miss risk) — the dashboard shows the top of that queue.
-    const { data: tasks, isLoading: tasksLoading } = useQuery<any[]>({
+    const { data: tasks, isLoading: tasksLoading } = useQuery<TailorHomeTask[]>({
         queryKey: ["tailor-home-tasks"],
-        queryFn: () => get<any[]>("/v1/tailor/tasks"),
+        queryFn: () => get<TailorHomeTask[]>("/v1/tailor/tasks"),
         staleTime: 30_000,
     });
     const top = (tasks ?? []).slice(0, 4);
@@ -433,7 +460,7 @@ function TailorHome({ stats, isLoading, can }: {
 
     // The shared Production due wording and thresholds (productionUi), on the
     // business calendar — the same words as My Tasks and the order page.
-    const dueChip = (t: any) => {
+    const dueChip = (t: TailorHomeTask) => {
         const due = dueInfo(t.production_order?.due_date, t.production_order?.status);
         if (due.tone === "none") return null;
         const pill = { overdue: "bg-danger-light", today: "bg-warning-light", soon: "bg-warning-light", later: "bg-surface-100", none: "" }[due.tone];
@@ -456,7 +483,7 @@ function TailorHome({ stats, isLoading, can }: {
                             <p className="text-sm font-medium text-surface-500">Nothing assigned right now</p>
                             <p className="text-xs text-surface-400 mt-1">New work will appear here the moment it's assigned to you.</p>
                         </div>
-                    ) : top.map((t: any, i: number) => (
+                    ) : top.map((t, i) => (
                         <Link key={t.id} to="/production/my-tasks"
                             className={clsx("flex items-center gap-3 px-4 py-3 hover:bg-surface-50 transition-colors", i === 0 && "bg-brand-50/40")}>
                             <span className={clsx("w-7 h-7 rounded-full flex items-center justify-center text-2xs font-bold shrink-0",
@@ -567,7 +594,7 @@ function ProductionSummaryCard({ stats, loading }: { stats?: DashboardStats; loa
     ] as const;
 
     return (
-        <div className="card overflow-hidden">
+        <div className="card overflow-hidden border border-surface-200/70 shadow-sm">
             <div className="card-header flex items-center justify-between">
                 <h2 className="font-semibold text-sm text-surface-900 flex items-center gap-2">
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2V9M9 21H5a2 2 0 01-2-2V9m0 0h18"/></svg>
@@ -580,19 +607,19 @@ function ProductionSummaryCard({ stats, loading }: { stats?: DashboardStats; loa
                 </h2>
                 <Link to="/production" className="text-xs text-brand-500 hover:underline">View all →</Link>
             </div>
-            {/* Four stages, always one row — small enough to sit across a phone */}
-            <div className="card-body grid grid-cols-4 gap-2">
+            {/* Production stages wrap on narrow screens for legibility. */}
+            <div className="card-body grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {stages.map(({ key, label, color, bg, href }) => (
                     <Link key={key} to={href}
-                        className={clsx("rounded-xl p-2 sm:p-3 text-center hover:opacity-80 transition-opacity", bg)}>
+                        className={clsx("rounded-2xl p-4 text-left hover:opacity-80 transition-opacity focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500", bg)}>
                         {loading ? (
-                            <div className="skeleton h-6 w-8 mx-auto rounded mb-1" />
+                            <div className="skeleton h-6 w-8 rounded mb-1" />
                         ) : (
                             <p className={clsx("text-lg sm:text-2xl font-bold", color)}>
-                                {((stats as any)?.[key] ?? 0).toLocaleString()}
+                                {(stats?.[key] ?? 0).toLocaleString()}
                             </p>
                         )}
-                        <p className="text-2xs text-surface-500 mt-0.5 leading-tight">{label}</p>
+                        <p className="text-xs font-medium text-surface-600 mt-1 leading-tight">{label}</p>
                     </Link>
                 ))}
             </div>
@@ -619,11 +646,10 @@ function roleSubtitle(roles: string[], floorWorker: boolean, moneyLabel?: string
 // ── Role-aware stat grid ───────────────────────────────────────────────────────
 
 function RoleStatGrid({
-    stats, isLoading, roles, floorWorker, can, isAdmin, fmtCurrency, kpis, kpiLoading,
+    stats, isLoading, roles, floorWorker, can, fmtCurrency,
 }: {
     stats?: DashboardStats; isLoading: boolean; roles: string[]; floorWorker: boolean;
-    can: (p: string) => boolean; isAdmin: boolean; fmtCurrency: (n?: number) => string;
-    kpis: any; kpiLoading: boolean;
+    can: (p: string) => boolean; fmtCurrency: (n?: number) => string;
 }) {
     // ── Platform-only (system admin) — accounts, not the business (4D) ──────
     if (stats?.platform_only) {
@@ -842,7 +868,7 @@ export default function DashboardPage() {
 
     // Rich KPIs + revenue trend from the reporting engine
     // Skipped for roles that won't see the revenue row.
-    const { data: kpiData, isLoading: kpiLoading } = useQuery({
+    useQuery({
         queryKey: ["dashboard-kpis", period.days],
         queryFn:  () => reportsApi.dashboardKpis(period.days),
         staleTime: 3 * 60_000,
@@ -857,7 +883,7 @@ export default function DashboardPage() {
     const startDate = new Date(_today); startDate.setUTCDate(_today.getUTCDate() - period.days + 1);
     const _fmt      = (d: Date) => d.toISOString().slice(0, 10);
 
-    const { data: salesData, isLoading: salesLoading } = useQuery({
+    const { data: salesData, isLoading: salesLoading, isError: salesError, refetch: retrySales } = useQuery({
         queryKey: ["dashboard-sales-summary", period.days],
         queryFn:  () => reportsApi.salesSummary({
             start_date: _fmt(startDate),
@@ -870,12 +896,12 @@ export default function DashboardPage() {
     const stats    = data?.stats;
     const activity = data?.recent_activity ?? [];
     const alerts   = data?.alerts          ?? [];
-    const kpis     = (kpiData as any)?.kpis          ?? {};
     // Use salesSummary as the single source of truth for the revenue row.
     // dashboardKpis uses now()->subDays(N) which preserves wall-clock time
     // and can miss same-day orders; salesSummary uses midnight boundaries.
-    const summary  = (salesData as any)?.summary     ?? {};
-    const trend    = ((salesData as any)?.daily_breakdown ?? []) as Array<{ date: string; revenue: number; orders: number }>;
+    const salesSummary = salesData as SalesSummaryResponse | undefined;
+    const summary  = salesSummary?.summary ?? {};
+    const trend    = salesSummary?.daily_breakdown ?? [];
 
     const hour     = new Date().getHours();
     const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
@@ -883,25 +909,27 @@ export default function DashboardPage() {
     const fmtCurrency = (n?: number) =>
         n !== undefined ? `KES ${n.toLocaleString("en-KE", { minimumFractionDigits: 0 })}` : "—";
 
-    const quickActions = useQuickActions(stats, roles, can, floorWorker);
+    const quickActions = useQuickActions(stats, roles, can, floorWorker)
+        .filter(action => canOpenQuickAction(action.href, can));
 
     return (
         <div className="animate-fade-in space-y-4 sm:space-y-6">
             {/* Header + period toggle */}
-            <div className="flex items-start justify-between gap-4 flex-wrap">
+            <div className="flex items-end justify-between gap-4 flex-wrap border-b border-surface-200 pb-5">
                 <div>
-                    <h1 className="page-title">{greeting}, {user?.first_name ?? "there"}</h1>
+                    <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-brand-600">Bethany House · Dashboard</p>
+                    <h1 className="page-title tracking-tight">{greeting}, {user?.first_name ?? "there"}</h1>
                     <p className={clsx("page-subtitle", floorWorker && "hidden sm:block")}>{roleSubtitle(roles, floorWorker, user?.money_view?.label)}</p>
                 </div>
     {!hideFinancials && (
-                    <div className="flex items-center gap-1 bg-surface-100 rounded-xl p-1">
+                    <div className="flex items-center gap-1 bg-white border border-surface-200 rounded-xl p-1 shadow-sm" aria-label="Reporting period">
                         {PERIODS.map(pr => (
                             <button key={pr.days}
-                                onClick={() => setPeriod(pr)}
+                                onClick={() => setPeriod(pr)} aria-pressed={period.days === pr.days}
                                 className={clsx(
                                     "px-3 py-1.5 rounded-lg text-xs font-medium transition-all",
                                     period.days === pr.days
-                                        ? "bg-white text-surface-900 shadow-sm"
+                                        ? "bg-surface-900 text-white shadow-sm"
                                         : "text-surface-500 hover:text-surface-700",
                                 )}>
                                 {pr.label}
@@ -924,7 +952,13 @@ export default function DashboardPage() {
                  Hidden for roles that have no business seeing financials:
                  tailors work on production tasks, procurement officers manage
                  purchasing, POS clerks see only their own till summary. */}
-            {!hideFinancials && (
+            {!hideFinancials && salesError && !salesData && (
+                <div role="alert" className="rounded-2xl border border-warning/20 bg-warning-light px-5 py-4 flex flex-wrap items-center justify-between gap-3 text-sm text-warning-dark">
+                    <span>Sales summary is temporarily unavailable.</span>
+                    <button type="button" onClick={() => void retrySales()} className="font-semibold underline underline-offset-4">Try again</button>
+                </div>
+            )}
+            {!hideFinancials && !(salesError && !salesData) && (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                     <RevenueCard
                         revenue={Number(summary.total_revenue ?? 0) || undefined}
@@ -951,9 +985,8 @@ export default function DashboardPage() {
             {/* Role-aware stat grid */}
             <RoleStatGrid
                 stats={stats} isLoading={isLoading}
-                roles={roles} floorWorker={floorWorker} can={can} isAdmin={isAdmin}
+                roles={roles} floorWorker={floorWorker} can={can}
                 fmtCurrency={fmtCurrency}
-                kpis={kpis} kpiLoading={kpiLoading}
             />
 
             {/* Production queue — shown for admin and users with production access (not the tailor-only view which has its own tasks UI) */}
@@ -964,10 +997,10 @@ export default function DashboardPage() {
             {/* Quick actions first — the operational launchpad now sits where the
                 activity feed used to, full-width as a tappable grid. Tailors have
                 their own icon grid in the hero, so they skip this one. */}
-            {!floorWorker && <QuickActionsPanel actions={quickActions} />}
+            {!floorWorker && <QuickActionsPanel actions={quickActions} canViewReports={canOpenQuickAction("/reports", can)} />}
 
             {/* Recent activity LAST — informational, not operational. Full width. */}
-            <div className="card overflow-hidden">
+            <div className="card overflow-hidden border border-surface-200/70 shadow-sm">
                 <div className="card-header">
                     <h2 className="font-semibold text-sm text-surface-900">Recent Activity</h2>
                 </div>
@@ -990,7 +1023,7 @@ export default function DashboardPage() {
                     ) : (
                         activity.map((item, i) => (
                             <div key={i} className="px-5 py-3.5 flex items-center gap-3 hover:bg-surface-50/50 transition-colors">
-                                <div className="w-8 h-8 rounded-full bg-surface-100 flex items-center justify-center shrink-0 text-surface-500 text-xs font-semibold">
+                                <div className="w-9 h-9 rounded-full bg-brand-50 flex items-center justify-center shrink-0 text-brand-700 text-xs font-semibold ring-4 ring-white">
                                     {item.user?.[0]?.toUpperCase() ?? "?"}
                                 </div>
                                 <div className="flex-1 min-w-0">
@@ -1082,7 +1115,7 @@ function useQuickActions(
     if (roles.includes("procurement_officer")) {
         return [
             { label: "Purchase Orders",  href: "/procurement/purchase-orders", icon: "purchase",  highlight: true },
-            { label: "Receive Goods",    href: "/procurement/grn",             icon: "grn"        },
+            { label: "Receive Goods",    href: "/procurement/goods-receipt",             icon: "grn"        },
             { label: "Raw Materials",    href: "/inventory/materials",         icon: "material"   },
             { label: "Suppliers",        href: "/procurement/suppliers",       icon: "customer"   },
             { label: "Notifications",    href: "/notifications",               icon: "bell",      badge: stats?.unread_notifications },
@@ -1129,27 +1162,28 @@ function useQuickActions(
 
 // ── Quick-actions panel ───────────────────────────────────────────────────────
 
-function QuickActionsPanel({ actions }: { actions: QuickAction[] }) {
+function QuickActionsPanel({ actions, canViewReports }: { actions: QuickAction[]; canViewReports: boolean }) {
+    if (actions.length === 0 && !canViewReports) return null;
     return (
-        <div className="card overflow-hidden">
+        <div className="card overflow-hidden border border-surface-200/70 shadow-sm">
             <div className="card-header flex items-center justify-between">
                 <h2 className="font-semibold text-sm text-surface-900">Quick Actions</h2>
-                <Link to="/reports" className="text-xs text-brand-500 hover:underline">Full reports →</Link>
+                {canViewReports && <Link to="/reports" className="text-xs text-brand-500 hover:underline">Full reports →</Link>}
             </div>
             {/* Full-width tappable grid — big touch targets across a phone, more
                 columns as the screen grows. */}
-            <div className="card-body grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+            <div className="card-body grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 {actions.map(({ label, href, icon, badge, highlight }) => (
                     <Link key={href} to={href}
                         className={clsx(
-                            "relative flex items-center gap-2.5 px-3 py-3 rounded-xl transition-colors text-sm font-medium group border",
+                            "relative flex items-center gap-3 px-4 py-3 rounded-2xl transition-colors text-sm font-medium group border focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500",
                             highlight
                                 ? "bg-brand-50 text-brand-700 border-brand-100 hover:bg-brand-100"
                                 : "text-surface-700 border-line hover:bg-surface-50 hover:border-surface-200",
                         )}>
                         <span className={clsx(
-                            "w-6 flex items-center justify-center shrink-0 transition-colors",
-                            highlight ? "text-brand-500" : "text-surface-400 group-hover:text-brand-500",
+                            "w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors",
+                            highlight ? "bg-white text-brand-600" : "bg-surface-100 text-surface-600 group-hover:text-brand-500",
                         )}>
                             <QuickLinkIcon name={icon} />
                         </span>
@@ -1174,7 +1208,6 @@ const p = { className: "w-5 h-5", fill: "none", viewBox: "0 0 24 24",
     stroke: "currentColor", strokeWidth: 1.75,
     strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
 
-const UserGroupIcon = () => <svg {...p}><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>;
 const ClipboardIcon = () => <svg {...p}><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>;
 const ClockIcon    = () => <svg {...p}><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>;
 const CoinIcon     = () => <svg {...p}><circle cx="12" cy="12" r="10"/><path d="M12 8v8M9.5 10.5h4a1.5 1.5 0 010 3h-3a1.5 1.5 0 000 3h4"/></svg>;
