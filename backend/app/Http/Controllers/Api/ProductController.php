@@ -98,6 +98,7 @@ class ProductController extends Controller
         // so an out-of-stock item is never quoted. `aliases` serialises via the
         // model cast automatically.
         $products->getCollection()->each->append(['in_stock', 'available_qty']);
+        $this->preparePublicProductPrices($products->getCollection(), $request);
         // Overlay any active promotion's discounted sale_price (DISPLAY) — the
         // same PromotionService that checkout CHARGES from, so shelf == charge.
         (new \App\Services\PromotionService())->overlayCollection($products->getCollection());
@@ -125,6 +126,7 @@ class ProductController extends Controller
             $product = Product::with($with)->where('id', $redirectId)->published()->firstOrFail();
 
             $this->preparePublicVariantPrices($product, $product->variants, $request);
+            $this->preparePublicProductPrices([$product], $request);
             (new \App\Services\PromotionService())->overlayProduct($product);
             $payload = $this->formatPublic($product);
             $payload['redirected_from'] = $slug; // clients may 301 to $payload['slug']
@@ -132,6 +134,7 @@ class ProductController extends Controller
         }
 
         $this->preparePublicVariantPrices($product, $product->variants, $request);
+        $this->preparePublicProductPrices([$product], $request);
         (new \App\Services\PromotionService())->overlayProduct($product);
         return response()->json(['product' => $this->formatPublic($product)]);
     }
@@ -175,6 +178,38 @@ class ProductController extends Controller
         // Overlay the parent's active promotion onto variant sale_prices (display).
         (new \App\Services\PromotionService())->overlayVariants($product, $variants);
         return response()->json(['data' => $variants]);
+    }
+
+    /** Project missing parent prices for public display using checkout's stored rows. */
+    private function preparePublicProductPrices(iterable $products, Request $request): void
+    {
+        $codes = DB::table('currencies')->where('is_active', true)->pluck('code')
+            ->map(fn ($code) => strtoupper((string) $code))->all();
+        $asked = $request->query('currency');
+        if (is_string($asked) && preg_match('/^[A-Za-z]{3}$/', $asked)) $codes[] = strtoupper($asked);
+
+        foreach ($products as $product) {
+            // The product relation includes variant rows. Only its own stored
+            // rows are valid sources for a product-level checkout quote.
+            $stored = $product->prices->whereNull('product_variant_id');
+            foreach (array_unique($codes) as $currency) {
+                if ($stored->contains(fn ($row) => strtoupper((string) $row->currency_code) === $currency
+                    && (float) $row->regular_price > 0)) continue;
+                $resolved = \App\Services\CurrencyPricing::priceIn($stored, $currency);
+                if ($resolved === null) continue;
+                $prices = $product->prices->reject(fn ($row) => $row->product_variant_id === null
+                    && strtoupper((string) $row->currency_code) === $currency);
+                $row = new ProductPrice();
+                $row->forceFill(['product_id' => $product->id, 'product_variant_id' => null,
+                    'currency_code' => $currency, 'regular_price' => $resolved['regular_price'],
+                    'sale_price' => $resolved['sale_price'], 'sale_start_date' => null, 'sale_end_date' => null]);
+                $row->setAttribute('id', null);
+                $row->setAttribute('is_computed', true);
+                $row->setAttribute('price_origin', 'converted');
+                $prices->push($row);
+                $product->setRelation('prices', $prices);
+            }
+        }
     }
 
     /**
