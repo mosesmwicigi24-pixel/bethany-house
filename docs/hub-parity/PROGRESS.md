@@ -1,8 +1,9 @@
 # Tailors Hub audit progress
 
-### Offline sync remediation design — 30 November 2026, Codex (claimed)
+### Offline sync remediation design — 30 November 2026, Codex (claim released; unresolved)
 
 - Taking a new temporary `apple/Tests/BethanyKitTests/OfflineRaceProofTests.swift` in `/private/tmp/bethany-tailors-queue` to independently reproduce the Apple ordering issue. No shared queue, server, or production configuration changes until ordering, retry, and compatibility requirements are verified.
+- A controlled Swift actor test reproduced the same newer-before-older completion as the earlier Android test. The temporary failing proof is at `/private/tmp/OfflineRaceProofTests.swift` and is not part of CI. No app or server fix is claimed. Android passkey end-to-end setup remains blocked: owner confirmed there is no Play signing fingerprint or controlled HTTPS test host yet. iPhone simulator build and ReturningUserTests passed for the shared sign-in changes.
 
 ### Password-only sign-in after a session ends — 30 November 2026, Claude (claim released; iPhone build and device review open)
 
