@@ -85,4 +85,31 @@ class VariantOrderLineCurrencyTest extends TestCase
         $this->assertSame(0, $this->order->fresh()->items()->count());
         $this->assertEquals(0, (float) $this->order->fresh()->total_amount);
     }
+
+    public function test_inherited_variant_order_line_prefers_new_parent_currency_price_over_conversion(): void
+    {
+        $variant = ProductVariant::create(['product_id' => $this->product->id, 'sku' => 'ORDER-FX-INHERIT',
+            'variant_name' => 'Inherited', 'attributes' => [], 'is_active' => true]);
+        ProductPrice::create(['product_id' => $this->product->id, 'product_variant_id' => $variant->id,
+            'currency_code' => 'KES', 'regular_price' => 10000]);
+        ProductPrice::create(['product_id' => $this->product->id, 'currency_code' => 'EUR', 'regular_price' => 110]);
+        $this->assertFalse(ProductPrice::where('product_variant_id', $variant->id)->where('currency_code', 'EUR')->exists());
+        $this->putJson("/api/v1/admin/orders/{$this->order->id}/items", ['items' => [[
+            'product_id' => $this->product->id, 'product_variant_id' => $variant->id, 'quantity' => 1,
+        ]]])->assertOk();
+        $this->assertEquals(110, (float) $this->order->fresh()->items()->firstOrFail()->unit_price);
+    }
+
+    public function test_inherited_variant_without_price_rows_still_uses_parent_currency_price(): void
+    {
+        $variant = ProductVariant::create(['product_id' => $this->product->id, 'sku' => 'ORDER-FX-EMPTY',
+            'variant_name' => 'No rows', 'attributes' => [], 'is_active' => true]);
+        ProductPrice::create(['product_id' => $this->product->id, 'currency_code' => 'EUR', 'regular_price' => 110]);
+        $this->assertSame(0, ProductPrice::where('product_variant_id', $variant->id)->count());
+        $this->assertEquals(110, CurrencyPricing::catalogue($this->product->id, $variant->id, 'EUR')['regular_price']);
+        $this->putJson("/api/v1/admin/orders/{$this->order->id}/items", ['items' => [[
+            'product_id' => $this->product->id, 'product_variant_id' => $variant->id, 'quantity' => 1,
+        ]]])->assertOk();
+        $this->assertEquals(110, (float) $this->order->fresh()->items()->firstOrFail()->unit_price);
+    }
 }

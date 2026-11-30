@@ -689,7 +689,7 @@ class OrderLineEditor
     {
         $priced = CurrencyPricing::priceIn(
             CurrencyPricing::rowsFor($variantId ? null : $productId, $variantId),
-            $currency
+            $currency, $productId, $variantId
         );
 
         if (!$priced) {

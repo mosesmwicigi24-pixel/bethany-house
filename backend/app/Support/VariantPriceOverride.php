@@ -70,7 +70,17 @@ final class VariantPriceOverride
 
     public static function state(array $material): array
     {
-        return ['mode' => $material['mode'], 'prices' => self::prices($material, false)];
+        $prices = self::prices($material, false);
+        if ($material['mode'] === 'inherit') {
+            // A parent row may have been added by a model writer that leaves
+            // missing variant rows absent. Its explicit amount is still the
+            // inherited selling price and must be the approval baseline.
+            foreach (self::prices($material, true) as $code => $row) {
+                if (!isset($prices[$code]) || (float) $prices[$code]['regular_price'] <= 0) $prices[$code] = $row;
+            }
+            ksort($prices);
+        }
+        return ['mode' => $material['mode'], 'prices' => $prices];
     }
 
     /** @return array{mode:string, prices:array, baseline:string} */

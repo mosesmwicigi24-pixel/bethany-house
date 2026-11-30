@@ -2973,7 +2973,7 @@ class PosController extends Controller
                 // quoting a KES figure as USD is how orders got mispriced, so
                 // the tile carries "no price" and the cashier cannot sell it
                 // until the shop sets one.
-                $priced = CurrencyPricing::priceIn($v->prices, $currency);
+                $priced = CurrencyPricing::priceIn($v->prices, $currency, $product->id, $v->id);
 
                 $taxRateDecimal = TaxCalculationService::rateForProduct($product->id);
 
@@ -3369,8 +3369,10 @@ class PosController extends Controller
                 $mtoUnitPrice = (float)($pi['unit_price'] ?? 0);
                 if ($mtoUnitPrice === 0.0) {
                     $mtoRows = CurrencyPricing::rowsFor($mtoProductId ?: null, $mtoVariantId);
-                    if ($mtoRows->isNotEmpty()) {
-                        $priced = CurrencyPricing::priceIn($mtoRows, $resolvedCurrency);
+                    $parentHasPrices = $mtoVariantId && DB::table('product_prices')->where('product_id', $mtoProductId)
+                        ->whereNull('product_variant_id')->where('regular_price', '>', 0)->exists();
+                    if ($mtoRows->isNotEmpty() || $parentHasPrices) {
+                        $priced = CurrencyPricing::priceIn($mtoRows, $resolvedCurrency, $mtoProductId ?: null, $mtoVariantId);
                         if (!$priced) {
                             DB::rollBack();
                             return response()->json([
@@ -3886,8 +3888,10 @@ class PosController extends Controller
                 $mtoUnitPrice = (float)($pi['unit_price'] ?? 0);
                 if ($hubPrices || $mtoUnitPrice === 0.0) {
                     $mtoRows = CurrencyPricing::rowsFor($mtoProductId ?: null, $mtoVariantId);
-                    if ($hubPrices || $mtoRows->isNotEmpty()) {
-                        $priced = CurrencyPricing::priceIn($mtoRows, $currencyCode);
+                    $parentHasPrices = $mtoVariantId && DB::table('product_prices')->where('product_id', $mtoProductId)
+                        ->whereNull('product_variant_id')->where('regular_price', '>', 0)->exists();
+                    if ($hubPrices || $mtoRows->isNotEmpty() || $parentHasPrices) {
+                        $priced = CurrencyPricing::priceIn($mtoRows, $currencyCode, $mtoProductId ?: null, $mtoVariantId);
                         if (!$priced) {
                             DB::rollBack();
                             return response()->json([

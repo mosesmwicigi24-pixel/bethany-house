@@ -265,6 +265,34 @@ class VariantPriceOverrideTest extends TestCase
         $this->assertEquals(10000, (float) $this->price($this->variant->id, 'KES')->regular_price);
     }
 
+    public function test_missing_inherited_currency_uses_parent_price_for_checkout_and_approval_baseline(): void
+    {
+        DB::table('currencies')->updateOrInsert(['code' => 'EUR'], ['name' => 'EUR', 'symbol' => 'EUR',
+            'exchange_rate' => .009, 'reporting_rate_to_kes' => 110, 'is_base' => false,
+            'is_active' => false, 'priced_from' => null]);
+        CurrencyPricing::forget(); ReportingCurrency::forget();
+        $this->row(null, 'EUR', 110);
+        $this->assertNull($this->price($this->variant->id, 'EUR'));
+        // KES 10,000 would convert to EUR 90, but this parent price is EUR 110.
+        $this->assertEquals(110, CurrencyPricing::catalogue($this->product->id, $this->variant->id, 'EUR')['regular_price']);
+        $this->set($this->admin, ['mode' => 'custom', 'kes_price' => 10000])->assertOk();
+        $proposal = ChangeProposal::where('event', 'variant_price_override')->latest('id')->firstOrFail();
+        $this->assertSame(ChangeProposal::PENDING, $proposal->status, 'EUR 110 to EUR 90 exceeds the direct band.');
+        $this->assertSame('inherit', $this->variant->fresh()->price_override_mode);
+    }
+
+    public function test_missing_inherited_currency_with_duplicate_parent_rows_is_unpriceable(): void
+    {
+        DB::table('currencies')->updateOrInsert(['code' => 'EUR'], ['name' => 'EUR', 'symbol' => 'EUR',
+            'exchange_rate' => .009, 'reporting_rate_to_kes' => 110, 'is_base' => false,
+            'is_active' => false, 'priced_from' => null]);
+        CurrencyPricing::forget();
+        $this->row(null, 'EUR', 110);
+        DB::table('product_prices')->insert(['product_id' => $this->product->id, 'product_variant_id' => null,
+            'currency_code' => 'EUR', 'regular_price' => 120, 'created_at' => now(), 'updated_at' => now()]);
+        $this->assertNull(CurrencyPricing::catalogue($this->product->id, $this->variant->id, 'EUR'));
+    }
+
     public function test_cost_blind_approval_presentation_does_not_reveal_cost_percentage(): void
     {
         $this->set($this->admin, ['mode' => 'custom', 'kes_price' => 13000])->assertOk();

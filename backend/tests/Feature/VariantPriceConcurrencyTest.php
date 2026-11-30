@@ -210,7 +210,7 @@ class VariantPriceConcurrencyTest extends TestCase
         [$process, $tag] = $this->worker('approve', $request->id, $this->finance->id);
         try {
             $this->awaitProductLock($process, $tag);
-            ProductPrice::create(['product_id' => $this->product->id, 'currency_code' => 'EUR', 'regular_price' => 90]);
+            ProductPrice::create(['product_id' => $this->product->id, 'currency_code' => 'EUR', 'regular_price' => 110]);
             DB::commit();
             $result = $this->workerResult($process);
             $this->assertSame('refused', $result['outcome'], json_encode($result));
@@ -219,7 +219,8 @@ class VariantPriceConcurrencyTest extends TestCase
             $this->assertSame('inherit', $this->variant->fresh()->price_override_mode);
             foreach ([$this->variant, $this->sibling] as $variant) {
                 $this->assertEqualsCanonicalizing(['KES' => 10000.0, 'USD' => 100.0], $this->prices($variant));
-                $this->assertEquals(90, (float) ProductPrice::where('product_variant_id', $variant->id)->where('currency_code', 'EUR')->value('regular_price'));
+                $this->assertNull(ProductPrice::where('product_variant_id', $variant->id)->where('currency_code', 'EUR')->first());
+                $this->assertEquals(110, CurrencyPricing::catalogue($this->product->id, $variant->id, 'EUR')['regular_price']);
             }
             $this->assertSame(ApprovalRequest::PENDING, $request->fresh()->status);
             $this->assertSame(0, ApprovalSignature::where('approval_request_id', $request->id)->count());
@@ -237,7 +238,7 @@ class VariantPriceConcurrencyTest extends TestCase
         CurrencyPricing::forget(); ReportingCurrency::forget();
         DB::beginTransaction();
         DB::table('products')->where('id', $this->product->id)->lockForUpdate()->first();
-        [$process, $tag] = $this->worker('insert-parent-eur', $this->product->id, $this->owner->id, 90);
+        [$process, $tag] = $this->worker('insert-parent-eur', $this->product->id, $this->owner->id, 110);
         try {
             $this->awaitProductLock($process, $tag);
             $decision = app(ProposalService::class)->propose('variant_price_override', $this->variant->id,
@@ -250,7 +251,8 @@ class VariantPriceConcurrencyTest extends TestCase
             $this->assertEqualsCanonicalizing(['KES' => 10500.0, 'USD' => 105.0], $this->prices($this->variant));
             $this->assertNull(ProductPrice::where('product_variant_id', $this->variant->id)->where('currency_code', 'EUR')->first());
             $this->assertEquals(94.5, CurrencyPricing::catalogue($this->product->id, $this->variant->id, 'EUR')['regular_price']);
-            $this->assertEquals(90, (float) ProductPrice::where('product_variant_id', $this->sibling->id)->where('currency_code', 'EUR')->value('regular_price'));
+            $this->assertNull(ProductPrice::where('product_variant_id', $this->sibling->id)->where('currency_code', 'EUR')->first());
+            $this->assertEquals(110, CurrencyPricing::catalogue($this->product->id, $this->sibling->id, 'EUR')['regular_price']);
         } finally {
             if (DB::transactionLevel() > 0) DB::rollBack(0);
             if ($process->isRunning()) $process->stop(1);

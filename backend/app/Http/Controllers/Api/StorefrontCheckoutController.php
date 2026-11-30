@@ -158,7 +158,7 @@ class StorefrontCheckoutController extends Controller
             }
 
             $priceRows = $variant ? $variant->prices : $product->prices;
-            $price     = CurrencyPricing::priceIn($priceRows, $currency);
+            $price     = CurrencyPricing::priceIn($priceRows, $currency, $product->id, $variant?->id);
             if (!$price) {
                 $name = $product->translations->first()?->name ?? $item['slug'];
 
