@@ -351,7 +351,56 @@ class StorefrontGuestCheckoutTest extends TestCase
         $this->assertNull($item->product_variant_id);
         $this->assertEquals(5000, (float) $item->unit_price);
         \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')->once()
+            ->with('storefront_legacy_final_attempt', []);
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')->once()
+            ->with('storefront_legacy_order_created', []);
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')->once()
             ->with('storefront_legacy_variable_without_variant_attempt', ['product_id' => $product->id]);
+    }
+
+    public function test_legacy_selected_variant_attempt_and_idempotent_replay_are_counted_separately_without_pii(): void
+    {
+        $product = $this->makeProduct(['product_type' => 'variable'], ['KES' => 5000]);
+        $variant = ProductVariant::create(['product_id' => $product->id, 'sku' => $product->sku . '-LOG',
+            'variant_name' => '8 inches', 'attributes' => ['Size' => '8'], 'is_active' => true]);
+        $payload = $this->payload($product, ['client_request_id' => 'legacy-observation-replay',
+            'items' => [['slug' => $product->slug, 'variant_id' => $variant->id, 'quantity' => 1]]]);
+        \Illuminate\Support\Facades\Log::spy();
+        $first = $this->postJson('/api/v1/storefront/orders', $payload)->assertCreated();
+        $this->postJson('/api/v1/storefront/orders', $payload)->assertOk()
+            ->assertJsonPath('order.order_number', $first->json('order.order_number'));
+        $this->assertSame(1, Order::count());
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')->twice()
+            ->with('storefront_legacy_final_attempt', []);
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')->once()
+            ->with('storefront_legacy_order_created', []);
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('notice')->once()
+            ->with('storefront_legacy_idempotent_replay', []);
+        \Illuminate\Support\Facades\Log::shouldNotHaveReceived('notice',
+            ['storefront_legacy_variable_without_variant_attempt', ['product_id' => $product->id]]);
+    }
+
+    public function test_preview_and_quoted_order_do_not_emit_legacy_events(): void
+    {
+        $product = $this->makeProduct([], ['KES' => 1500]);
+        $payload = $this->payload($product, ['country_code' => 'KE']);
+        \Illuminate\Support\Facades\Log::spy();
+        $preview = $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true])->assertOk();
+        $this->postJson('/api/v1/storefront/orders', [...$payload, 'quote_token' => $preview->json('quote_token')])
+            ->assertCreated();
+        foreach (['storefront_legacy_final_attempt', 'storefront_legacy_order_created', 'storefront_legacy_idempotent_replay'] as $event) {
+            \Illuminate\Support\Facades\Log::shouldNotHaveReceived('notice', [$event, []]);
+        }
+    }
+
+    public function test_legacy_telemetry_failure_does_not_block_checkout(): void
+    {
+        $product = $this->makeProduct([], ['KES' => 1500]);
+        \Illuminate\Support\Facades\Log::spy();
+        \Illuminate\Support\Facades\Log::shouldReceive('notice')
+            ->with('storefront_legacy_final_attempt', [])->once()->andThrow(new \RuntimeException('test logger failure'));
+        $this->postJson('/api/v1/storefront/orders', $this->payload($product))->assertCreated();
+        $this->assertSame(1, Order::count());
     }
 
     public function test_inactive_or_other_products_variant_is_rejected(): void

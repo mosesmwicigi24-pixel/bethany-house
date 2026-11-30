@@ -107,10 +107,18 @@ class StorefrontCheckoutController extends Controller
             'items.*.variant_id'     => 'nullable|integer|exists:product_variants,id',
         ]);
 
+        // Rollout telemetry is an event count, not a unique-client count.
+        // It intentionally contains no request/customer identifiers. Invalid
+        // or throttled requests may not reach this point, and silent/offline
+        // clients cannot be inferred from an absence of events.
+        $legacyFinal = empty($validated['preview']) && empty($validated['quote_token']);
+        if ($legacyFinal) $this->observeLegacy('storefront_legacy_final_attempt');
+
         // ── Idempotency: same client_request_id → same order ─────────────────
         if (empty($validated['preview']) && !empty($validated['client_request_id'])) {
             $existing = Order::withoutViewerScope()->where('client_request_id', $validated['client_request_id'])->first();
             if ($existing) {
+                if ($legacyFinal) $this->observeLegacy('storefront_legacy_idempotent_replay');
                 return response()->json([
                     'message'      => 'Order already placed',
                     'order'        => $this->orderSummary($existing),
@@ -173,7 +181,7 @@ class StorefrontCheckoutController extends Controller
                 }
                 // Attempt counter for rollout monitoring; never log customer
                 // details, request bodies, addresses or payment identifiers.
-                \Illuminate\Support\Facades\Log::notice('storefront_legacy_variable_without_variant_attempt', [
+                $this->observeLegacy('storefront_legacy_variable_without_variant_attempt', [
                     'product_id' => $product->id,
                 ]);
             }
@@ -436,6 +444,8 @@ class StorefrontCheckoutController extends Controller
             return ServerError::respond($e, 'Failed to create order');
         }
 
+        if ($legacyFinal) $this->observeLegacy('storefront_legacy_order_created');
+
         try {
             NotificationService::orderPlaced($order->id, $order->order_number);
         } catch (\Throwable $e) {
@@ -462,6 +472,18 @@ class StorefrontCheckoutController extends Controller
             'order'        => $this->orderSummary($order),
             'payment_link' => $this->paymentLink($paymentToken),
         ], 201);
+    }
+
+    /** Non-identifying rollout telemetry must never prevent a checkout. */
+    private function observeLegacy(string $event, array $context = []): void
+    {
+        try {
+            \Illuminate\Support\Facades\Log::notice($event, $context);
+        } catch (\Throwable $e) {
+            // Fixed text only: logger failures must neither expose the request
+            // nor turn a successfully created order into an ambiguous failure.
+            error_log('Storefront legacy telemetry unavailable.');
+        }
     }
 
     /** Sign the validated request and the exact server-resolved order amounts. */
