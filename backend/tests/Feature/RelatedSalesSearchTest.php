@@ -39,10 +39,10 @@ class RelatedSalesSearchTest extends TestCase
         Quotation::create(['quote_number' => 'QUO-SEARCH-88', 'converted_order_id' => $order->id]);
         DB::table('sales_documents')->insert(['type' => 'receipt', 'number' => 'RCP-SEARCH-88', 'documentable_type' => Order::class, 'documentable_id' => $order->id, 'issued_at' => now(), 'status' => 'issued', 'currency_code' => 'KES']);
         Payment::create(['order_id' => $order->id, 'payment_number' => 'PAY-SEARCH-88', 'provider_reference' => 'TXN-SEARCH-88', 'payment_method' => 'mpesa', 'amount' => 100, 'currency_code' => 'KES']);
-        foreach (['SHP-SEARCH-88', 'TRACK-SEARCH-88', 'POS-SEARCH-88', 'buyer@example.test', '+254712345678', 'RCP-SEARCH-88', 'QUO-SEARCH-88', 'TXN-SEARCH-88'] as $term) {
+        foreach (['SHP-SEARCH-88', 'TRACK-SEARCH-88', 'POS-SEARCH-88', 'buyer@example.test', '+254712345678', '345 678', 'RCP-SEARCH-88', 'QUO-SEARCH-88', 'TXN-SEARCH-88'] as $term) {
             $this->getJson('/api/v1/admin/shipments?search=' . urlencode($term))->assertOk()->assertJsonPath('data.0.id', $shipment)->assertJsonCount(1, 'data');
         }
-        foreach (['POS-SEARCH-88', 'buyer@example.test', '+254712345678', 'RCP-SEARCH-88', 'QUO-SEARCH-88', 'TXN-SEARCH-88'] as $term) {
+        foreach (['POS-SEARCH-88', 'buyer@example.test', '+254712345678', '345 678', 'RCP-SEARCH-88', 'QUO-SEARCH-88', 'TXN-SEARCH-88'] as $term) {
             $this->getJson('/api/v1/admin/pos/outstanding-balances?search=' . urlencode($term))->assertOk()->assertJsonPath('data.0.id', $order->id)->assertJsonCount(1, 'data');
         }
         $this->getJson('/api/v1/admin/shipments?start_date=2026-03-02')->assertOk()->assertJsonCount(0, 'data');
@@ -67,7 +67,7 @@ class RelatedSalesSearchTest extends TestCase
         foreach (['shipments', 'pos/outstanding-balances'] as $endpoint) {
             $this->getJson('/api/v1/admin/' . $endpoint . '?search=RCP-SCOPE-' . $theirs->id)->assertOk()->assertJsonCount(0, 'data');
             $this->getJson('/api/v1/admin/' . $endpoint . '?search=RCP-SCOPE-' . $mine->id)->assertOk()->assertJsonCount(1, 'data');
-            foreach (['hidden@example.test', 'hidden', '0712345678'] as $term) {
+            foreach (['hidden@example.test', 'hidden', '0712345678', '345678', '345 678'] as $term) {
                 $this->getJson('/api/v1/admin/' . $endpoint . '?search=' . urlencode($term))->assertOk()->assertJsonCount(0, 'data');
             }
             $this->getJson('/api/v1/admin/' . $endpoint . '?search=%25%25%25')->assertOk()->assertJsonCount(0, 'data');

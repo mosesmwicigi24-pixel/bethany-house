@@ -107,11 +107,12 @@ class InterestCartAdminController extends Controller
         $phone = $contacts ? \App\Support\CustomerSearch::wholePhone($term) : null;
         $canonical = $phone !== null ? Phone::canonical($phone) : null;
         $orders = \App\Support\SalesSearch::orders(\App\Models\Order::query()->select('orders.order_number'), $term, $user, $visible);
-        $query->where(function ($w) use ($like, $visible, $canonical, $orders) {
+        $query->where(function ($w) use ($like, $visible, $canonical, $orders, $contacts, $term) {
             \App\Support\SalesSearch::matchText($w, 'interest_carts.token', $like, $visible);
             \App\Support\SalesSearch::matchText($w, 'interest_carts.name', $like, $visible, true);
             \App\Support\SalesSearch::matchText($w, 'interest_carts.order_ref', $like, $visible, true);
             if ($canonical !== null) $w->orWhere('interest_carts.phone_canonical', $canonical);
+            if ($contacts) \App\Support\SalesSearch::orWherePhoneFragment($w, 'interest_carts.phone_canonical', $term);
             $w->orWhereIn('interest_carts.order_ref', $orders);
         });
     }

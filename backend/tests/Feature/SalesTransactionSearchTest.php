@@ -60,7 +60,7 @@ class SalesTransactionSearchTest extends TestCase
             'created_at' => now(), 'updated_at' => now(),
         ]);
 
-        foreach (['wanjiku@example.test', '0712345678', 'ORDER-SEARCH-771', 'INV-SEARCH-771', 'RCP-SEARCH-771', 'QUO-SEARCH-771', 'PAY-SEARCH-771', 'PROV-SEARCH-771', 'TXN-SEARCH-771'] as $term) {
+        foreach (['wanjiku@example.test', '0712345678', '345678', '345 678', 'ORDER-SEARCH-771', 'INV-SEARCH-771', 'RCP-SEARCH-771', 'QUO-SEARCH-771', 'PAY-SEARCH-771', 'PROV-SEARCH-771', 'TXN-SEARCH-771'] as $term) {
             $params = http_build_query(['search' => $term]);
             $response = $this->getJson('/api/v1/admin/payment-transactions?' . $params)->assertOk();
             $this->assertSame([$payment->id], collect($response->json('data'))->pluck('id')->all(), $term);
@@ -161,7 +161,7 @@ class SalesTransactionSearchTest extends TestCase
             'customer_email' => 'masked-order@example.test', 'customer_phone' => '0712345678',
         ]);
         Payment::factory()->create(['order_id' => $order->id, 'provider_reference' => 'VISIBLE-PROVIDER-8']);
-        foreach (['masked-order@example.test', '0712345678', 'masked-order'] as $term) {
+        foreach (['masked-order@example.test', '0712345678', '345678', '345 678', 'masked-order'] as $term) {
             $this->getJson('/api/v1/admin/payment-transactions?' . http_build_query(['search' => $term]))
                 ->assertOk()->assertJsonPath('total', 0);
         }

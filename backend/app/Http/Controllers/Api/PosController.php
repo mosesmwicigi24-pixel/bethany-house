@@ -2601,13 +2601,14 @@ class PosController extends Controller
                     $like = \App\Support\CustomerSearch::contains($term);
                     $phone = $contacts ? \App\Support\CustomerSearch::wholePhone($term) : null;
                     $related = $maySeeOrders ? \App\Support\SalesSearch::orders(Order::query()->select('orders.id'), $term, $user, $visible) : null;
-                    $query->where(function ($q) use ($like, $contacts, $visible, $phone, $related) {
+                    $query->where(function ($q) use ($like, $contacts, $visible, $phone, $related, $term) {
                         \App\Support\SalesSearch::matchText($q, 'orders.order_number', $like, $visible);
                         \App\Support\SalesSearch::matchText($q, 'orders.customer_first_name', $like, $visible, true);
                         \App\Support\SalesSearch::matchText($q, 'orders.customer_last_name', $like, $visible, true);
                         \App\Support\SalesSearch::matchFullName($q, 'orders', $like, $visible);
                         if ($contacts) {
                             $q->orWhere('orders.customer_email', 'ILIKE', $like)->orWhere('orders.customer_phone', 'ILIKE', $like);
+                            \App\Support\SalesSearch::orWherePhoneFragment($q, 'orders.customer_phone', $term);
                             if ($phone !== null) $q->orWhereRaw('normalize_phone(orders.customer_phone) = normalize_phone(?)', [$phone]);
                         }
                         if ($related !== null) $q->orWhereIn('orders.id', $related);

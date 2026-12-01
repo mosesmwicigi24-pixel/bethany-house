@@ -60,6 +60,7 @@ class InterestCartSalesSearchTest extends TestCase
         $this->assertSame([], $this->find('outside@example.test'), 'another outlet remains hidden');
         $this->assertSame([], $this->find('other@example.test'), 'another user’s order email stays outside own scope');
         $this->assertSame([$a->id], $this->find('+254712345678'));
+        $this->assertSame([$a->id], $this->find('345 678'));
         $this->assertSame([$exact->id], $this->find('exact111'), 'whole token opens the unlinked cart');
         $this->assertSame([$exact->id], $this->find('bH-ExAcT111'), 'prefixed stored token matches mixed-case prefix');
         $this->assertSame([$bare->id], $this->find('bH-bArE_001'), 'bare stored token matches a prefixed mixed-case search');

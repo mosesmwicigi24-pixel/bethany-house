@@ -63,6 +63,11 @@ class PendingQueueSearchTest extends TestCase
         $this->assertSame(1, $filtered['matches']['total_count']);
         $this->assertSame($target->id, $filtered['rows'][0]['id']);
         $this->assertTrue($filtered['rows'][0]['possible_duplicate'], 'duplicate remains visible even when its peer is filtered out');
+
+        $phoneFiltered = $this->queue(['search' => '345 678'])->assertOk()->json();
+        $this->assertSame($all['summary'], $phoneFiltered['summary']);
+        $this->assertSame(2, $phoneFiltered['matches']['total_count']);
+        $this->assertContains($target->id, array_column($phoneFiltered['rows'], 'id'), 'partial phone search must run before the 500-row cap');
     }
 
     public function test_date_search_keeps_whole_queue_summary_and_rejects_an_invalid_range(): void

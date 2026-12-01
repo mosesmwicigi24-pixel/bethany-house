@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { invoiceApi, type Invoice } from "@/api/invoices";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
@@ -51,6 +51,7 @@ function orderIsDead(inv: Invoice): boolean {
 
 export default function InvoicesPage() {
     const navigate = useNavigate();
+    const location = useLocation();
     const toast = useToastStore();
     const qc = useQueryClient();
     const { isSuperAdmin } = usePermissions();
@@ -70,7 +71,7 @@ export default function InvoicesPage() {
         onError: (e: ApiError) => toast.error(e.message),
     });
     const [page, setPage] = useState(1);
-    const [search, setSearch] = useState("");
+    const [search, setSearch] = useState(() => typeof location.state?.salesSearch === "string" ? location.state.salesSearch : "");
     const [statusFilter, setStatusFilter] = useState("");
     const [startDate, setStartDate] = useState("");
     const [endDate, setEndDate] = useState("");

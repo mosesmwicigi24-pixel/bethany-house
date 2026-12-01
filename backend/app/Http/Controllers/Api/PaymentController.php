@@ -1322,8 +1322,7 @@ class PaymentController extends Controller
         if ($term === '') return;
 
         $match = \App\Support\CustomerSearch::contains($term);
-        $real = preg_replace('/[\s%_*?]+/u', '', $term) ?? '';
-        $contacts = mb_strlen($real) >= \App\Support\CustomerSearch::MIN
+        $contacts = \App\Support\SalesSearch::contactsAllowed($request->user(), 'payments.view', $term)
             && \App\Support\CustomerContacts::isFull(\App\Support\CustomerContacts::policyFor($request->user(), 'payments.view'));
         $contactTerm = \App\Support\SalesSearch::isContactTerm($term);
         if ($contactTerm && !$contacts) {
@@ -1350,6 +1349,7 @@ class PaymentController extends Controller
                 $q->orWhere('payments.provider_reference', 'ILIKE', $match)
                     ->orWhere('payments.provider_transaction_id', 'ILIKE', $match)
                     ->orWhere('payments.phone_number', 'ILIKE', $match);
+                \App\Support\SalesSearch::orWherePhoneFragment($q, 'payments.phone_number', $term);
                 if ($phone !== null) $q->orWhereRaw('normalize_phone(payments.phone_number) = normalize_phone(?)', [$term]);
             }
             // A ledger grant alone must not reveal order matches. whereHas
@@ -1362,6 +1362,7 @@ class PaymentController extends Controller
                     if ($orderContacts) {
                         $order->orWhere('orders.customer_email', 'ILIKE', $match)
                             ->orWhere('orders.customer_phone', 'ILIKE', $match);
+                        \App\Support\SalesSearch::orWherePhoneFragment($order, 'orders.customer_phone', $term);
                         if ($phone !== null) $order->orWhereRaw('normalize_phone(orders.customer_phone) = normalize_phone(?)', [$term]);
                     }
                     $order->orWhereExists(function ($documents) use ($match, $orderContacts) {

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { SearchAllSalesLink } from "@/components/orders/SearchAllSalesLink";
 
 /** Search the complete server-side list, not just the rows on this page. */
 export function DocumentSearchFilters({
@@ -36,7 +37,7 @@ export function DocumentSearchFilters({
                 </label>
                 {hasFilters && <button type="button" onClick={clear} className="btn-ghost btn-sm text-danger self-end">Clear filters</button>}
             </div>
-            <p className="text-xs text-surface-500">Search by document or order number, customer name, email or phone within your access. Dates filter {dateLabel.toLowerCase()}.</p>
+            <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-surface-500">Search by document or order number, customer name, email or phone within your access. Dates filter {dateLabel.toLowerCase()}.</p><SearchAllSalesLink search={search} /></div>
         </div>
     );
 }
