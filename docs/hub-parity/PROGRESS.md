@@ -1,8 +1,9 @@
 # Tailors Hub audit progress
 
-### Android API 36 — 1 December 2026, Codex (claimed)
+### Android API 36 — 1 December 2026, Codex (claim released; device review open)
 
 - Taking `android/app/build.gradle.kts`, `android/core/build.gradle.kts`, and `android/gradle/libs.versions.toml` to update the compile and target SDK, compatible Android Gradle plugin, and Play release version code. Build and test both flavours; check Android 16 behavior. Keep unfinished offline sync prototype out of release artifacts.
+- Updated compile/target SDK to 36, Android Gradle plugin to 8.13.2, and release version code to 2. In a clean isolated source snapshot, Tailors signed release AAB/APK, Hub debug build and core unit tests passed; APK metadata reports com.tailorshub.com, version 2 and target SDK 36, and both release artifacts use the Tailors upload certificate. API 36 emulator could not start because its system image is absent; edge-to-edge and large-screen behavior, full app tests, CI and Play acceptance remain unverified. Artifacts do not contain the unfinished offline sync fix.
 
 ### Offline task sync implementation — 1 December 2026, Codex (claim released; incomplete)
 

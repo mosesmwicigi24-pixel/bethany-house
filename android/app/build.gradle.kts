@@ -17,13 +17,13 @@ fun prop(name: String, default: String = ""): String =
 
 android {
     namespace = "ke.co.bethanyhouse.hub"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "ke.co.bethanyhouse.hub"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 1
+        targetSdk = 36
+        versionCode = 2
         versionName = "2.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
