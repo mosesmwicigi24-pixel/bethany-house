@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
@@ -197,7 +198,11 @@ class InterestCartLedgerTest extends TestCase
         $this->getJson('/api/v1/admin/interest-carts?q=0QVP2358')->assertStatus(403);
 
         $clerk = User::factory()->create();
-        $clerk->givePermissionTo(Permission::findOrCreate('orders.view', 'sanctum'));
+        // This lookup needs a role that may see customer contacts. A direct
+        // grant with no role receives the masked contact policy instead.
+        $role = Role::findOrCreate('pos_clerk', 'sanctum');
+        $role->givePermissionTo(Permission::findOrCreate('orders.view', 'sanctum'));
+        $clerk->assignRole($role);
         Sanctum::actingAs($clerk->fresh());
 
         // The realistic paste: the tail of the token from the WhatsApp message.

@@ -444,12 +444,18 @@ fun InterestCartsScreen() {
     var q by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     var channel by remember { mutableStateOf("") }
+    var from by remember { mutableStateOf<LocalDate?>(null) }
+    var to by remember { mutableStateOf<LocalDate?>(null) }
     val list = remember { PagedList(scope, env.client, "/v1/admin/interest-carts", map = ::Record) }
-    fun reload() { list.query = mutableMapOf("q" to q.ifEmpty { null }, "status" to status.ifEmpty { null }, "channel" to channel.ifEmpty { null }); list.load() }
-    LaunchedEffect(status, channel) { reload() }
+    fun reload() { list.query = mutableMapOf("q" to q.ifEmpty { null }, "status" to status.ifEmpty { null }, "channel" to channel.ifEmpty { null }, "start_date" to from?.let(HubDates::dayString), "end_date" to to?.let(HubDates::dayString)); list.load() }
+    LaunchedEffect(status, channel, from, to) { reload() }
 
     Page("Interest Carts", subtitle = "Pipeline, not sales — the BH-XXXX tokens Neema hands customers", refresh = { list.reload() }) {
-        ModuleSearchField(q, { q = it }, "Token (BH-0QVP2358), name or phone", onSubmit = ::reload)
+        ModuleSearchField(q, { q = it }, "Cart code, name, phone or linked order", onSubmit = ::reload)
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            DateField("Cart created from", from, { from = it }, Modifier.weight(1f))
+            DateField("Cart created to", to, { to = it }, Modifier.weight(1f))
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             OptionPicker("Status", status, Sales.interestCartStatuses, { status = it }, Modifier.weight(1f), allowNone = true)
             OptionPicker("Channel", channel, Sales.interestCartChannels.map { it to it.replaceFirstChar { c -> c.uppercase() } }, { channel = it }, Modifier.weight(1f), allowNone = true)

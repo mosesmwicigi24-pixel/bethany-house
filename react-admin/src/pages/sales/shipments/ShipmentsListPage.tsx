@@ -18,6 +18,7 @@ import { useToastStore } from "@/store/toast.store";
 import { Spinner } from "@/components/ui/Spinner";
 import { DataTable } from "@/components/ui/DataTable";
 import { groupRowsByDate, DateGroupHeaderRow } from "@/lib/dateGrouping";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
 // ── Status colour map ─────────────────────────────────────────────────────────
 
@@ -53,14 +54,22 @@ export default function ShipmentsListPage() {
     const [search,   setSearch]   = useState("");
     const [status,   setStatus]   = useState<string>("");
     const [page,     setPage]     = useState(1);
+    const [startDate, setStartDate] = useState("");
+    const [endDate, setEndDate] = useState("");
+    const debouncedSearch = useDebouncedValue(search.trim());
+    const searchPending = search.trim() !== debouncedSearch;
+    const invalidRange = !!(startDate && endDate && startDate > endDate);
 
     const params: Record<string, string> = { page: String(page), per_page: "20" };
-    if (search)  params.search = search;
+    if (debouncedSearch) params.search = debouncedSearch;
     if (status)  params.status = status;
+    if (startDate) params.start_date = startDate;
+    if (endDate) params.end_date = endDate;
 
-    const { data, isLoading, isFetching } = useQuery({
+    const { data, isLoading, isFetching, isError, refetch } = useQuery({
         queryKey: ["shipments", params],
         queryFn:  () => shipmentsApi.list(params),
+        enabled: !invalidRange,
         staleTime: 30_000,
     });
 
@@ -99,55 +108,76 @@ export default function ShipmentsListPage() {
                     <h1 className="page-title">Shipments</h1>
                     <p className="page-subtitle">
                         Track and manage all outbound deliveries.
-                        {meta ? ` ${meta.total} shipments total.` : ""}
+                        {meta && !searchPending && !isFetching && !isError && !invalidRange ? ` ${meta.total} shipments total.` : ""}
                     </p>
                 </div>
             </div>
 
             {/* Filters */}
             <div className="card p-4">
-                <div className="flex flex-wrap gap-3 items-center">
+                <div className="flex flex-wrap gap-3 items-end">
+                  <label className="block flex-1 min-w-[220px]">
+                    <span className="mb-1 block text-xs font-semibold text-surface-600">Find a shipment</span>
                     <input
                         type="search"
+                        autoComplete="off"
                         value={search}
                         onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                        placeholder="Search by order # or tracking #…"
-                        className="input flex-1 min-w-48"
+                        placeholder="Shipment, tracking, order, customer…"
+                        className="input w-full"
                     />
+                  </label>
+                  <label className="block min-w-[160px]">
+                    <span className="mb-1 block text-xs font-semibold text-surface-600">Status</span>
                     <select
                         value={status}
                         onChange={(e) => { setStatus(e.target.value); setPage(1); }}
-                        className="input w-52"
+                        className="input w-full"
                     >
                         <option value="">All statuses</option>
                         {ALL_STATUSES.map((s) => (
                             <option key={s} value={s}>{SHIPMENT_STATUS_LABELS[s]}</option>
                         ))}
                     </select>
-                    {(search || status) && (
+                  </label>
+                  <label className="block min-w-[150px]">
+                    <span className="mb-1 block text-xs font-semibold text-surface-600">Shipped from</span>
+                    <input type="date" className="input w-full" value={startDate} max={endDate || undefined}
+                        onChange={(e) => { setStartDate(e.target.value); setPage(1); }} />
+                  </label>
+                  <label className="block min-w-[150px]">
+                    <span className="mb-1 block text-xs font-semibold text-surface-600">Shipped to</span>
+                    <input type="date" className="input w-full" value={endDate} min={startDate || undefined}
+                        onChange={(e) => { setEndDate(e.target.value); setPage(1); }} />
+                  </label>
+                    {(search || status || startDate || endDate) && (
                         <button
-                            onClick={() => { setSearch(""); setStatus(""); setPage(1); }}
+                            onClick={() => { setSearch(""); setStatus(""); setStartDate(""); setEndDate(""); setPage(1); }}
                             className="btn-secondary btn-sm"
                         >
-                            Clear
+                            Clear filters
                         </button>
                     )}
-                    {isFetching && !isLoading && <Spinner size="sm" />}
                 </div>
+                <p className="mt-3 text-xs text-surface-500">Find shipments by number, customer email, phone or related sales reference within your access. Shipped-date filters exclude shipments not yet dispatched.</p>
+                {invalidRange && <p role="alert" className="mt-2 text-sm text-danger">The start date must be on or before the end date.</p>}
+                {!invalidRange && (searchPending || isFetching) && <p role="status" className="mt-2 text-xs text-surface-500">Updating shipments…</p>}
             </div>
 
             {/* Table */}
-            {isLoading ? (
+            {invalidRange ? null : searchPending || isLoading ? (
                 <div className="flex items-center justify-center h-40">
                     <Spinner size="lg" />
                 </div>
+            ) : isError ? (
+                <div role="alert" className="card py-12 text-center text-sm text-danger">Could not load shipments. <button type="button" className="underline" onClick={() => void refetch()}>Try again</button></div>
             ) : shipments.length === 0 ? (
                 <div className="card flex flex-col items-center justify-center py-20 text-surface-400 gap-3">
                     <div className="flex items-center justify-center w-16 h-16 bg-surface-100 rounded-2xl mb-3 text-surface-400">
                         <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
                     </div>
                     <p className="text-sm font-medium text-surface-500">No shipments found</p>
-                    <p className="text-xs">Shipments are created from an order's detail page.</p>
+                    <p className="text-xs">{search || status || startDate || endDate ? "Try another search or clear the filters. Shipped dates exclude orders not yet dispatched." : "Shipments are created from an order's detail page."}</p>
                 </div>
             ) : (
                 <div className="card overflow-hidden p-0">

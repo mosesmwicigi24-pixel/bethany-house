@@ -516,11 +516,13 @@ struct InterestCartsView: View {
     @State private var q = ""
     @State private var status = ""
     @State private var channel = ""
+    @State private var from: Date?
+    @State private var to: Date?
 
     var body: some View {
         Page("Interest Carts", subtitle: "Pipeline, not sales — the BH-XXXX tokens Neema hands customers") {
             HStack(spacing: Theme.Space.s) {
-                SalesSearchField(text: $q, placeholder: "Token (BH-0QVP2358), name or phone") { Task { await reload() } }
+                SalesSearchField(text: $q, placeholder: "Cart code, name, phone or linked order") { Task { await reload() } }
                 Picker("Status", selection: $status) {
                     Text("All statuses").tag("")
                     ForEach(Sales.interestCartStatuses, id: \.0) { Text($0.1).tag($0.0) }
@@ -533,6 +535,12 @@ struct InterestCartsView: View {
             }
             .onChange(of: status) { _, _ in Task { await reload() } }
             .onChange(of: channel) { _, _ in Task { await reload() } }
+            HStack {
+                SalesOptionalDateField(label: "Cart created from", date: $from)
+                SalesOptionalDateField(label: "Cart created to", date: $to)
+            }
+            .onChange(of: from) { _, _ in Task { await reload() } }
+            .onChange(of: to) { _, _ in Task { await reload() } }
             if let list {
                 LoadableView(list.state, retry: { Task { await list.load() } }, isEmpty: { $0.isEmpty }, empty: { EmptyState("No carts found", message: "Check the code for typos — tokens look like BH-0QVP2358. Carts started before this ledger went live were never captured.", symbol: "cart.badge.questionmark") }) { rows in
                     LazyVStack(spacing: Theme.Space.s) { ForEach(rows) { row($0) } }
@@ -546,7 +554,7 @@ struct InterestCartsView: View {
 
     private func reload() async {
         if list == nil { list = PagedList(client: env.session.client, path: "/v1/admin/interest-carts") }
-        list?.query = ["q": q.isEmpty ? nil : q, "status": status.isEmpty ? nil : status, "channel": channel.isEmpty ? nil : channel]
+        list?.query = ["q": q.isEmpty ? nil : q, "status": status.isEmpty ? nil : status, "channel": channel.isEmpty ? nil : channel, "start_date": from.map(HubDates.dayString), "end_date": to.map(HubDates.dayString)]
         await list?.load()
     }
 
