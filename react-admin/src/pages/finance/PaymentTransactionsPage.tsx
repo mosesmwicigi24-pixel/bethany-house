@@ -1,5 +1,5 @@
 // src/pages/finance/PaymentTransactionsPage.tsx
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { clsx } from "clsx";
@@ -18,6 +18,7 @@ import { Fragment } from "react";
 import { groupRowsByDate, DateGroupHeaderRow } from "@/lib/dateGrouping";
 import { downloadFile } from "@/api/downloads";
 import { useToastStore } from "@/store/toast.store";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -71,6 +72,8 @@ export default function PaymentTransactionsPage() {
     // ?search= opens the ledger at one payment — where a report drill leads.
     const [urlParams] = useSearchParams();
     const [search,        setSearch]        = useState(urlParams.get("search") ?? "");
+    const debouncedSearch = useDebouncedValue(search.trim());
+    const searchPending = search.trim() !== debouncedSearch;
     const [minAmount,     setMinAmount]     = useState("");
     const [maxAmount,     setMaxAmount]     = useState("");
     const [showFilters,   setShowFilters]   = useState(false);
@@ -120,18 +123,18 @@ export default function PaymentTransactionsPage() {
         },
     });
 
-    const listParams: TransactionListParams = {
+    const listParams: TransactionListParams = useMemo(() => ({
         page: table.state.page, per_page: table.state.perPage,
-        search: search || undefined,
+        search: debouncedSearch || undefined,
         status: status || undefined,
         payment_method: paymentMethod || undefined,
         start_date: dr.start, end_date: dr.end,
         min_amount: minAmount ? parseFloat(minAmount) : undefined,
         max_amount: maxAmount ? parseFloat(maxAmount) : undefined,
-    };
+    }), [table.state.page, table.state.perPage, debouncedSearch, status, paymentMethod, dr.start, dr.end, minAmount, maxAmount]);
 
     const toast = useToastStore();
-    const { data: listData,  isLoading: listLoading }      = useQuery({ queryKey: ["payment-transactions", listParams], queryFn: () => transactionsApi.list(listParams) });
+    const { data: listData, isLoading: listLoading, isFetching: listFetching, isError: listError, refetch: refetchList } = useQuery({ queryKey: ["payment-transactions", listParams], queryFn: () => transactionsApi.list(listParams) });
     const { data: analytics, isLoading: analyticsLoading } = useQuery({ queryKey: ["payment-transactions-analytics", dr.start, dr.end], queryFn: () => transactionsApi.analytics({ start_date: dr.start, end_date: dr.end }) });
     const { data: detailData } = useQuery({ queryKey: ["payment-transaction", selectedId], queryFn: () => transactionsApi.show(selectedId!), enabled: selectedId !== null });
 
@@ -177,12 +180,12 @@ export default function PaymentTransactionsPage() {
                         preset={dr.preset}
                         start={dr.start}
                         end={dr.end}
-                        onPresetChange={dr.handlePreset}
-                        onStartChange={dr.setStart}
-                        onEndChange={dr.setEnd}
+                        onPresetChange={(value) => { dr.handlePreset(value); table.setPage(1); }}
+                        onStartChange={(value) => { dr.setStart(value); table.setPage(1); }}
+                        onEndChange={(value) => { dr.setEnd(value); table.setPage(1); }}
                     />
                     {can("payments.view") && (
-                        <button onClick={handleExport}
+                        <button onClick={handleExport} disabled={searchPending || listFetching || listError}
                             className="btn-ghost btn-sm inline-flex items-center gap-1.5">
                             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
                                 <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
@@ -193,6 +196,7 @@ export default function PaymentTransactionsPage() {
                 </div>
             </div>
 
+            <p className="text-xs text-surface-500">Search and transaction rows use the selected payment dates. Summary figures below use the dates, not the text or table filters.</p>
             {/* ── KPI Cards ───────────────────────────────────────────────── */}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
                 <KpiCard
@@ -311,7 +315,8 @@ export default function PaymentTransactionsPage() {
                             fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                             <circle cx="11" cy="11" r="8" /><path strokeLinecap="round" d="M21 21l-4.35-4.35" />
                         </svg>
-                        <input type="text" placeholder="Search reference, order, customer…"
+                        <input type="search" autoComplete="off" aria-label="Search transactions"
+                            placeholder="Payment, receipt, invoice, quote, customer…"
                             value={search} onChange={e => { setSearch(e.target.value); table.setPage(1); }}
                             className="input pl-9 text-sm py-2 w-full" />
                     </div>
@@ -349,24 +354,26 @@ export default function PaymentTransactionsPage() {
                         </button>
 
                         <span className="text-xs text-surface-400 shrink-0 whitespace-nowrap ml-auto lg:ml-0">
-                            {total.toLocaleString()} result{total !== 1 ? "s" : ""}
+                            {(listFetching || searchPending) ? "Updating…" : listError ? "Results unavailable" : `${total.toLocaleString()} result${total !== 1 ? "s" : ""}`}
                         </span>
                     </div>
                 </div>
+
+                <p className="px-4 pb-3 text-xs text-surface-500">Find a transaction by payment or provider reference, document number, customer email or phone. Results respect your access and the selected dates.</p>
 
                 {/* Amount filters */}
                 {showFilters && (
                     <div className="border-b border-line px-4 py-3 bg-surface-50 flex items-center gap-3 flex-wrap">
                         <label className="text-xs text-surface-500">Amount range</label>
                         <input type="number" placeholder="Min" value={minAmount}
-                            onChange={e => setMinAmount(e.target.value)}
+                            onChange={e => { setMinAmount(e.target.value); table.setPage(1); }}
                             className="input text-sm py-1.5 w-28" />
                         <span className="text-xs text-surface-400">to</span>
                         <input type="number" placeholder="Max" value={maxAmount}
-                            onChange={e => setMaxAmount(e.target.value)}
+                            onChange={e => { setMaxAmount(e.target.value); table.setPage(1); }}
                             className="input text-sm py-1.5 w-28" />
                         {(minAmount || maxAmount) && (
-                            <button onClick={() => { setMinAmount(""); setMaxAmount(""); }}
+                            <button onClick={() => { setMinAmount(""); setMaxAmount(""); table.setPage(1); }}
                                 className="text-xs text-danger hover:underline">
                                 Clear
                             </button>
@@ -400,7 +407,11 @@ export default function PaymentTransactionsPage() {
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-line">
-                            {listLoading ? (
+                            {searchPending ? (
+                                <tr><td colSpan={8} role="status" className="px-4 py-12 text-center text-sm text-surface-400">Searching transactions…</td></tr>
+                            ) : listError ? (
+                                <tr><td colSpan={8} role="alert" className="px-4 py-12 text-center text-sm text-danger">Could not load transactions. <button type="button" className="underline" onClick={() => void refetchList()}>Try again</button></td></tr>
+                            ) : listLoading ? (
                                 Array.from({ length: 8 }).map((_, i) => (
                                     <tr key={i}>
                                         {Array.from({ length: 8 }).map((_, j) => (
@@ -503,7 +514,7 @@ export default function PaymentTransactionsPage() {
                 </div>
 
                 {/* Pagination */}
-                {lastPage > 1 && (
+                {!searchPending && !listFetching && !listError && lastPage > 1 && (
                     <div className="card-footer flex items-center justify-between">
                         <p className="text-xs text-surface-500">Page {table.state.page} of {lastPage}</p>
                         <div className="flex gap-1">

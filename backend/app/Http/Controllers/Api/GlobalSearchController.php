@@ -106,13 +106,13 @@ class GlobalSearchController extends Controller
 
     private function searchOrders(string $q): array
     {
-        $rows = Order::where(function ($w) use ($q) {
-                $w->where('order_number',       'ILIKE', "%{$q}%")
-                  ->orWhere('customer_email',   'ILIKE', "%{$q}%")
-                  ->orWhere('customer_first_name', 'ILIKE', "%{$q}%")
-                  ->orWhere('customer_last_name',  'ILIKE', "%{$q}%")
-                  ->orWhere(\DB::raw("CONCAT(customer_first_name, ' ', customer_last_name)"), 'ILIKE', "%{$q}%");
-            })
+        $user = request()->user();
+        // The route checks orders.view first; keep that permission and the
+        // Order ViewerScope, and reuse the contact-safe sales search rules.
+        $fullContacts = \App\Support\CustomerContacts::isFull(
+            \App\Support\CustomerContacts::policyFor($user, ['orders.view', 'customers.view'])
+        );
+        $rows = \App\Support\SalesSearch::orders(Order::query(), $q, $user, $fullContacts)
             ->select('id', 'order_number', 'status', 'total_amount', 'currency_code',
                      'customer_first_name', 'customer_last_name', 'customer_email')
             ->orderByDesc('created_at')

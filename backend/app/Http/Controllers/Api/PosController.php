@@ -1461,13 +1461,11 @@ class PosController extends Controller
         }
 
         if (!empty($validated['search'])) {
-            $s = $validated['search'];
-            $query->where(function ($q) use ($s) {
-                $q->where('order_number', 'ILIKE', "%{$s}%")
-                  ->orWhere('customer_first_name', 'ILIKE', "%{$s}%")
-                  ->orWhere('customer_last_name',  'ILIKE', "%{$s}%")
-                  ->orWhere('customer_phone',       'ILIKE', "%{$s}%");
-            });
+            $term = trim($validated['search']);
+            if ($term !== '') {
+                \App\Support\SalesSearch::orders($query, $term, $user,
+                    \App\Support\SalesSearch::contactsAllowed($user, 'pos.access', $term));
+            }
         }
 
         $sales = $query->paginate($validated['per_page'] ?? 50);

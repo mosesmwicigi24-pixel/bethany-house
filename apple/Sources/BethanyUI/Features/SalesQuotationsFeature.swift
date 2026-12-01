@@ -8,6 +8,8 @@ struct QuotationsView: View {
     @State private var list: PagedList<Record>?
     @State private var search = ""
     @State private var status = ""
+    @State private var from: Date?
+    @State private var to: Date?
     @State private var builder: Builder?
     @State private var detail: Record?
     @State private var accepting: Record?
@@ -23,7 +25,7 @@ struct QuotationsView: View {
     var body: some View {
         Page("Quotations", subtitle: "Front of the quotation → invoice → receipt flow") {
             HStack(spacing: Theme.Space.s) {
-                SalesSearchField(text: $search, placeholder: "Quote no., customer, phone, email") { Task { await reload() } }
+                SalesSearchField(text: $search, placeholder: "Quotation, invoice or customer") { Task { await reload() } }
                 Picker("Status", selection: $status) {
                     Text("All statuses").tag("")
                     ForEach(Self.statuses, id: \.self) { Text($0.humanized).tag($0) }
@@ -34,6 +36,12 @@ struct QuotationsView: View {
                 }
             }
             .onChange(of: status) { _, _ in Task { await reload() } }
+            HStack {
+                SalesOptionalDateField(label: "Created from", date: $from)
+                SalesOptionalDateField(label: "Created to", date: $to)
+            }
+            .onChange(of: from) { _, _ in Task { await reload() } }
+            .onChange(of: to) { _, _ in Task { await reload() } }
             if let list {
                 LoadableView(list.state, retry: { Task { await list.load() } }, isEmpty: { $0.isEmpty }, empty: { EmptyState("No quotations", message: "Draft one for a customer who wants a price in writing.", symbol: "doc.badge.ellipsis") }) { rows in
                     LazyVStack(spacing: Theme.Space.s) { ForEach(rows) { row($0) } }
@@ -54,7 +62,7 @@ struct QuotationsView: View {
 
     private func reload() async {
         if list == nil { list = PagedList(client: env.session.client, path: "/v1/admin/quotations") }
-        list?.query = ["search": search.isEmpty ? nil : search, "status": status.isEmpty ? nil : status]
+        list?.query = ["search": search.isEmpty ? nil : search, "status": status.isEmpty ? nil : status, "start_date": from.map(HubDates.dayString), "end_date": to.map(HubDates.dayString)]
         await list?.load()
     }
 
@@ -396,18 +404,26 @@ struct InvoicesView: View {
     @State private var list: PagedList<Record>?
     @State private var search = ""
     @State private var status = ""
+    @State private var from: Date?
+    @State private var to: Date?
     @State private var voiding: Record?
 
     var body: some View {
         Page("Invoices", subtitle: "The invoice stage of quotation → invoice → receipt") {
             HStack(spacing: Theme.Space.s) {
-                SalesSearchField(text: $search, placeholder: "Invoice no., customer, order") { Task { await reload() } }
+                SalesSearchField(text: $search, placeholder: "Invoice, receipt, order or customer") { Task { await reload() } }
                 Picker("Status", selection: $status) {
                     Text("All").tag(""); Text("Open (issued)").tag("issued"); Text("Paid").tag("paid"); Text("Void").tag("void")
                 }.frame(maxWidth: 170)
                 Spacer()
             }
             .onChange(of: status) { _, _ in Task { await reload() } }
+            HStack {
+                SalesOptionalDateField(label: "Issued from", date: $from)
+                SalesOptionalDateField(label: "Issued to", date: $to)
+            }
+            .onChange(of: from) { _, _ in Task { await reload() } }
+            .onChange(of: to) { _, _ in Task { await reload() } }
             if let list {
                 LoadableView(list.state, retry: { Task { await list.load() } }, isEmpty: { $0.isEmpty }, empty: { EmptyState("No invoices", message: "An invoice is created when a quotation is accepted.", symbol: "doc.richtext") }) { rows in
                     LazyVStack(spacing: Theme.Space.s) { ForEach(rows) { row($0) } }
@@ -422,7 +438,7 @@ struct InvoicesView: View {
 
     private func reload() async {
         if list == nil { list = PagedList(client: env.session.client, path: "/v1/admin/invoices") }
-        list?.query = ["search": search.isEmpty ? nil : search, "status": status.isEmpty ? nil : status]
+        list?.query = ["search": search.isEmpty ? nil : search, "status": status.isEmpty ? nil : status, "start_date": from.map(HubDates.dayString), "end_date": to.map(HubDates.dayString)]
         await list?.load()
     }
 

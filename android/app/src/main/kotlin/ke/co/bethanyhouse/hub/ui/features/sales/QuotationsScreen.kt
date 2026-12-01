@@ -89,15 +89,21 @@ fun QuotationsScreen() {
     val scope = rememberCoroutineScope()
     var search by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
+    var from by remember { mutableStateOf<LocalDate?>(null) }
+    var to by remember { mutableStateOf<LocalDate?>(null) }
     var builder by remember { mutableStateOf<QuoteBuilder?>(null) }
     var detail by remember { mutableStateOf<Record?>(null) }
     var accepting by remember { mutableStateOf<Record?>(null) }
     val list = remember { PagedList(scope, env.client, "/v1/admin/quotations", map = ::Record) }
-    fun reload() { list.query = mutableMapOf("search" to search.ifEmpty { null }, "status" to status.ifEmpty { null }); list.load() }
-    LaunchedEffect(status) { reload() }
+    fun reload() { list.query = mutableMapOf("search" to search.ifEmpty { null }, "status" to status.ifEmpty { null }, "start_date" to from?.let(HubDates::dayString), "end_date" to to?.let(HubDates::dayString)); list.load() }
+    LaunchedEffect(status, from, to) { reload() }
 
     Page("Quotations", subtitle = "Front of the quotation → invoice → receipt flow", refresh = { list.reload() }) {
-        ModuleSearchField(search, { search = it }, "Quote no., customer, phone, email", onSubmit = ::reload)
+        ModuleSearchField(search, { search = it }, "Quotation, invoice or customer", onSubmit = ::reload)
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            DateField("Created from", from, { from = it }, Modifier.weight(1f))
+            DateField("Created to", to, { to = it }, Modifier.weight(1f))
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
             OptionPicker("Status", status, QUOTE_STATUSES.map { it to it.humanized }, { status = it }, Modifier.weight(1f), allowNone = true)
             if (env.session.current.can("quotations.create")) Button(onClick = { builder = QuoteBuilder(null, false) }) { Text("New quotation") }
@@ -351,13 +357,19 @@ fun InvoicesScreen() {
     val scope = rememberCoroutineScope()
     var search by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
+    var from by remember { mutableStateOf<LocalDate?>(null) }
+    var to by remember { mutableStateOf<LocalDate?>(null) }
     var voiding by remember { mutableStateOf<Record?>(null) }
     val list = remember { PagedList(scope, env.client, "/v1/admin/invoices", map = ::Record) }
-    fun reload() { list.query = mutableMapOf("search" to search.ifEmpty { null }, "status" to status.ifEmpty { null }); list.load() }
-    LaunchedEffect(status) { reload() }
+    fun reload() { list.query = mutableMapOf("search" to search.ifEmpty { null }, "status" to status.ifEmpty { null }, "start_date" to from?.let(HubDates::dayString), "end_date" to to?.let(HubDates::dayString)); list.load() }
+    LaunchedEffect(status, from, to) { reload() }
 
     Page("Invoices", subtitle = "The invoice stage of quotation → invoice → receipt", refresh = { list.reload() }) {
-        ModuleSearchField(search, { search = it }, "Invoice no., customer, order", onSubmit = ::reload)
+        ModuleSearchField(search, { search = it }, "Invoice, receipt, order or customer", onSubmit = ::reload)
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            DateField("Issued from", from, { from = it }, Modifier.weight(1f))
+            DateField("Issued to", to, { to = it }, Modifier.weight(1f))
+        }
         OptionPicker("Status", status, listOf("issued" to "Open (issued)", "paid" to "Paid", "void" to "Void"), { status = it }, allowNone = true)
         LoadableView(list.state, retry = { list.load() }, isEmpty = { it.isEmpty() }, empty = { EmptyState("No invoices", "An invoice is created when a quotation is accepted.", Icons.Default.Description) }) { rows ->
             Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {

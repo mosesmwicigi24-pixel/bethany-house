@@ -188,15 +188,8 @@ class OrderController extends Controller
             $query->whereDate('created_at', '<=', $request->end_date);
         }
 
-        if ($request->has('search')) {
-            $search = $request->search;
-            $query->where(function ($q) use ($search) {
-                $q->where('order_number', 'ILIKE', "%{$search}%")
-                  ->orWhere('customer_first_name', 'ILIKE', "%{$search}%")
-                  ->orWhere('customer_last_name',  'ILIKE', "%{$search}%")
-                  ->orWhere('customer_email',      'ILIKE', "%{$search}%")
-                  ->orWhere('customer_phone',      'ILIKE', "%{$search}%");
-            });
+        if ($request->filled('search')) {
+            \App\Support\SalesSearch::orders($query, trim((string) $request->input('search')), $request->user());
         }
 
         [$sortBy, $sortOrder] = SortResolver::resolve(

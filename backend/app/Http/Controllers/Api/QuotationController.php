@@ -24,6 +24,7 @@ class QuotationController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        $request->validate(['start_date' => 'nullable|date_format:Y-m-d', 'end_date' => 'nullable|date_format:Y-m-d']);
         $query = Quotation::query()->with(['items', 'invoiceDocument:id,number,documentable_id,status', 'voider:id,first_name,last_name'])->latest('id');
 
         if ($request->filled('status')) {
@@ -34,14 +35,31 @@ class QuotationController extends Controller
         }
         if ($request->filled('search')) {
             $s = trim((string) $request->string('search'));
-            $query->where(function ($q) use ($s) {
-                $q->where('quote_number', 'ILIKE', "%{$s}%")
-                    ->orWhere('customer_email', 'ILIKE', "%{$s}%")
-                    ->orWhere('customer_phone', 'ILIKE', "%{$s}%")
-                    ->orWhere('customer_first_name', 'ILIKE', "%{$s}%")
-                    ->orWhere('customer_last_name', 'ILIKE', "%{$s}%");
+            $like = \App\Support\CustomerSearch::contains($s);
+            $contacts = \App\Support\SalesSearch::contactsAllowed($request->user(), 'quotations.view', $s);
+            $visible = \App\Support\SalesSearch::contactsVisible($request->user(), 'quotations.view');
+            if (!$contacts && \App\Support\SalesSearch::isContactTerm($s)) {
+                $query->whereRaw('1 = 0');
+            } else {
+            $phone = $contacts ? \App\Support\CustomerSearch::wholePhone($s) : null;
+            $query->where(function ($q) use ($s, $like, $contacts, $visible, $phone, $request) {
+                \App\Support\SalesSearch::matchText($q, 'quotations.quote_number', $like, $visible);
+                \App\Support\SalesSearch::matchText($q, 'quotations.customer_first_name', $like, $visible, true);
+                \App\Support\SalesSearch::matchText($q, 'quotations.customer_last_name', $like, $visible, true);
+                \App\Support\SalesSearch::matchFullName($q, 'quotations', $like, $visible);
+                if ($contacts) {
+                    $q->orWhere('quotations.customer_email', 'ILIKE', $like)->orWhere('quotations.customer_phone', 'ILIKE', $like);
+                    if ($phone !== null) $q->orWhereRaw('normalize_phone(quotations.customer_phone) = normalize_phone(?)', [$phone]);
+                }
+                if ($request->user()?->can('orders.view')) {
+                    $orders = \App\Support\SalesSearch::orders(\App\Models\Order::query()->select('orders.id'), $s, $request->user(), $visible);
+                    $q->orWhereIn('quotations.converted_order_id', $orders);
+                }
             });
+            }
         }
+        if ($request->filled('start_date')) $query->whereDate('quotations.created_at', '>=', $request->input('start_date'));
+        if ($request->filled('end_date')) $query->whereDate('quotations.created_at', '<=', $request->input('end_date'));
 
         return response()->json($query->paginate(min((int) $request->integer('per_page', 25), 100)));
     }

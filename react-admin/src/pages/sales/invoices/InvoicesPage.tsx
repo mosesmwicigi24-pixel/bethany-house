@@ -8,6 +8,8 @@ import { PdfDownloadButton } from "@/hooks/usePdfDownload";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useToastStore } from "@/store/toast.store";
 import type { ApiError } from "@/types";
+import { DocumentSearchFilters } from "@/components/orders/DocumentSearchFilters";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
 const num = (v: unknown): number => Number(v ?? 0) || 0;
 const money = (v: unknown, currency = "KES"): string =>
@@ -70,17 +72,25 @@ export default function InvoicesPage() {
     const [page, setPage] = useState(1);
     const [search, setSearch] = useState("");
     const [statusFilter, setStatusFilter] = useState("");
+    const [startDate, setStartDate] = useState("");
+    const [endDate, setEndDate] = useState("");
+    const debouncedSearch = useDebouncedValue(search.trim());
+    const searchPending = search.trim() !== debouncedSearch;
+    const invalidRange = !!(startDate && endDate && startDate > endDate);
 
     const params = useMemo(() => ({
         page,
         per_page: 20,
-        ...(search ? { search } : {}),
+        ...(debouncedSearch ? { search: debouncedSearch } : {}),
         ...(statusFilter ? { status: statusFilter } : {}),
-    }), [page, search, statusFilter]);
+        ...(startDate ? { start_date: startDate } : {}),
+        ...(endDate ? { end_date: endDate } : {}),
+    }), [page, debouncedSearch, statusFilter, startDate, endDate]);
 
-    const { data, isLoading } = useQuery({
+    const { data, isLoading, isFetching, isError, refetch } = useQuery({
         queryKey: ["invoices", params],
         queryFn: () => invoiceApi.list(params),
+        enabled: !invalidRange,
     });
 
     const copyPayLink = async (inv: Invoice) => {
@@ -99,26 +109,30 @@ export default function InvoicesPage() {
                 <p className="page-subtitle">Accepted quotations awaiting or completing payment. Paid invoices become orders.</p>
             </div>
 
-            <div className="flex flex-wrap gap-3">
-                <input
-                    className="input flex-1 min-w-[200px]"
-                    placeholder="Search invoice number…"
-                    value={search}
-                    onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                />
-                <select className="input w-44" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+            <DocumentSearchFilters search={search} setSearch={(v) => { setSearch(v); setPage(1); }}
+                status={statusFilter} setStatus={(v) => { setStatusFilter(v); setPage(1); }}
+                start={startDate} setStart={(v) => { setStartDate(v); setPage(1); }}
+                end={endDate} setEnd={(v) => { setEndDate(v); setPage(1); }}
+                dateLabel="Issued date" placeholder="Invoice, quote, receipt, order, customer…"
+                clear={() => { setSearch(""); setStatusFilter(""); setStartDate(""); setEndDate(""); setPage(1); }}
+                options={<>
                     <option value="">All</option>
                     <option value="issued">Open (issued)</option>
                     <option value="paid">Paid</option>
                     <option value="void">Void</option>
-                </select>
-            </div>
+                </>} />
+            {invalidRange && <p role="alert" className="text-sm text-danger">The start date must be on or before the end date.</p>}
+            {!invalidRange && (isFetching || searchPending) && <p role="status" className="text-xs text-surface-500">Updating invoices…</p>}
 
             <div className="card overflow-hidden">
-                {isLoading ? (
+                {invalidRange ? null : searchPending ? (
+                    <div className="flex justify-center py-16"><Spinner size="lg" /></div>
+                ) : isError ? (
+                    <div role="alert" className="py-12 text-center text-sm text-danger">Could not load invoices. <button type="button" className="underline" onClick={() => void refetch()}>Try again</button></div>
+                ) : isLoading ? (
                     <div className="flex justify-center py-16"><Spinner size="lg" /></div>
                 ) : rows.length === 0 ? (
-                    <div className="py-16 text-center text-sm text-surface-500">No invoices yet. Accept a quotation to create one.</div>
+                    <div className="py-16 text-center text-sm text-surface-500">{search || statusFilter || startDate || endDate ? "No invoices match these filters. Try another search or clear the filters." : "No invoices yet. Accept a quotation to create one."}</div>
                 ) : (
                     <div className="table-wrapper rounded-none border-0">
                     <table className="table">
@@ -182,7 +196,7 @@ export default function InvoicesPage() {
                 )}
             </div>
 
-            {data && data.last_page > 1 && (
+            {!invalidRange && !isError && !searchPending && data && data.last_page > 1 && (
                 <div className="flex items-center justify-between text-sm">
                     <span className="text-surface-500">{data.from ?? 0}–{data.to ?? 0} of {data.total}</span>
                     <div className="flex gap-2">
