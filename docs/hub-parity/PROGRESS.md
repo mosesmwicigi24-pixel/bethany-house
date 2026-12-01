@@ -1,5 +1,9 @@
 # Tailors Hub audit progress
 
+### Android API 36 — 1 December 2026, Codex (claimed)
+
+- Taking `android/app/build.gradle.kts`, `android/core/build.gradle.kts`, and `android/gradle/libs.versions.toml` to update the compile and target SDK, compatible Android Gradle plugin, and Play release version code. Build and test both flavours; check Android 16 behavior. Keep unfinished offline sync prototype out of release artifacts.
+
 ### Offline task sync implementation — 1 December 2026, Codex (claim released; incomplete)
 
 - Resuming the owner-approved offline sync plan in `/private/tmp/bethany-tailors-queue`. Taking backend production order/task and legacy production writers, additive migration and protocol tests, plus Android and Apple offline queue, task mutation surfaces and tests. The existing prototype is not release-ready. Coordinate all relevant writers and review the complete change before any production migration or release.
