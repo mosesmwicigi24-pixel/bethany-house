@@ -1,5 +1,9 @@
 # Tailors Hub audit progress
 
+### Offline task sync implementation — 1 December 2026, Codex (claimed)
+
+- Resuming the owner-approved offline sync plan in `/private/tmp/bethany-tailors-queue`. Taking backend production order/task and legacy production writers, additive migration and protocol tests, plus Android and Apple offline queue, task mutation surfaces and tests. The existing prototype is not release-ready. Coordinate all relevant writers and review the complete change before any production migration or release.
+
 ### Tailors Hub Play package — 1 December 2026, Codex (claim released; Play upload open)
 
 - Changed `android/app/build.gradle.kts` to change only the Tailors application ID to the owner-provided Play Console package `com.tailorshub.com`. The separately built signed AAB and APK passed release build and signature checks. The existing server app-link package and Play signing fingerprint need coordinated follow-up before Android passkeys/app links can be verified; no server auth or deployment change is included.
