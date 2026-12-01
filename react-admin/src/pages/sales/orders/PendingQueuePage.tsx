@@ -24,6 +24,7 @@ import { useToastStore } from "@/store/toast.store";
 import { usePermissions } from "@/hooks/usePermissions";
 import { Spinner } from "@/components/ui/Spinner";
 import type { ApiError } from "@/types";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
 const kesFmt = (n: number) =>
     `KES ${Number(n).toLocaleString("en-KE", { maximumFractionDigits: 0 })}`;
@@ -60,10 +61,18 @@ export default function PendingQueuePage() {
     // cancel needs a reason — both because the click IS the accounting event.
     const [action, setAction] = useState<{ kind: "confirm" | "cancel"; row: PendingQueueRow } | null>(null);
     const [note, setNote] = useState("");
+    const [search, setSearch] = useState("");
+    const [startDate, setStartDate] = useState("");
+    const [endDate, setEndDate] = useState("");
+    const debouncedSearch = useDebouncedValue(search.trim());
+    const invalidRange = !!(startDate && endDate && startDate > endDate);
+    const searchPending = search.trim() !== debouncedSearch;
+    const hasFilters = !!(search.trim() || startDate || endDate);
 
-    const { data, isLoading, isError } = useQuery({
-        queryKey: ["pending-queue"],
-        queryFn: ordersApi.pendingQueue,
+    const { data, isLoading, isFetching, isError } = useQuery({
+        queryKey: ["pending-queue", debouncedSearch, startDate, endDate],
+        queryFn: () => ordersApi.pendingQueue({ search: debouncedSearch || undefined, start_date: startDate || undefined, end_date: endDate || undefined }),
+        enabled: !invalidRange,
     });
 
     const mutation = useMutation({
@@ -97,7 +106,7 @@ export default function PendingQueuePage() {
                     </div>
                     {summary && (
                         <div className="flex items-center gap-2 flex-wrap text-xs">
-                            <span className="badge badge-neutral">{summary.total_count} orders</span>
+                            <span className="badge badge-neutral">{summary.total_count} in queue</span>
                             <span className="badge badge-amber">{kesFmt(summary.total_kes)}</span>
                             <span className="badge badge-neutral">&lt;7d: {summary.fresh_count}</span>
                             <span className="badge badge-amber">7–30d: {summary.aging_count}</span>
@@ -111,16 +120,38 @@ export default function PendingQueuePage() {
                         {summary.excluded_currencies.map((e) => `${e.code} ${Number(e.amount).toLocaleString()} (${e.n})`).join(", ")}
                     </p>
                 )}
+                <div className="mt-4 flex flex-wrap items-end gap-3">
+                    <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs font-medium text-surface-600 sm:min-w-64">
+                        Search pending orders
+                        <input type="search" autoComplete="off" value={search} onChange={(e) => setSearch(e.target.value)}
+                            placeholder="Order, customer, email, phone or document number" className="input w-full" />
+                    </label>
+                    <label className="flex flex-col gap-1 text-xs font-medium text-surface-600">
+                        Created from
+                        <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="input" />
+                    </label>
+                    <label className="flex flex-col gap-1 text-xs font-medium text-surface-600">
+                        Created to
+                        <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="input" />
+                    </label>
+                    {hasFilters && <button type="button" className="btn-secondary" onClick={() => { setSearch(""); setStartDate(""); setEndDate(""); }}>Clear filters</button>}
+                </div>
+                {invalidRange ? <p className="mt-2 text-xs text-danger" role="alert">The end date must be on or after the start date.</p>
+                    : data?.matches && !isFetching && !searchPending && <p className="mt-2 text-xs text-surface-500" aria-live="polite">
+                        {hasFilters ? `${data.matches.total_count} matching orders` : `${data.matches.total_count} orders in queue`}
+                        {data.matches.total_count > data.matches.shown_count && ` · showing the top ${data.matches.shown_count} by priority`}
+                        {hasFilters && " · queue totals above include all pending orders"}
+                    </p>}
             </div>
 
             {/* Body */}
             <div className="flex-1 overflow-auto p-4 sm:p-6">
-                {isLoading ? (
+                {invalidRange ? null : isLoading || isFetching || searchPending ? (
                     <div className="flex justify-center py-16"><Spinner /></div>
                 ) : isError ? (
                     <p className="text-center text-danger py-16">Failed to load the pending queue.</p>
                 ) : rows.length === 0 ? (
-                    <p className="text-center text-surface-400 py-16">Queue is empty — every order has been worked. 🎉</p>
+                    <p className="text-center text-surface-400 py-16">{hasFilters ? "No pending orders match these filters." : "Queue is empty — every order has been worked. 🎉"}</p>
                 ) : (
                     <div className="overflow-x-auto rounded-xl border border-line">
                         <table className="w-full text-sm">

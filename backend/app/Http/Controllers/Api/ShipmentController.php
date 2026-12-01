@@ -85,6 +85,11 @@ class ShipmentController extends Controller
 
     public function index(Request $request)
     {
+        $dateRules = ['start_date' => 'nullable|date', 'end_date' => 'nullable|date'];
+        if ($request->filled('start_date') && $request->filled('end_date')) {
+            $dateRules['end_date'] .= '|after_or_equal:start_date';
+        }
+        $request->validate($dateRules);
         $query = DB::table('order_shipments as s')
             ->join('orders as o', 's.order_id', '=', 'o.id')
             ->whereIn('s.order_id', $this->visibleOrderIds())
@@ -117,13 +122,34 @@ class ShipmentController extends Controller
         if ($request->filled('end_date'))   $query->whereDate('s.shipped_at', '<=', $request->end_date);
 
         if ($request->filled('search')) {
-            $search = $request->search;
-            $query->where(function ($q) use ($search) {
-                $q->where('s.tracking_number', 'ILIKE', "%{$search}%")
-                  ->orWhere('o.order_number', 'ILIKE', "%{$search}%")
-                  ->orWhere('o.customer_first_name', 'ILIKE', "%{$search}%")
-                  ->orWhere('o.customer_last_name',  'ILIKE', "%{$search}%");
-            });
+            $term = trim((string) $request->input('search'));
+            if ($term !== '') {
+                $user = $request->user();
+                $maySeeOrders = $user?->can('orders.view') ?? false;
+                $visible = \App\Support\SalesSearch::contactsVisible($user, 'shipment.view')
+                    && (!$maySeeOrders || \App\Support\SalesSearch::contactsVisible($user, 'orders.view'));
+                $contacts = $visible && \App\Support\SalesSearch::contactsAllowed($user, 'shipment.view', $term);
+                if (!$contacts && \App\Support\SalesSearch::isContactTerm($term)) {
+                    $query->whereRaw('1 = 0');
+                } else {
+                    $like = \App\Support\CustomerSearch::contains($term);
+                    $phone = $contacts ? \App\Support\CustomerSearch::wholePhone($term) : null;
+                    $orders = $maySeeOrders ? \App\Support\SalesSearch::orders(Order::query()->select('orders.id'), $term, $user, $visible) : null;
+                    $query->where(function ($q) use ($like, $contacts, $visible, $phone, $orders) {
+                        \App\Support\SalesSearch::matchText($q, 's.shipment_number', $like, $visible);
+                        \App\Support\SalesSearch::matchText($q, 's.tracking_number', $like, $visible, true);
+                        \App\Support\SalesSearch::matchText($q, 'o.order_number', $like, $visible, true);
+                        \App\Support\SalesSearch::matchText($q, 'o.customer_first_name', $like, $visible, true);
+                        \App\Support\SalesSearch::matchText($q, 'o.customer_last_name', $like, $visible, true);
+                        \App\Support\SalesSearch::matchFullName($q, 'o', $like, $visible);
+                        if ($contacts) {
+                            $q->orWhere('o.customer_email', 'ILIKE', $like)->orWhere('o.customer_phone', 'ILIKE', $like);
+                            if ($phone !== null) $q->orWhereRaw('normalize_phone(o.customer_phone) = normalize_phone(?)', [$phone]);
+                        }
+                        if ($orders !== null) $q->orWhereIn('s.order_id', $orders);
+                    });
+                }
+            }
         }
 
         [$sortBy, $sortOrder] = SortResolver::resolve(

@@ -1461,13 +1461,11 @@ class PosController extends Controller
         }
 
         if (!empty($validated['search'])) {
-            $s = $validated['search'];
-            $query->where(function ($q) use ($s) {
-                $q->where('order_number', 'ILIKE', "%{$s}%")
-                  ->orWhere('customer_first_name', 'ILIKE', "%{$s}%")
-                  ->orWhere('customer_last_name',  'ILIKE', "%{$s}%")
-                  ->orWhere('customer_phone',       'ILIKE', "%{$s}%");
-            });
+            $term = trim($validated['search']);
+            if ($term !== '') {
+                \App\Support\SalesSearch::orders($query, $term, $user,
+                    \App\Support\SalesSearch::contactsAllowed($user, 'pos.access', $term));
+            }
         }
 
         $sales = $query->paginate($validated['per_page'] ?? 50);
@@ -2578,6 +2576,7 @@ class PosController extends Controller
      */
     public function outstandingBalances(Request $request): JsonResponse
     {
+        $request->validate(['start_date' => 'nullable|date_format:Y-m-d', 'end_date' => 'nullable|date_format:Y-m-d']);
         $query = Order::with(['outlet:id,name'])
             ->where('order_type', 'pos')
             ->whereIn('payment_status', ['partial', 'deposit']);
@@ -2585,15 +2584,36 @@ class PosController extends Controller
         if ($request->filled('outlet_id')) {
             $query->where('outlet_id', (int) $request->outlet_id);
         }
+        if ($request->filled('start_date')) $query->whereDate('orders.created_at', '>=', $request->input('start_date'));
+        if ($request->filled('end_date')) $query->whereDate('orders.created_at', '<=', $request->input('end_date'));
 
         if ($request->filled('search')) {
-            $s = $request->input('search');
-            $query->where(function ($q) use ($s) {
-                $q->where('order_number', 'ILIKE', "%{$s}%")
-                    ->orWhere('customer_first_name', 'ILIKE', "%{$s}%")
-                    ->orWhere('customer_last_name', 'ILIKE', "%{$s}%")
-                    ->orWhere('customer_phone', 'ILIKE', "%{$s}%");
-            });
+            $term = trim((string) $request->input('search'));
+            if ($term !== '') {
+                $user = $request->user();
+                $maySeeOrders = $user?->can('orders.view') ?? false;
+                $visible = \App\Support\SalesSearch::contactsVisible($user, 'receivables.view')
+                    && (!$maySeeOrders || \App\Support\SalesSearch::contactsVisible($user, 'orders.view'));
+                $contacts = $visible && \App\Support\SalesSearch::contactsAllowed($user, 'receivables.view', $term);
+                if (!$contacts && \App\Support\SalesSearch::isContactTerm($term)) {
+                    $query->whereRaw('1 = 0');
+                } else {
+                    $like = \App\Support\CustomerSearch::contains($term);
+                    $phone = $contacts ? \App\Support\CustomerSearch::wholePhone($term) : null;
+                    $related = $maySeeOrders ? \App\Support\SalesSearch::orders(Order::query()->select('orders.id'), $term, $user, $visible) : null;
+                    $query->where(function ($q) use ($like, $contacts, $visible, $phone, $related) {
+                        \App\Support\SalesSearch::matchText($q, 'orders.order_number', $like, $visible);
+                        \App\Support\SalesSearch::matchText($q, 'orders.customer_first_name', $like, $visible, true);
+                        \App\Support\SalesSearch::matchText($q, 'orders.customer_last_name', $like, $visible, true);
+                        \App\Support\SalesSearch::matchFullName($q, 'orders', $like, $visible);
+                        if ($contacts) {
+                            $q->orWhere('orders.customer_email', 'ILIKE', $like)->orWhere('orders.customer_phone', 'ILIKE', $like);
+                            if ($phone !== null) $q->orWhereRaw('normalize_phone(orders.customer_phone) = normalize_phone(?)', [$phone]);
+                        }
+                        if ($related !== null) $q->orWhereIn('orders.id', $related);
+                    });
+                }
+            }
         }
 
         $orders = $query->orderBy('created_at', 'desc')->paginate((int) $request->get('per_page', 20));

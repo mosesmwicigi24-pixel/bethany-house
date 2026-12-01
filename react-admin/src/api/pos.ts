@@ -428,7 +428,7 @@ export const posApi = {
         post<{ message: string; order: PosSale; change: number }>("/v1/admin/pos/sales", data),
 
     sales: (outlet_id: number, params?: Record<string, string>) =>
-        get<{ data: PosSale[]; meta: { total: number } }>("/v1/admin/pos/sales", {
+        get<{ data: PosSale[]; meta: { total: number; current_page: number; last_page: number } }>("/v1/admin/pos/sales", {
             params: { outlet_id: String(outlet_id), ...params },
         }),
 

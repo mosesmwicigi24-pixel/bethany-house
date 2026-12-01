@@ -79,7 +79,7 @@ struct OrdersListView: View {
     @ViewBuilder private var filters: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             HStack(spacing: Theme.Space.s) {
-                SalesSearchField(text: $search, placeholder: "Order no., customer, phone, email") { Task { await reload() } }
+                SalesSearchField(text: $search, placeholder: "Order, receipt, invoice, name, email or phone") { Task { await reload() } }
                 Picker("Status", selection: $status) {
                     Text("All statuses").tag("")
                     ForEach(Self.statuses, id: \.self) { Text($0.humanized).tag($0) }

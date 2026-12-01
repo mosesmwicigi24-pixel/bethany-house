@@ -131,7 +131,7 @@ fun OrdersListScreen(channel: Route.OrderChannel?) {
 
     Page(title, subtitle = if (list.total > 0) "${list.total} orders" else null, refresh = { list.reload() }) {
         Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-            ModuleSearchField(search, { search = it }, "Order no., customer, phone, email", onSubmit = ::reload)
+            ModuleSearchField(search, { search = it }, "Order, receipt, invoice, name, email or phone", onSubmit = ::reload)
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 OptionPicker("Status", status, ORDER_STATUSES.map { it to it.humanized }, { status = it }, Modifier.weight(1f), allowNone = true)
                 if (channel == null) OptionPicker("Type", orderType, listOf("online" to "Online", "pos" to "POS"), { orderType = it }, Modifier.weight(1f), allowNone = true)

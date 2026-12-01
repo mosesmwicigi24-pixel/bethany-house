@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ke.co.bethanyhouse.hub.LocalEnv
 import ke.co.bethanyhouse.hub.core.ApiClient
+import ke.co.bethanyhouse.hub.core.HubDates
 import ke.co.bethanyhouse.hub.core.Money
 import ke.co.bethanyhouse.hub.core.Record
 import ke.co.bethanyhouse.hub.core.Route
@@ -54,6 +55,7 @@ import ke.co.bethanyhouse.hub.ui.Palette
 import ke.co.bethanyhouse.hub.ui.Space
 import ke.co.bethanyhouse.hub.ui.StatusTone
 import ke.co.bethanyhouse.hub.ui.components.ConfirmButton
+import ke.co.bethanyhouse.hub.ui.components.DateField
 import ke.co.bethanyhouse.hub.ui.components.DateStyle
 import ke.co.bethanyhouse.hub.ui.components.DateText
 import ke.co.bethanyhouse.hub.ui.components.DetailRow
@@ -81,6 +83,7 @@ import ke.co.bethanyhouse.hub.ui.hub
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import java.time.LocalDate
 
 // ── Customers list (GET /admin/customers — CustomerController::index) ───────
 
@@ -370,13 +373,19 @@ fun OutstandingBalancesScreen() {
     val env = LocalEnv.current
     val scope = rememberCoroutineScope()
     var search by remember { mutableStateOf("") }
+    var from by remember { mutableStateOf<LocalDate?>(null) }
+    var to by remember { mutableStateOf<LocalDate?>(null) }
     val list = remember { PagedList(scope, env.client, "/v1/admin/pos/outstanding-balances", map = ::Record) }
-    fun reload() { list.query = mutableMapOf("search" to search.ifEmpty { null }); list.load() }
-    LaunchedEffect(Unit) { reload() }
+    fun reload() { list.query = mutableMapOf("search" to search.ifEmpty { null }, "start_date" to from?.let(HubDates::dayString), "end_date" to to?.let(HubDates::dayString)); list.load() }
+    LaunchedEffect(from, to) { reload() }
 
     Page("Outstanding Balances", subtitle = if (list.total > 0) "${list.total} orders with a balance" else null, refresh = { list.reload() }) {
-        ModuleSearchField(search, { search = it }, "Order no., customer, phone", onSubmit = ::reload)
-        LoadableView(list.state, retry = { list.load() }, isEmpty = { it.isEmpty() }, empty = { EmptyState("Nothing outstanding", "Every order has been settled.", Icons.Default.CheckCircle) }) { rows ->
+        ModuleSearchField(search, { search = it }, "Order, document, name, email or phone", onSubmit = ::reload)
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            DateField("Order date from", from, { from = it }, Modifier.weight(1f))
+            DateField("Order date to", to, { to = it }, Modifier.weight(1f))
+        }
+        LoadableView(list.state, retry = { list.load() }, isEmpty = { it.isEmpty() }, empty = { EmptyState("No matching balances", "Try another search or order date range.", Icons.Default.CheckCircle) }) { rows ->
             Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 rows.forEachIndexed { i, r ->
                     val id = r.intId

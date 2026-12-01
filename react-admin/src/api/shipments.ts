@@ -1,4 +1,5 @@
 import { get, post, put, patch, del } from "./client";
+import { paginationMeta, type PaginationMeta } from "./pagination";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -147,11 +148,12 @@ export interface PublicTrackingData {
 // ── API ───────────────────────────────────────────────────────────────────────
 
 export const shipmentsApi = {
-    list: (params?: Record<string, string>) =>
-        get<{ data: Shipment[]; meta: { total: number; current_page: number; last_page: number } }>(
-            "/v1/admin/shipments",
-            { params },
-        ),
+    list: async (params?: Record<string, string>) => {
+        const res = await get<{ data: Shipment[]; meta?: PaginationMeta } & Partial<PaginationMeta>>(
+            "/v1/admin/shipments", { params },
+        );
+        return { data: res.data, meta: paginationMeta(res) };
+    },
 
     get: (id: number) =>
         get<ShipmentDetail>(`/v1/admin/shipments/${id}`),

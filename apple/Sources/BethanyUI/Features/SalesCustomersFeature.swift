@@ -378,15 +378,23 @@ struct OutstandingBalancesView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var list: PagedList<Record>?
     @State private var search = ""
+    @State private var from: Date?
+    @State private var to: Date?
 
     var body: some View {
         Page("Outstanding Balances", subtitle: list.map { "\($0.total) orders with a balance" }) {
             HStack {
-                SalesSearchField(text: $search, placeholder: "Order no., customer, phone") { Task { await reload() } }
+                SalesSearchField(text: $search, placeholder: "Order, document, name, email or phone") { Task { await reload() } }
                 Spacer()
             }
+            HStack {
+                SalesOptionalDateField(label: "Order date from", date: $from)
+                SalesOptionalDateField(label: "Order date to", date: $to)
+            }
+            .onChange(of: from) { _, _ in Task { await reload() } }
+            .onChange(of: to) { _, _ in Task { await reload() } }
             if let list {
-                LoadableView(list.state, retry: { Task { await list.load() } }, isEmpty: { $0.isEmpty }, empty: { EmptyState("Nothing outstanding", message: "Every order has been settled.", symbol: "checkmark.circle") }) { rows in
+                LoadableView(list.state, retry: { Task { await list.load() } }, isEmpty: { $0.isEmpty }, empty: { EmptyState("No matching balances", message: "Try another search or order date range.", symbol: "checkmark.circle") }) { rows in
                     LazyVStack(spacing: Theme.Space.s) {
                         ForEach(rows) { r in
                             SalesRowCard(route: Int(r.id).map { .order(id: $0) }) {
@@ -425,7 +433,7 @@ struct OutstandingBalancesView: View {
 
     private func reload() async {
         if list == nil { list = PagedList(client: env.session.client, path: "/v1/admin/pos/outstanding-balances") }
-        list?.query = ["search": search.isEmpty ? nil : search]
+        list?.query = ["search": search.isEmpty ? nil : search, "start_date": from.map(HubDates.dayString), "end_date": to.map(HubDates.dayString)]
         await list?.load()
     }
 }
