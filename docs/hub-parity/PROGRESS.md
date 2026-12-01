@@ -1,5 +1,9 @@
 # Tailors Hub audit progress
 
+### Offline sync protocol — 1 December 2026, Codex (claimed; not release-ready)
+
+- Owner approved the proposed schema/API implementation, nonproduction migration test, and later production migration after review and green checks. Taking the Android and Apple offline stores, production task mutation call sites and tests, plus backend production task/order mutation paths, additive migrations and protocol tests. Work is isolated in `/private/tmp/bethany-tailors-queue`. Audit legacy Livewire and bulk writers before enforcing revision checks; do not release the existing prototype.
+
 ### Offline task ordering fix — 30 November 2026, Codex (claim released; prototype not release-ready)
 
 - Taking Android and Apple offline queue implementations, their tests, and production task mutation call sites for an ordering fix. Preserve clock and other queue behavior; test concurrent sends, replacements, retryable errors, independent store instances and restart. Play Store passkey setup is deferred by the owner. Work is isolated in `/private/tmp/bethany-tailors-queue`.
