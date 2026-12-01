@@ -1,8 +1,8 @@
 # Tailors Hub audit progress
 
-### Tailors Hub Play package — 1 December 2026, Codex (claimed)
+### Tailors Hub Play package — 1 December 2026, Codex (claim released; Play upload open)
 
-- Taking `android/app/build.gradle.kts` to change only the Tailors application ID to the owner-provided Play Console package `com.tailorshub.com`. The separately built signed AAB and APK passed release build and signature checks. The existing server app-link package and Play signing fingerprint need coordinated follow-up before Android passkeys/app links can be verified; no server auth or deployment change is included.
+- Changed `android/app/build.gradle.kts` to change only the Tailors application ID to the owner-provided Play Console package `com.tailorshub.com`. The separately built signed AAB and APK passed release build and signature checks. The existing server app-link package and Play signing fingerprint need coordinated follow-up before Android passkeys/app links can be verified; no server auth or deployment change is included.
 
 ### Offline sync protocol — 1 December 2026, Codex (claim released; not release-ready)
 

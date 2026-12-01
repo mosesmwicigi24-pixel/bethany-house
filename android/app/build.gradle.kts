@@ -51,7 +51,7 @@ android {
         }
         create("tailors") {
             dimension = "app"
-            applicationId = "ke.co.bethanyhouse.tailors"
+            applicationId = "com.tailorshub.com"
             buildConfigField("String", "APP_FLAVOR", "\"TAILORS\"")
         }
     }
