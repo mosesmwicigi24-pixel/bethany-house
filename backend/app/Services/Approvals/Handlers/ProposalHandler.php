@@ -47,6 +47,16 @@ abstract class ProposalHandler extends ApprovalHandler
     /** Any one of these lets a person propose this change. */
     abstract public function makerPermissions(): array;
 
+    /**
+     * Why this maker may not propose a change to THIS subject, or null. The
+     * maker permission says "this kind of change"; this says "this record"
+     * (a product somebody else added, for a person who edits only their own).
+     */
+    public function refusalFor(User $maker, int $subjectId): ?string
+    {
+        return null;
+    }
+
     /** The live values of the guarded fields, or null when the subject does not exist. */
     abstract public function current(int $subjectId): ?array;
 

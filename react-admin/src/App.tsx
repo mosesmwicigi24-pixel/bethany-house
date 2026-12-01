@@ -1321,7 +1321,7 @@ export default function App() {
                         <Route
                             path="/catalogue/products/clips"
                             element={
-                                <ProtectedRoute permission="products.edit">
+                                <ProtectedRoute permission="products.edit_any">
                                 <Suspense fallback={<PageLoader />}>
                                     <BulkClipsPage />
                                 </Suspense>

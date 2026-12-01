@@ -35,7 +35,7 @@ class SlugAfterDeleteTest extends TestCase
 
     public function test_a_new_product_can_take_the_name_of_a_deleted_one(): void
     {
-        $this->staff(['products.view', 'products.create', 'products.edit']);
+        $this->staff(['products.view', 'products.create', 'products.edit', 'products.publish', 'products.edit_any']);
         DB::table('currencies')->updateOrInsert(['code' => 'KES'], [
             'name' => 'KES', 'symbol' => 'KES', 'exchange_rate' => 1.0, 'is_base' => true,
             'is_active' => true, 'created_at' => now(), 'updated_at' => now(),

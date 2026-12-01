@@ -188,6 +188,9 @@ class RoleCatalogueV2Test extends TestCase
         'admin' => [
             // 3C (2026_10_03_530001): cost edits and the customer pricing rate are proposals.
             'products.edit_cost', 'settings.pricing_rate_propose',
+            // Uploader gate (2026_12_02_100000): split out of products.edit, so the
+            // catalogue's own editor keeps publishing and reaching every product.
+            'products.publish', 'products.edit_any',
             // 4B part 1 (2026_10_03_440002): every till, read-only.
             'pos.tills_view_all',
             // 4D (2026_10_03_480001): works across every outlet — the grant

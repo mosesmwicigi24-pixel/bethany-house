@@ -20,6 +20,7 @@ class Product extends Model
 
     protected $fillable = [
         'uuid',
+        'created_by',
         'category_id',
         'sku',
         'slug',

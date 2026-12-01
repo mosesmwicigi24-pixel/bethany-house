@@ -119,7 +119,7 @@ export const NAV: NavGroup[] = [
                 label: "Product clips",
                 href: "/catalogue/products/clips",
                 icon: "products",
-                permission: "products.edit",
+                permission: "products.edit_any",
             },
             {
                 label: "Categories",
