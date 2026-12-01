@@ -37,6 +37,14 @@ final class SellingPriceChangeHandler extends ProposalHandler
     public function unit(): string { return 'percent'; }
     public function makerPermissions(): array { return ['products.edit']; }
 
+    /** A price is changed by someone who may change that product (ProductEditGate). */
+    public function refusalFor(User $maker, int $subjectId): ?string
+    {
+        $product = \App\Models\Product::find(ProductPrice::whereKey($subjectId)->value('product_id'));
+
+        return $product ? \App\Support\ProductEditGate::refusal($maker, $product) : null;
+    }
+
     public function fields(): array
     {
         return ['regular_price' => 'Regular price', 'sale_price' => 'Sale price'];

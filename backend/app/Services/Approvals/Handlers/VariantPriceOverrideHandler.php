@@ -24,6 +24,14 @@ final class VariantPriceOverrideHandler extends ProposalHandler
     public function directEvent(): ?string { return 'selling_price_change_direct'; }
     public function unit(): string { return 'percent'; }
     public function makerPermissions(): array { return ['products.edit']; }
+
+    /** A variant's price is changed by someone who may change its product (ProductEditGate). */
+    public function refusalFor(\App\Models\User $maker, int $subjectId): ?string
+    {
+        $product = \App\Models\Product::find(ProductVariant::whereKey($subjectId)->value('product_id'));
+
+        return $product ? \App\Support\ProductEditGate::refusal($maker, $product) : null;
+    }
     public function fields(): array { return ['state' => 'Variant price']; }
 
     private function encode(array $state): string

@@ -72,6 +72,9 @@ export interface ProductTaxRate {
 
 export interface Product {
     id: number;
+    /** What the signed-in person may do with this product (server: ProductEditGate). */
+    can_edit?: boolean;
+    can_publish?: boolean;
     uuid: string;
     category_id: number | null;
     sku: string;

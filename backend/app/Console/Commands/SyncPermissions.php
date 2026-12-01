@@ -140,6 +140,11 @@ class SyncPermissions extends Command
         'products.view'        => ['View Products',        'View product catalogue, categories and BOMs', 'Catalogue'],
         'products.create'      => ['Create Products',      'Add new products to the catalogue',           'Catalogue'],
         'products.edit'        => ['Edit Products',        'Edit product details, pricing and variants',  'Catalogue'],
+        // Split out of products.edit (owner, 2026-12-02; App\Support\ProductEditGate).
+        // A person who only uploads products holds view + create + edit and
+        // neither of these: they save drafts and change only what they added.
+        'products.publish'     => ['Publish Products',     'Put a product on sale, take it off or archive it; without this, saves stay drafts', 'Catalogue'],
+        'products.edit_any'    => ['Edit Any Product',     'Change any product, its categories and reviews; without this, only the products you added', 'Catalogue'],
         'products.delete'      => ['Delete Products',      'Delete products from the catalogue',          'Catalogue'],
         'products.import'      => ['Bulk Import Products',  'Import products in bulk from CSV/Excel files', 'Catalogue'],
         'products.export'      => ['Export Products',       'Export product catalogue to CSV',              'Catalogue'],

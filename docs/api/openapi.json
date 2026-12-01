@@ -2780,7 +2780,7 @@
                 ],
                 "x-permissions": [
                     "products.view",
-                    "products.edit"
+                    "products.edit_any"
                 ],
                 "x-staff-only": true,
                 "x-throttle": [
@@ -2841,7 +2841,7 @@
                 ],
                 "x-permissions": [
                     "products.view",
-                    "products.edit"
+                    "products.edit_any"
                 ],
                 "x-staff-only": true,
                 "x-throttle": [
@@ -3023,7 +3023,7 @@
                 ],
                 "x-permissions": [
                     "products.view",
-                    "products.edit"
+                    "products.edit_any"
                 ],
                 "x-staff-only": true,
                 "x-throttle": [
@@ -3094,7 +3094,7 @@
                 ],
                 "x-permissions": [
                     "products.view",
-                    "products.edit"
+                    "products.edit_any"
                 ],
                 "x-staff-only": true,
                 "x-throttle": [
@@ -3150,7 +3150,7 @@
                 ],
                 "x-permissions": [
                     "products.view",
-                    "products.edit"
+                    "products.edit_any"
                 ],
                 "x-staff-only": true,
                 "x-throttle": [
@@ -3221,7 +3221,7 @@
                 ],
                 "x-permissions": [
                     "products.view",
-                    "products.edit"
+                    "products.edit_any"
                 ],
                 "x-staff-only": true,
                 "x-throttle": [
@@ -34869,7 +34869,7 @@
                 ],
                 "x-permissions": [
                     "products.view",
-                    "products.edit"
+                    "products.publish"
                 ],
                 "x-staff-only": true,
                 "x-throttle": [
@@ -35382,7 +35382,7 @@
                 ],
                 "x-permissions": [
                     "products.view",
-                    "products.edit"
+                    "products.publish"
                 ],
                 "x-staff-only": true,
                 "x-throttle": [
@@ -44346,7 +44346,7 @@
                     }
                 ],
                 "x-permissions": [
-                    "products.edit"
+                    "products.edit_any"
                 ],
                 "x-staff-only": true,
                 "x-throttle": [
@@ -44403,7 +44403,7 @@
                     }
                 ],
                 "x-permissions": [
-                    "products.edit"
+                    "products.edit_any"
                 ],
                 "x-staff-only": true,
                 "x-throttle": [
@@ -44473,7 +44473,7 @@
                     }
                 ],
                 "x-permissions": [
-                    "products.edit"
+                    "products.edit_any"
                 ],
                 "x-staff-only": true,
                 "x-throttle": [
@@ -44530,7 +44530,7 @@
                     }
                 ],
                 "x-permissions": [
-                    "products.edit"
+                    "products.edit_any"
                 ],
                 "x-staff-only": true,
                 "x-throttle": [

@@ -18,7 +18,7 @@ class MeasurementProfilesTest extends TestCase
     private function actor(bool $edit = true): void
     {
         $user = User::factory()->create();
-        $permissions = $edit ? ['products.view', 'products.edit'] : ['products.view'];
+        $permissions = $edit ? ['products.view', 'products.edit', 'products.publish', 'products.edit_any'] : ['products.view'];
         foreach ($permissions as $permission) {
             $user->givePermissionTo(Permission::findOrCreate($permission, 'sanctum'));
         }

@@ -567,7 +567,19 @@ class ProductController extends Controller
                 $validated['slug'] ?? collect($validated['translations'])->firstWhere('language_code', 'en')['name'] ?? $validated['sku']
             );
 
+            // Without products.publish, what a person saves is a draft: someone
+            // who may publish puts it on sale (App\Support\ProductEditGate).
+            $heldAsDraft = $validated['status'] !== Product::STATUS_DRAFT
+                && !\App\Support\ProductEditGate::mayPublish($request->user());
+            if ($heldAsDraft) {
+                $validated['status'] = Product::STATUS_DRAFT;
+            }
+            // A cost is set by someone who may set costs (products.edit_cost),
+            // on a new product as on an existing one (PriceRowWriter).
+            $costWritable = $request->user()->can('products.edit_cost');
+
             $product = Product::create([
+                'created_by'          => $request->user()->id,
                 'sku'                 => strtoupper($validated['sku']),
                 'slug'                => $slug,
                 'category_id'         => $validated['category_id'] ?? null,
@@ -609,7 +621,7 @@ class ProductController extends Controller
                     'currency_code'      => $price['currency_code'],
                     'regular_price'      => $price['regular_price'],
                     'sale_price'         => $price['sale_price'] ?? null,
-                    'cost_price'         => $price['cost_price'] ?? null,
+                    'cost_price'         => $costWritable ? ($price['cost_price'] ?? null) : null,
                     'sale_start_date'    => $price['sale_start_date'] ?? null,
                     'sale_end_date'      => $price['sale_end_date'] ?? null,
                 ]);
@@ -640,7 +652,10 @@ class ProductController extends Controller
             $detail['tax_rates']    = $this->loadTaxRates($product->id);
 
             return response()->json([
-                'message' => 'Product created successfully.',
+                'message' => $heldAsDraft
+                    ? 'Saved as a draft. Someone who may publish products puts it on sale.'
+                    : 'Product created successfully.',
+                'saved_as_draft' => $heldAsDraft,
                 'product' => CostVisibility::forViewer($detail, $request->user()),
             ], 201);
 
@@ -716,6 +731,17 @@ class ProductController extends Controller
             'tax_rate_ids'                     => 'sometimes|nullable|array',
             'tax_rate_ids.*'                   => 'integer|exists:tax_rates,id',
         ]);
+
+        // Putting a product on sale, taking it off or archiving it is
+        // products.publish (App\Support\ProductEditGate). The form resends the
+        // status with every save, so only a CHANGE is refused.
+        if (isset($validated['status']) && $validated['status'] !== $product->status
+            && !\App\Support\ProductEditGate::mayPublish($request->user())) {
+            return response()->json([
+                'message' => \App\Support\ProductEditGate::NO_PUBLISH,
+                'code'    => 'PRODUCT_PUBLISH_REQUIRED',
+            ], 403);
+        }
 
         DB::beginTransaction();
         try {
@@ -1215,7 +1241,8 @@ class ProductController extends Controller
                     'currency_code'      => $price['currency_code'],
                     'regular_price'      => $price['regular_price'],
                     'sale_price'         => $price['sale_price'] ?? null,
-                    'cost_price'         => $price['cost_price'] ?? null,
+                    // Only from someone who may set costs (products.edit_cost).
+                    'cost_price'         => $request->user()->can('products.edit_cost') ? ($price['cost_price'] ?? null) : null,
                 ]);
             }
 
@@ -1563,6 +1590,26 @@ class ProductController extends Controller
         } catch (\Exception) {}
     }
 
+    /**
+     * What the signed-in person may do with this product, so the console shows
+     * only the buttons that will work (App\Support\ProductEditGate decides;
+     * the routes enforce it). Empty for the public storefront.
+     *
+     * @return array<string, bool>
+     */
+    private static function editFlags(Product $product): array
+    {
+        $user = request()->user();
+        if (!$user) {
+            return [];
+        }
+
+        return [
+            'can_edit'    => $user->can('products.edit') && \App\Support\ProductEditGate::mayEdit($user, $product),
+            'can_publish' => \App\Support\ProductEditGate::mayPublish($user),
+        ];
+    }
+
     private function formatListItem(Product $product): array
     {
         $enTrans   = $product->translations->firstWhere('language_code', 'en');
@@ -1570,7 +1617,7 @@ class ProductController extends Controller
         $primary   = $productImages->firstWhere('is_primary', true) ?? $productImages->first();
         $basePrice = $product->prices->whereNull('product_variant_id')->firstWhere('currency_code', 'KES');
 
-        return [
+        return self::editFlags($product) + [
             'id'                  => $product->id,
             'uuid'                => $product->uuid,
             'sku'                 => $product->sku,
@@ -1602,7 +1649,7 @@ class ProductController extends Controller
 
     private function formatDetail(Product $product, bool $includePriceOverrideMode = true): array
     {
-        return [
+        return self::editFlags($product) + [
             'id'                  => $product->id,
             'uuid'                => $product->uuid,
             'sku'                 => $product->sku,

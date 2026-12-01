@@ -229,7 +229,7 @@ function SortableTreeNode({
 }: SortableNodeProps) {
     const fileRef = useRef<HTMLInputElement>(null);
     const { can } = usePermissions();
-    const canEdit = can("products.edit");
+    const canEdit = can("products.edit_any");
     const canDelete = can("products.delete");
 
     const {
@@ -601,7 +601,7 @@ function DetailPanel({
     const fileRef = useRef<HTMLInputElement>(null);
     const descendants = countDescendants(category);
     const { can } = usePermissions();
-    const canEdit = can("products.edit");
+    const canEdit = can("products.edit_any");
     const canDelete = can("products.delete");
 
     return (
@@ -988,7 +988,7 @@ export default function CategoriesPage() {
     const qc = useQueryClient();
     const toast = useToastStore();
     const { can } = usePermissions();
-    const canCreate = can("products.edit");
+    const canCreate = can("products.edit_any");
 
     const [selected, setSelected] = useState<Category | null>(null);
     const [expanded, setExpanded] = useState<Set<number>>(new Set());

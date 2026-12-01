@@ -130,6 +130,9 @@ final class ProposalService
         if (!$this->mayPropose($maker, $h)) {
             $this->fail(403, 'NOT_A_MAKER', "You cannot propose a {$h->title()} change.");
         }
+        if ($why = $h->refusalFor($maker, $subjectId)) {
+            $this->fail(403, 'NOT_THIS_RECORD', $why);
+        }
 
         if ($open = $this->openFor($event, $h->subjectType(), $subjectId)) {
             $this->fail(409, 'PROPOSAL_PENDING', "A {$h->title()} change to this is already "
@@ -172,6 +175,9 @@ final class ProposalService
         if (!$this->mayPropose($maker, $h)) {
             return ['changes' => $p->changeset, 'direct' => false, 'needs' => [], 'allowed' => false,
                 'message' => "You cannot propose a {$h->title()} change."];
+        }
+        if ($why = $h->refusalFor($maker, $subjectId)) {
+            return ['changes' => $p->changeset, 'direct' => false, 'needs' => [], 'allowed' => false, 'message' => $why];
         }
         $open     = $this->openFor($event, $h->subjectType(), $subjectId);
         // A super admin's own change is approved on entry (SuperAdminSelfApproval).

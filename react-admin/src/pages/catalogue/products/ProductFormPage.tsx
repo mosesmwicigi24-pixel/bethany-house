@@ -2769,8 +2769,10 @@ export default function ProductFormPage() {
     // when saving changes to an existing one - matches the route gates in
     // routes/api.php exactly. Image/variant management all sit behind
     // products.edit regardless of mode.
-    const canSave = isEditing ? can("products.edit") : can("products.create");
-    const canEditImagesAndVariants = can("products.edit");
+    // Publishing is its own key, and a person without "Edit Any Product"
+    // changes only what they added (server: App\Support\ProductEditGate; the
+    // product says so in can_edit).
+    const canPublish = can("products.publish");
 
     const [activeTab, setActiveTab] = useState<Tab>("content");
     const [measurementDirty, setMeasurementDirty] = useState(false);
@@ -2826,6 +2828,16 @@ export default function ProductFormPage() {
     });
 
     const product = productData?.product;
+    const canSave = isEditing ? can("products.edit") && (product?.can_edit ?? true) : can("products.create");
+    const canEditImagesAndVariants = can("products.edit") && (product?.can_edit ?? true);
+    // Why the form is read-only for someone who edits products elsewhere.
+    const lockedReason = isEditing && product && can("products.edit") && product.can_edit === false
+        ? (!can("products.edit_any") && product.status === "draft"
+            ? "You can change the products you added. This one was added by someone else."
+            : !can("products.edit_any")
+              ? "This product is not yours to change: it was added by someone else, or it is already published."
+              : "This product is already published. Ask someone who may publish products to change it.")
+        : null;
     const categories = useMemo(() => catsData?.data ?? [], [catsData]);
     const currencies: Currency[] = Object.values(
         (currData?.data ?? [])
@@ -3414,15 +3426,17 @@ export default function ProductFormPage() {
                 <div className="flex items-center gap-2 shrink-0">
                     <select
                         className="input text-sm py-1.5 w-28 sm:w-32"
+                        disabled={!canPublish}
+                        title={canPublish ? undefined : "You save drafts. Someone who may publish products puts them on sale."}
                         value={watch("status")}
                         onChange={(e) =>
                             setValue("status", e.target.value as any)
                         }
                     >
                         <option value="draft">Draft</option>
-                        <option value="active">Active</option>
-                        <option value="inactive">Inactive</option>
-                        <option value="archived">Archived</option>
+                        {(canPublish || watch("status") === "active") && <option value="active">Active</option>}
+                        {(canPublish || watch("status") === "inactive") && <option value="inactive">Inactive</option>}
+                        {(canPublish || watch("status") === "archived") && <option value="archived">Archived</option>}
                     </select>
                     {canSave && (
                     <button
@@ -3477,6 +3491,16 @@ export default function ProductFormPage() {
                 </div>
             </div>
 
+            {lockedReason && (
+                <p className="rounded-xl border border-warning/30 bg-warning-light/40 px-4 py-3 text-sm text-surface-800">
+                    {lockedReason}
+                </p>
+            )}
+            {!lockedReason && !canPublish && canSave && (
+                <p className="rounded-xl border border-surface-200 bg-surface-50 px-4 py-3 text-sm text-surface-700">
+                    What you save here is a draft. Someone who may publish products puts it on sale.
+                </p>
+            )}
             {/* Two-column layout: stacked on mobile, side-by-side on xl */}
             <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
                 {/* ── LEFT: Main content ─────────────────────────────────────────── */}

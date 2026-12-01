@@ -47,7 +47,7 @@ class SalePriceMaximumTest extends TestCase
         Role::findOrCreate('admin', 'sanctum');
         $user = User::factory()->create();
         $user->assignRole('admin');
-        foreach (['products.view', 'products.edit', 'products.create'] as $p) {
+        foreach (['products.view', 'products.edit', 'products.publish', 'products.edit_any', 'products.create'] as $p) {
             $user->givePermissionTo(Permission::findOrCreate($p, 'sanctum'));
         }
         app(PermissionRegistrar::class)->forgetCachedPermissions();

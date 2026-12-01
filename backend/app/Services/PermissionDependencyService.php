@@ -135,6 +135,9 @@ class PermissionDependencyService
         // ── Catalogue ────────────────────────────────────────────────────── 
         'products.create' => ['products.view'],
         'products.edit'   => ['products.view'],
+        // Publishing, or reaching every product, means editing products.
+        'products.publish'  => ['products.view', 'products.edit'],
+        'products.edit_any' => ['products.view', 'products.edit'],
         'products.delete' => ['products.view'],
         'products.import' => ['products.view', 'products.create'],
         // Writing a cost means seeing one (Phase 3C).
