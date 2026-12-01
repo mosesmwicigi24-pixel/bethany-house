@@ -142,6 +142,7 @@ jobs:
         run: |
           node scripts/check-balance-currency.mjs
           node scripts/check-shipment-pagination.mjs
+          node scripts/check-pending-source-label.mjs
 
       - name: Check lint regressions
         working-directory: react-admin

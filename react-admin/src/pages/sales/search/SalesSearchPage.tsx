@@ -6,11 +6,13 @@ import { quotationApi, type Quotation } from "@/api/quotations";
 import { invoiceApi, type Invoice } from "@/api/invoices";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useAuthStore } from "@/store/auth.store";
+import { pendingSourceLabel } from "./pendingSourceLabel";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
 const PAGE_SIZE = 10;
 type Channel = "till" | "web" | "chat" | "quoted";
-const channels: { key: Channel; label: string; tone: string }[] = [
+type OrderSectionConfig = { key: Channel | "all"; label: string; tone: string };
+const channels: OrderSectionConfig[] = [
     { key: "till", label: "Till sale", tone: "bg-amber-50 text-amber-800" },
     { key: "web", label: "Web order", tone: "bg-blue-50 text-blue-800" },
     { key: "chat", label: "Chat order", tone: "bg-emerald-50 text-emerald-800" },
@@ -29,20 +31,23 @@ function amount(value: number | string | null | undefined, currency?: string | n
     if (value == null || !currency || !Number.isFinite(Number(value))) return "";
     return `${currency} ${Number(value).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
-function Row({ label, tone, number, customer, info, href, search }: {
-    label: string; tone: string; number: string; customer?: string | null; info?: string;
+function Row({ label, tone, number, customer, phone, info, href, search }: {
+    label: string; tone: string; number: string; customer?: string | null; phone?: string | null; info?: string;
     href: string; search?: string;
 }) {
+    // Contacts are displayed as returned by the scoped API, including any server mask.
+    const showPhone = phone && phone.trim() !== customer?.trim();
     return <Link to={href} state={search ? { salesSearch: search } : undefined}
-        className="flex flex-col gap-2 px-4 py-4 transition-colors hover:bg-brand-50/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0 space-y-1.5">
-            <Badge label={label} tone={tone} />
-            <div className="break-words font-semibold text-surface-900">{number}</div>
-            {customer && <div className="break-words text-sm text-surface-600">{customer}</div>}
+        className="block space-y-1.5 px-4 py-4 transition-colors hover:bg-brand-50/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600">
+        <div className="flex items-center justify-between gap-3">
+            <Badge label={label} tone={tone} /><span aria-hidden="true" className="shrink-0 text-brand-600">→</span>
         </div>
-        <div className="flex items-center gap-3 text-sm text-surface-600 sm:text-right">
-            <span>{info}</span><span aria-hidden="true" className="text-brand-600">→</span>
-        </div>
+        <div className="break-words font-semibold text-surface-900">{number}</div>
+        {(customer || showPhone) && <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-sm text-surface-600">
+            {customer && <span className="break-words">{customer}</span>}
+            {showPhone && <span className="break-words tabular-nums">{phone}</span>}
+        </div>}
+        {info && <div className="break-words text-xs text-surface-500">{info}</div>}
     </Link>;
 }
 function Panel({ title, count, page, lastPage, setPage, loading, error, retry, note, children }: {
@@ -65,14 +70,14 @@ function Panel({ title, count, page, lastPage, setPage, loading, error, retry, n
         </div>}
     </section>;
 }
-function OrderSection({ query, channel, userId }: { query: string; channel: typeof channels[number]; userId: number }) {
+function OrderSection({ query, channel, userId }: { query: string; channel: OrderSectionConfig; userId: number }) {
     const [page, setPage] = useState(1);
-    const result = useQuery({ queryKey: ["unified-sales-orders", userId, channel.key, query, page], queryFn: () => ordersApi.list({ search: query, sales_channel: channel.key, page, per_page: PAGE_SIZE }) });
+    const result = useQuery({ queryKey: ["unified-sales-orders", userId, channel.key, query, page], queryFn: () => ordersApi.list({ search: query, ...(channel.key === "all" ? {} : { sales_channel: channel.key }), page, per_page: PAGE_SIZE }) });
     const rows = result.data?.data ?? [];
     const meta = result.data?.meta;
     const describe = (o: Order) => [date(o.created_at), o.status?.replace(/_/g, " "), amount(o.total_amount, o.currency_code)].filter(Boolean).join(" · ");
-    return <Panel title={`${channel.label}s`} count={meta?.total ?? (result.data ? rows.length : undefined)} page={page} lastPage={meta?.last_page ?? 1} setPage={setPage} loading={result.isFetching} error={result.isError || (!!result.data && !meta)} retry={() => void result.refetch()}>
-        {rows.map(o => <Row key={o.id} label={channel.label} tone={channel.tone} number={o.order_number} customer={o.customer_name || o.customer_phone || o.customer_email} info={describe(o)} href={`/sales/orders/${o.id}`} />)}
+    return <Panel title={channel.key === "all" ? "All matching orders" : `${channel.label}s`} count={meta?.total ?? (result.data ? rows.length : undefined)} page={page} lastPage={meta?.last_page ?? 1} setPage={setPage} loading={result.isFetching} error={result.isError || (!!result.data && !meta)} retry={() => void result.refetch()} note={channel.key === "all" ? "Includes orders also listed by channel above, plus any without a recognised channel." : undefined}>
+        {rows.map(o => <Row key={o.id} label={channel.key === "all" && !o.sales_bucket && !o.order_type && !o.source_channel ? "Order · source not specified" : channel.label} tone={channel.tone} number={o.order_number} customer={o.customer_name || o.customer_phone || o.customer_email} phone={o.customer_phone} info={describe(o)} href={`/sales/orders/${o.id}`} />)}
     </Panel>;
 }
 function PendingSection({ query, userId }: { query: string; userId: number }) {
@@ -83,17 +88,8 @@ function PendingSection({ query, userId }: { query: string; userId: number }) {
     const shown = result.data?.matches.shown_count ?? rows.length;
     const note = total != null && total > shown ? `Showing the top ${shown} of ${total} pending matches by priority. Narrow your search to see other matches.` : "Pending is a status: an order may also appear in its sales channel above.";
     const name = (o: PendingQueueRow) => [o.customer_first_name, o.customer_last_name].filter(Boolean).join(" ") || o.customer_phone || o.customer_email;
-    const pendingLabel = (source: string | null) => {
-        switch (source) {
-            case "till": case "pos": return "Pending · Till sale";
-            case "web": case "online": return "Pending · Web order";
-            case "chat": case "whatsapp": return "Pending · Chat order";
-            case "quoted": return "Pending · Quoted sale";
-            default: return "Pending order";
-        }
-    };
     return <Panel title="Pending queue" count={total} page={page} lastPage={Math.max(1, Math.ceil(rows.length / PAGE_SIZE))} setPage={setPage} loading={result.isFetching} error={result.isError} retry={() => void result.refetch()} note={note}>
-        {rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(o => <Row key={o.id} label={pendingLabel(o.source)} tone="bg-amber-50 text-amber-800" number={o.order_number} customer={name(o)} info={[date(o.created_at), amount(o.total_amount, o.currency_code)].filter(Boolean).join(" · ")} href={`/sales/orders/${o.id}`} />)}
+        {rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(o => <Row key={o.id} label={pendingSourceLabel(o.source)} tone="bg-amber-50 text-amber-800" number={o.order_number} customer={name(o)} phone={o.customer_phone} info={[date(o.created_at), amount(o.total_amount, o.currency_code)].filter(Boolean).join(" · ")} href={`/sales/orders/${o.id}`} />)}
     </Panel>;
 }
 function QuotationSection({ query, userId }: { query: string; userId: number }) {
@@ -102,7 +98,7 @@ function QuotationSection({ query, userId }: { query: string; userId: number }) 
     const rows = result.data?.data ?? [];
     const customer = (q: Quotation) => [q.customer_first_name, q.customer_last_name].filter(Boolean).join(" ") || q.customer_phone || q.customer_email;
     return <Panel title="Quotations" count={result.data?.total} page={page} lastPage={result.data?.last_page ?? 1} setPage={setPage} loading={result.isFetching} error={result.isError} retry={() => void result.refetch()}>
-        {rows.map(q => <Row key={q.id} label="Quotation" tone="bg-violet-50 text-violet-800" number={q.quote_number || "Draft quotation"} customer={customer(q)} info={[date(q.created_at), q.status, amount(q.total_amount, q.currency_code)].filter(Boolean).join(" · ")} href="/sales/quotations" search={q.quote_number || query} />)}
+        {rows.map(q => <Row key={q.id} label="Quotation" tone="bg-violet-50 text-violet-800" number={q.quote_number || "Draft quotation"} customer={customer(q)} phone={q.customer_phone} info={[date(q.created_at), q.status, amount(q.total_amount, q.currency_code)].filter(Boolean).join(" · ")} href="/sales/quotations" search={q.quote_number || query} />)}
     </Panel>;
 }
 function InvoiceSection({ query, userId }: { query: string; userId: number }) {
@@ -133,6 +129,7 @@ export default function SalesSearchPage() {
         {!ready ? <p role="status" className="px-1 py-4 text-sm text-surface-500">{search.trim().length < 3 ? "Enter at least 3 characters to search." : "Updating search…"}</p>
             : <div key={`${userId}-${query}`} className="grid gap-4 lg:grid-cols-2">
                 {canOrders && channels.map(channel => <OrderSection key={channel.key} query={query} channel={channel} userId={userId!} />)}
+                {canOrders && <OrderSection query={query} channel={{ key: "all", label: "Order", tone: "bg-surface-100 text-surface-700" }} userId={userId!} />}
                 {canOrders && <PendingSection query={query} userId={userId!} />}
                 {canQuotes && <QuotationSection query={query} userId={userId!} />}
                 {canOrders && <InvoiceSection query={query} userId={userId!} />}
