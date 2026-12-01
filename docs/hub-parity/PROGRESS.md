@@ -1,8 +1,9 @@
 # Tailors Hub audit progress
 
-### Offline task sync implementation — 1 December 2026, Codex (claimed)
+### Offline task sync implementation — 1 December 2026, Codex (claim released; incomplete)
 
 - Resuming the owner-approved offline sync plan in `/private/tmp/bethany-tailors-queue`. Taking backend production order/task and legacy production writers, additive migration and protocol tests, plus Android and Apple offline queue, task mutation surfaces and tests. The existing prototype is not release-ready. Coordinate all relevant writers and review the complete change before any production migration or release.
+- Local prototype now persists a final task refusal and its reason so reopening the queue does not automatically resend it. Focused Android OfflineStore tests and 11 Apple OfflineStore tests passed. This remains uncommitted and incomplete: direct online writes bypass coordination; server locking, idempotency and versioning are absent; the resolution UI and write-failure/restart behavior need review. No migration, production deployment, or Play release. Do not ship this prototype.
 
 ### Tailors Hub Play package — 1 December 2026, Codex (claim released; Play upload open)
 
