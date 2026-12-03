@@ -110,7 +110,7 @@ class MessageBannerActionsTest extends TestCase
         // Unsigned.
         $this->press("/api/v1/push-actions/channels/{$dm->id}/acknowledge?user={$moses->id}&message={$id}")->assertStatus(403);
         // A link signed for someone who is not in the conversation.
-        $this->press(PushActions::links($outsider->id, $dm->id, $id)['acknowledge'])->assertStatus(403);
+        $this->press(PushActions::links($outsider->id, $dm->id, $id)['acknowledge'])->assertStatus(404);
         // A deactivated account.
         $moses->update(['status' => 'inactive']);
         $this->press($links['acknowledge'])->assertStatus(403);

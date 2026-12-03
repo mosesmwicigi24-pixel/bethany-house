@@ -3979,6 +3979,50 @@
                 }
             }
         },
+        "/api/v1/admin/channels/spaces/all": {
+            "get": {
+                "operationId": "get_v1_admin_channels_spaces_all",
+                "summary": "All Spaces (Channel)",
+                "tags": [
+                    "channels"
+                ],
+                "security": [
+                    {
+                        "bearer": []
+                    }
+                ],
+                "x-staff-only": true,
+                "x-throttle": [
+                    "api",
+                    "admin-api"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": true
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthenticated"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/Forbidden"
+                    },
+                    "423": {
+                        "$ref": "#/components/responses/Locked"
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/RateLimited"
+                    }
+                }
+            }
+        },
         "/api/v1/admin/channels/{id}": {
             "delete": {
                 "operationId": "delete_v1_admin_channels_by_id",

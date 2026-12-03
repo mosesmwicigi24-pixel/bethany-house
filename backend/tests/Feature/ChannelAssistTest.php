@@ -136,7 +136,7 @@ class ChannelAssistTest extends TestCase
         $other = $this->staff();
 
         Sanctum::actingAs($other);
-        $this->postJson("/api/v1/admin/channels/{$c->id}/assist", ['action' => 'summarise'])->assertForbidden();
+        $this->postJson("/api/v1/admin/channels/{$c->id}/assist", ['action' => 'summarise'])->assertNotFound();
 
         Sanctum::actingAs($owner);
         $this->postJson("/api/v1/admin/channels/{$c->id}/assist", ['action' => 'rewrite'])->assertStatus(422);

@@ -155,8 +155,8 @@ class ChannelMessageEditDeleteTest extends TestCase
         Sanctum::actingAs($outsider);
 
         $this->patchJson("/api/v1/admin/channels/{$channel->id}/messages/{$msg->id}", ['body' => 'x'])
-            ->assertStatus(403);
+            ->assertStatus(404);
         $this->deleteJson("/api/v1/admin/channels/{$channel->id}/messages/{$msg->id}")
-            ->assertStatus(403);
+            ->assertStatus(404);
     }
 }

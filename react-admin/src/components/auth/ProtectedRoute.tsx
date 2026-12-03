@@ -1,4 +1,8 @@
-import { Link } from "react-router-dom";
+import { useEffect } from "react";
+import { Link, Navigate, useLocation } from "react-router-dom";
+import { useToastStore } from "@/store/toast.store";
+import { useAuthStore } from "@/store/auth.store";
+import { Spinner } from "@/components/ui/Spinner";
 import { usePermissions } from "@/hooks/usePermissions";
 import { gateAllows } from "@/lib/navGate";
 import { useHomePath } from "@/hooks/useHomePath";
@@ -26,6 +30,7 @@ interface ProtectedRouteProps {
  * authentication) to block navigation entirely for users who lack the
  * required permission - instead of letting the page mount, fire its data
  * queries, get a 403 from the API, and render a confusing blank/empty state.
+ * Someone without it is sent to their own home page (see NotYours).
  *
  * The backend remains the source of truth and enforces every one of these
  * checks independently (see api.php) - this component is a UX improvement,
@@ -57,11 +62,57 @@ export function ProtectedRoute({
         { can, isSuperAdmin },
     );
 
+    // On a page refresh the session is known before the person is: until
+    // their permissions have loaded there is nothing to decide by, and
+    // deciding now would send everyone away from every page they reload.
+    const loaded = useAuthStore((s) => !!s.user);
+    if (!loaded) {
+        return (
+            <div className="flex items-center justify-center min-h-[60vh]">
+                <Spinner size="lg" />
+            </div>
+        );
+    }
+
     if (!allowed) {
-        return <AccessDenied />;
+        return <NotYours />;
     }
 
     return <>{children}</>;
+}
+
+/** What someone is told when an address is not one of their pages. */
+const NOT_AVAILABLE = "That page isn't available on your account.";
+
+// One note per address, however many times React runs the effect.
+let lastNoted = "";
+
+/**
+ * A page that is not yours behaves like a page that is not in your menu
+ * (owner, 2026-12-03): you land on your own home page with a short note,
+ * instead of a lock screen naming a page you were never shown. Reached only
+ * by a typed address, an old bookmark, or the last person's page on a shared
+ * computer — the menu never links here.
+ *
+ * The lock screen stays as the one safety net: if home itself is the page
+ * being refused, redirecting would loop.
+ */
+function NotYours() {
+    const home = useHomePath();
+    const { pathname } = useLocation();
+    const loops = home === pathname;
+
+    useEffect(() => {
+        if (loops || lastNoted === pathname) return;
+        lastNoted = pathname;
+        // Long enough to swallow React's repeat run, short enough that coming
+        // back to the same address later is noted again.
+        window.setTimeout(() => { lastNoted = ""; }, 1500);
+        useToastStore.getState().info(NOT_AVAILABLE);
+    }, [loops, pathname]);
+
+    if (loops) return <AccessDenied />;
+    return <Navigate to={home} replace />;
 }
 
 function AccessDenied() {
