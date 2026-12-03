@@ -111,11 +111,18 @@ jobs:
         working-directory: apple
         env:
           TEST_RUNNER_UITEST_HUB_URL: ${{ env.HUB }}
+        # Signed ad hoc, with no team: macOS will not launch an ad-hoc app that
+        # claims push, associated domains or a team keychain group ("Launchd
+        # job spawn failed", 162 -- tour of 2026-12-03, once project.yml applied
+        # Apps/HubMac/HubMac.entitlements for real). The tour build therefore
+        # carries no entitlements, as every earlier green tour did; it runs
+        # outside the sandbox. The shipped app's entitlements are unchanged.
         run: |
           xcodebuild test -project BethanyHub.xcodeproj -scheme HubMac \
             -destination 'platform=macOS' -resultBundlePath "$RUNNER_TEMP/tour.xcresult" \
             -only-testing:HubMacUITests \
-            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM=
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= \
+            CODE_SIGN_ENTITLEMENTS=
 
       - name: Export the screenshots
         if: always()
