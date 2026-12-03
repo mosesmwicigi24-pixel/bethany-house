@@ -502,3 +502,11 @@ Not verified on a device.
   pending badge refreshes after an offline punch. App tests 265/265, core
   46/46, both flavours build. No UI test: the clock needs a location fix the
   render harness cannot fake. Not verified on a device.
+
+## Android unit tests start again after the Android 16 target — 4 December 2026, Claude (done; nothing claimed)
+
+- **What failed:** PR #595's Android "Build and test" check, `testHubDebugUnitTest`: 11 Robolectric test classes ended in `initializationError` (`IllegalArgumentException` at `DefaultSdkPicker`).
+- **Why:** "Target Android 16 for Hub apps" set `targetSdk = 36`. Robolectric 4.14.1 simulates up to API 35 and, with no sdk named, picks the target and refuses it.
+- **Fix:** `android/app/src/test/resources/robolectric.properties` with `sdk=35`. The shipped apps still target 36; only the simulated test device is 35.
+- **Verified here:** `ShellRenderTest`, `KioskRenderTest`, `TailorsTextSizeTest` (13 tests) pass locally with the file; they failed at start-up without it. The full suite is left to CI on the PR.
+- **Left open:** moving Robolectric up to a version that simulates API 36 (it needs a newer JDK than the build's 17), then dropping the pin.
