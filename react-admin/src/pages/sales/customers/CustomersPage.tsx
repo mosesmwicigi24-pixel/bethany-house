@@ -520,6 +520,8 @@ export default function CustomersPage() {
                         Export for Google Contacts
                     </button>
                 )}
+                {/* What the API checks on POST /customers. */}
+                {can("customers.create") && (
                 <button
                     onClick={() => setShowCreate(true)}
                     className="btn-primary gap-2"
@@ -539,6 +541,7 @@ export default function CustomersPage() {
                     </svg>
                     New Customer
                 </button>
+                )}
                 </div>
             </div>
 
@@ -925,7 +928,7 @@ export default function CustomersPage() {
                                             >
                                                 <div className="flex items-center gap-1 justify-end">
                                                     {/* Invite to portal - only for walk-in customers with an email */}
-                                                    {isWalkIn && email && (
+                                                    {isWalkIn && email && can("customers.invite") && (
                                                         <button
                                                             onClick={() =>
                                                                 inviteMutation.mutate(

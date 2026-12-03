@@ -262,8 +262,8 @@ class MessageAttentionTest extends TestCase
 
         $this->assertSame([], $this->attention($outsider)['channels']);
         Sanctum::actingAs($outsider);
-        $this->postJson("/api/v1/admin/channels/{$dm->id}/notice-dismiss")->assertForbidden();
-        $this->postJson("/api/v1/admin/channels/{$dm->id}/acknowledge")->assertForbidden();
+        $this->postJson("/api/v1/admin/channels/{$dm->id}/notice-dismiss")->assertNotFound();
+        $this->postJson("/api/v1/admin/channels/{$dm->id}/acknowledge")->assertNotFound();
 
         // Someone removed from a conversation stops being asked to answer it.
         DB::table('channel_members')->where('channel_id', $dm->id)->where('user_id', $moses->id)->delete();

@@ -113,8 +113,10 @@ export default function CurrenciesPage() {
     const [editing, setEditing] = useState<Currency | null>(null);
     // Phase 3C: the two rates are proposals (pricing: admin → finance;
     // reporting: finance → super admin); everything else is the super admin's.
-    const { can } = usePermissions();
+    const { can, canAny } = usePermissions();
     const canEdit = can("settings.edit");
+    // Edit is also the two rate proposers' on the API.
+    const canEditOrPropose = canAny("settings.edit", "settings.financial_propose", "settings.pricing_rate_propose");
     const [effectiveFrom, setEffectiveFrom] = useState("");
     const [deleting, setDeleting] = useState<Currency | null>(null);
 
@@ -251,7 +253,7 @@ export default function CurrenciesPage() {
                     <EmptyState
                         title="No currencies configured"
                         description="Add KES first: the till and every rate are in shillings."
-                        action={<button onClick={openCreate} className="btn-primary btn-sm">Add Currency</button>}
+                        action={canEdit ? <button onClick={openCreate} className="btn-primary btn-sm">Add Currency</button> : undefined}
                     />
                 </Section>
             ) : (() => {
@@ -259,7 +261,7 @@ export default function CurrenciesPage() {
                 const home = currencies.filter((c) => c.is_base);
                 const foreign = currencies.filter((c) => !c.is_base);
 
-                const actions = (currency: (typeof currencies)[number]) => (
+                const actions = (currency: (typeof currencies)[number]) => !canEditOrPropose ? null : (
                     <>
                         {/* Phone: every setting behind one gear (owner, 2026-11-15). */}
                         <div className="sm:hidden">

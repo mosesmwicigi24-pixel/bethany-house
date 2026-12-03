@@ -1,3 +1,4 @@
+import { usePermissions } from "@/hooks/usePermissions";
 import { useMemo, useRef, useState, type ChangeEvent } from "react";
 import { createPortal } from "react-dom";
 import { clsx } from "clsx";
@@ -220,6 +221,8 @@ function ProductPicker({
 }
 
 export default function ProductPagesPage() {
+    const { can } = usePermissions();
+    const canManage = can("marketing.manage");
     const qc = useQueryClient();
     const toast = useToastStore();
     const [slug, setSlug] = useState("");
@@ -369,7 +372,7 @@ export default function ProductPagesPage() {
                                 key={s.key}
                                 title={s.label}
                                 description={s.hint}
-                                actions={<button className="btn-secondary btn-sm" onClick={() => openCreate(s)}>+ Add</button>}
+                                actions={canManage ? <button className="btn-secondary btn-sm" onClick={() => openCreate(s)}>+ Add</button> : undefined}
                             >
                                 {rows.length === 0 ? (
                                     <div className="text-sm text-surface-400 py-2">No entries — the storefront shows its built-in content.</div>
@@ -390,8 +393,12 @@ export default function ProductPagesPage() {
                                                     </div>
                                                     {b.subtitle ? <div className="text-sm text-surface-500 truncate">{b.subtitle}</div> : null}
                                                 </div>
-                                                <button className="btn-ghost btn-sm" onClick={() => openEdit(b)}>Edit</button>
-                                                <button className="btn-ghost btn-sm" onClick={() => setDeleting(b)}>Delete</button>
+                                                {canManage && (
+                                                    <>
+                                                        <button className="btn-ghost btn-sm" onClick={() => openEdit(b)}>Edit</button>
+                                                        <button className="btn-ghost btn-sm" onClick={() => setDeleting(b)}>Delete</button>
+                                                    </>
+                                                )}
                                             </div>
                                         ))}
                                     </div>

@@ -90,11 +90,11 @@ class QuickRepliesAndForwardTest extends TestCase
         $this->assertSame(1, ChannelMessage::where('channel_id', $dst->id)->count());
 
         // Not a member of the target → refused; same conversation → refused.
-        $this->postJson("/api/v1/admin/channels/{$src->id}/messages/{$m->id}/forward", ['to_channel_id' => $notMine->id])->assertStatus(403);
+        $this->postJson("/api/v1/admin/channels/{$src->id}/messages/{$m->id}/forward", ['to_channel_id' => $notMine->id])->assertStatus(404);
         $this->postJson("/api/v1/admin/channels/{$src->id}/messages/{$m->id}/forward", ['to_channel_id' => $src->id])->assertStatus(422);
 
         // Not a member of the source → nothing to forward.
         Sanctum::actingAs($this->staff('Stranger'));
-        $this->postJson("/api/v1/admin/channels/{$src->id}/messages/{$m->id}/forward", ['to_channel_id' => $dst->id])->assertStatus(403);
+        $this->postJson("/api/v1/admin/channels/{$src->id}/messages/{$m->id}/forward", ['to_channel_id' => $dst->id])->assertStatus(404);
     }
 }

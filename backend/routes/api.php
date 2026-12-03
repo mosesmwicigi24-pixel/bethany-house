@@ -365,6 +365,9 @@ Route::prefix('v1')->group(function () {
                 Route::get('/entity-search',                       [ChannelController::class, 'entitySearch']);
                 // ── Message search across your conversations (chat list search box) ──
                 Route::get('/search',                              [ChannelController::class, 'search']);
+                // Every space, names and members only — admin and super admin
+                // (checked in the controller; anyone else gets a 404).
+                Route::get('/spaces/all',                          [ChannelController::class, 'allSpaces']);
                 // ── What still needs me: unread, floating notices, waiting on my reply ──
                 Route::get('/attention',                           [ChannelController::class, 'attention']);
                 // ── Quick replies: the business's saved messages, inserted with `/` ──

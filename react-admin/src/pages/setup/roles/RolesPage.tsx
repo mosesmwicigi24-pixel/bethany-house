@@ -528,7 +528,7 @@ export default function RolesPage() {
                         >
                             Cancel
                         </button>
-                        {!superLocked && (
+                        {!superLocked && canEdit && (
                         <button
                             onClick={() => syncPermsMutation.mutate()}
                             disabled={syncPermsMutation.isPending}
@@ -582,7 +582,7 @@ export default function RolesPage() {
                                             <input
                                                 type="checkbox"
                                                 checked={allSelected}
-                                                disabled={superLocked}
+                                                disabled={superLocked || !canEdit}
                                                 ref={(el) => {
                                                     if (el)
                                                         el.indeterminate =
@@ -639,7 +639,7 @@ export default function RolesPage() {
                                                         onChange={() =>
                                                             togglePerm(perm.id)
                                                         }
-                                                        disabled={superLocked}
+                                                        disabled={superLocked || !canEdit}
                                                         className="accent-brand-500 w-4 h-4 mt-0.5 shrink-0"
                                                     />
                                                     <div>
