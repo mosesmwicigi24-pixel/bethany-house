@@ -190,7 +190,7 @@ class ProductCostVisibilityTest extends TestCase
         // has no cost field, so a save that wrote what it sent would null
         // cost_price on every row it touched.
         $user = User::factory()->create();
-        foreach (['products.view', 'products.edit'] as $p) {
+        foreach (['products.view', 'products.edit', 'products.publish', 'products.edit_any'] as $p) {
             $user->givePermissionTo(Permission::findByName($p, 'sanctum'));
         }
         app(PermissionRegistrar::class)->forgetCachedPermissions();

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { clsx } from "clsx";
 import { posApi } from "@/api/pos";
@@ -247,21 +247,21 @@ export default function SalesHistoryDrawer({ outletId, outletName, onClose, onRe
     const todayStr = `${todayLocal.getFullYear()}-${String(todayLocal.getMonth() + 1).padStart(2, "0")}-${String(todayLocal.getDate()).padStart(2, "0")}`;
     const [dateFilter, setDateFilter] = useState(todayStr);
     const [search, setSearch] = useState("");
+    const [submittedSearch, setSubmittedSearch] = useState("");
+    const [page, setPage] = useState(1);
     const [selectedSale, setSelectedSale] = useState<PosSale | null>(null);
     const [pinFor, setPinFor] = useState<{ approvalId: number; title: string; awaiting: string | null } | null>(null);
 
-    const { data, isLoading } = useQuery({
-        queryKey: ["pos-sales", outletId, dateFilter],
-        queryFn: () => posApi.sales(outletId, { date: dateFilter, my_orders_only: "1" }),
+    useEffect(() => {
+        const timer = window.setTimeout(() => { setPage(1); setSubmittedSearch(search.trim()); }, 300);
+        return () => window.clearTimeout(timer);
+    }, [search]);
+    const { data, isLoading, isFetching, isError, refetch } = useQuery({
+        queryKey: ["pos-sales", outletId, dateFilter, submittedSearch, page],
+        queryFn: () => posApi.sales(outletId, { date: dateFilter || todayStr, my_orders_only: "1", search: submittedSearch, page: String(page) }),
     });
     const sales = data?.data ?? [];
-
-    const filteredSales = search
-        ? sales.filter((s) =>
-            s.order_number.toLowerCase().includes(search.toLowerCase()) ||
-            (s.customer_name ?? "").toLowerCase().includes(search.toLowerCase())
-        )
-        : sales;
+    const filteredSales = sales;
 
     // Phase 4B part 2: a void is a request. Nothing happens to the sale until
     // an approver signs — on this till with their PIN, or from the inbox.
@@ -354,13 +354,16 @@ export default function SalesHistoryDrawer({ outletId, outletName, onClose, onRe
                         </button>
                     </div>
                     <div className="flex gap-2">
-                        <input type="date" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)}
+                        <input type="date" aria-label="Order date" value={dateFilter} onChange={(e) => { setDateFilter(e.target.value); setPage(1); }}
                             className="input text-xs w-36 shrink-0" />
-                        <input type="search" placeholder="Search receipt #…" value={search}
+                        <input type="search" aria-label="Search your orders" autoComplete="off" placeholder="Order, receipt or customer…" value={search}
                             onChange={(e) => setSearch(e.target.value)} className="input text-xs flex-1" />
                     </div>
                 </div>
 
+                {/* The totals below cover only the visible page, not all matching sales. */}
+                {!isFetching && !isError && search.trim() === submittedSearch && <>
+                <p className="px-4 pt-2 text-2xs text-surface-500">Totals for the orders on this page</p>
                 {/* Summary pills — one row per currency, never added across (Step 5) */}
                 {summaries.length > 1 && (
                     <p className="px-4 pt-2 text-2xs text-surface-500">Sales in more than one currency are kept apart.</p>
@@ -382,18 +385,21 @@ export default function SalesHistoryDrawer({ outletId, outletName, onClose, onRe
                     ))}
                 </div>
                 ))}
+                </>}
 
                 {/* Sales list */}
                 <div className="flex-1 overflow-y-auto">
-                    {isLoading ? (
+                    {isLoading || isFetching || search.trim() !== submittedSearch ? (
                         <div className="flex items-center justify-center h-32"><Spinner /></div>
+                    ) : isError ? (
+                        <div className="p-5 text-sm text-danger" role="alert">Could not load your orders. <button className="underline" onClick={() => refetch()}>Try again</button></div>
                     ) : filteredSales.length === 0 ? (
                         <div className="flex flex-col items-center justify-center h-32 text-surface-400 gap-2">
                             <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
                                 <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25zM6.75 12h.008v.008H6.75V12zm0 3h.008v.008H6.75V15zm0 3h.008v.008H6.75V18z" />
                             </svg>
-                            <p className="text-sm">No orders for this date</p>
-                            <p className="text-2xs text-surface-500">Only your orders appear here</p>
+                            <p className="text-sm">No matching orders for this date</p>
+                            <p className="text-2xs text-surface-500">Only your orders at this outlet appear here</p>
                         </div>
                     ) : (
                         <div className="divide-y divide-line">
@@ -453,6 +459,11 @@ export default function SalesHistoryDrawer({ outletId, outletName, onClose, onRe
                             })}
                         </div>
                     )}
+                    {(data?.meta?.last_page ?? 1) > 1 && <div className="flex items-center justify-between border-t border-line p-4 text-xs">
+                        <button className="btn-ghost btn-sm" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
+                        <span>Page {page} of {data?.meta.last_page}</span>
+                        <button className="btn-ghost btn-sm" disabled={page >= (data?.meta.last_page ?? 1)} onClick={() => setPage((p) => p + 1)}>Next</button>
+                    </div>}
                 </div>
             </div>
         </div>

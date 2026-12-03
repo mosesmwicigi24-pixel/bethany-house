@@ -20,6 +20,7 @@ class Product extends Model
 
     protected $fillable = [
         'uuid',
+        'created_by',
         'category_id',
         'sku',
         'slug',
@@ -62,10 +63,16 @@ class Product extends Model
         'published_at' => 'datetime',
         'deleted_at' => 'datetime',
         'measurements' => 'array',
+        'measurement_profiles' => 'array',
         'features' => 'array',
         'production_stage_ids' => 'array',
         'aliases' => 'array',
     ];
+
+    public function getMeasurementProfileVersionsAttribute(): array
+    {
+        return \App\Support\MeasurementProfiles::versions($this->measurement_profiles);
+    }
 
     /*
     |--------------------------------------------------------------------------

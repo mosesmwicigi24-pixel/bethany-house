@@ -148,6 +148,45 @@ class ChannelController extends Controller
 
     // ── POST /channels - create a Space ──────────────────────────────────────
 
+    // ── GET /channels/spaces/all — every space, for admin and super admin ────
+    //
+    // The owner's rule (2026-12-03): staff see only the conversations they
+    // are in; admin and super admin can see WHICH spaces exist and who is in
+    // them, and put people in or take them out. Names and members only — no
+    // message text, no preview, no unread count. Direct messages and record
+    // threads are never listed. Anyone else gets the same answer as a page
+    // that is not there.
+    public function allSpaces(Request $request)
+    {
+        $user = $request->user();
+        abort_unless($this->isSystemAdmin($user), 404, self::NOT_FOUND);
+
+        $spaces = Channel::query()
+            ->where('type', '!=', 'dm')
+            ->whereNull('context_type')
+            ->with(['members:id,first_name,last_name', 'creator:id,first_name,last_name'])
+            ->orderBy('name')
+            ->get()
+            ->map(fn (Channel $c) => [
+                'id'               => $c->id,
+                'type'             => $c->type,
+                'name'             => $c->name,
+                'description'      => $c->description,
+                'created_by'       => $c->creator ? trim("{$c->creator->first_name} {$c->creator->last_name}") : null,
+                'last_activity_at' => $c->last_activity_at?->toIso8601String(),
+                'is_member'        => $c->members->contains('id', $user->id),
+                'members'          => $c->members->map(fn ($u) => [
+                    'id'       => $u->id,
+                    'name'     => trim("{$u->first_name} {$u->last_name}"),
+                    'initials' => strtoupper(substr($u->first_name, 0, 1) . substr($u->last_name, 0, 1)),
+                    'role'     => $u->pivot->role ?? 'member',
+                ])->values(),
+            ])
+            ->values();
+
+        return response()->json(['spaces' => $spaces]);
+    }
+
     public function store(Request $request)
     {
         $validated = $request->validate([
@@ -245,7 +284,7 @@ class ChannelController extends Controller
 
     public function addMember(Request $request, $id)
     {
-        $channel = $this->findAccessible($id, $request->user()->id);
+        $channel = $this->findManageable($id, $request->user());
         $this->requireChannelAdmin($channel, $request->user()->id);
 
         $validated = $request->validate([
@@ -268,8 +307,17 @@ class ChannelController extends Controller
             $validated['user_id'] => ['role' => $validated['role'] ?? 'member'],
         ]);
 
+        // An admin acting from outside the space is named, so its members can
+        // see who changed it (and who let themselves in).
+        $actor     = $request->user();
+        $fromInside = $actor->id === (int) $validated['user_id'] ? false : DB::table('channel_members')
+            ->where('channel_id', $channel->id)->where('user_id', $actor->id)->exists();
         $newUser = User::find($validated['user_id']);
-        $this->postSystemMessage($channel->id, "{$newUser->first_name} was added to this space.");
+        $this->postSystemMessage($channel->id, match (true) {
+            $actor->id === $newUser->id => "{$newUser->first_name} joined this space as an administrator.",
+            $fromInside                 => "{$newUser->first_name} was added to this space.",
+            default                     => "{$newUser->first_name} was added to this space by {$actor->first_name}.",
+        });
 
         return response()->json(['message' => 'Member added.']);
     }
@@ -278,7 +326,7 @@ class ChannelController extends Controller
 
     public function removeMember(Request $request, $id, $userId)
     {
-        $channel = $this->findAccessible($id, $request->user()->id);
+        $channel = $this->findManageable($id, $request->user());
 
         // Can remove yourself, or channel admin can remove others
         if ((int) $userId !== $request->user()->id) {
@@ -874,17 +922,24 @@ class ChannelController extends Controller
 
     // ── Private helpers ───────────────────────────────────────────────────────
 
+    /**
+     * What a conversation answers to someone it is not open to: exactly what a
+     * conversation that was never created answers (owner, 2026-12-03). A
+     * "you are not a member" reply confirmed the space existed.
+     */
+    public const NOT_FOUND = 'Conversation not found.';
+
     private function findAccessible(int|string $id, int $userId): Channel
     {
-        $channel = Channel::findOrFail($id);
+        $channel = Channel::find($id);
 
-        $isMember = DB::table('channel_members')
+        $isMember = $channel && DB::table('channel_members')
             ->where('channel_id', $channel->id)
             ->where('user_id', $userId)
             ->exists();
 
         if (!$isMember) {
-            abort(403, 'You are not a member of this channel.');
+            abort(404, self::NOT_FOUND);
         }
 
         // A record's thread is open only while the record is (ContextChannels).
@@ -900,6 +955,36 @@ class ChannelController extends Controller
         return $channel;
     }
 
+    /** Admin and super admin: the two roles that oversee every space. */
+    private function isSystemAdmin(?User $user): bool
+    {
+        return $user?->hasRole(['admin', 'super_admin']) ?? false;
+    }
+
+    /**
+     * A space whose MEMBERSHIP this person may change. A member goes through
+     * the ordinary door. Admin and super admin may also manage the members of
+     * a space they are not in — spaces only: never a direct message, never a
+     * record's thread (its membership follows the record, ContextChannels).
+     * It opens nothing to read: to read a space they add themselves, which
+     * posts "… was added to this space" where every member sees it.
+     */
+    private function findManageable(int|string $id, User $user): Channel
+    {
+        $channel = Channel::find($id);
+
+        if ($channel && $this->isOverseeable($channel) && $this->isSystemAdmin($user)) {
+            return $channel;
+        }
+
+        return $this->findAccessible($id, $user->id);
+    }
+
+    private function isOverseeable(Channel $channel): bool
+    {
+        return $channel->type !== 'dm' && $channel->context_type === null;
+    }
+
     private function requireChannelAdmin(Channel $channel, int $userId): void
     {
         $role = DB::table('channel_members')
@@ -908,7 +993,7 @@ class ChannelController extends Controller
             ->value('role');
 
         // System admins can always manage channels
-        $isSystemAdmin = User::find($userId)?->hasRole(['admin', 'super_admin']) ?? false;
+        $isSystemAdmin = $this->isSystemAdmin(User::find($userId));
 
         if ($role !== 'admin' && !$isSystemAdmin) {
             abort(403, 'Only channel admins can perform this action.');

@@ -152,7 +152,7 @@ class ServerErrorLeakTest extends TestCase
         // ProductController::update's catch (\Exception) turned it into a 500
         // reading only "Failed to update product." — the reason never reached
         // the screen.
-        $this->actingAsStaffWith(['products.view', 'products.edit']);
+        $this->actingAsStaffWith(['products.view', 'products.edit', 'products.publish', 'products.edit_any']);
         $product = Product::factory()->create();
         DB::table('currencies')->insertOrIgnore(['code' => 'KES', 'name' => 'Kenyan Shilling', 'symbol' => 'KSh']);
 

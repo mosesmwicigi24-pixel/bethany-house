@@ -241,7 +241,7 @@ Route::prefix('v1')->group(function () {
         // guest customer details and made-to-order measurements. See
         // StorefrontCheckoutController for the full contract.
         Route::post('/storefront/orders', [\App\Http\Controllers\Api\StorefrontCheckoutController::class, 'store'])
-            ->middleware('throttle:auth');
+            ->middleware('throttle:storefront-checkout');
         Route::get('/storefront/orders/{token}', [\App\Http\Controllers\Api\StorefrontCheckoutController::class, 'status']);
 
         // Neema assistant bridge — lead capture + shipping estimate. Called
@@ -365,6 +365,9 @@ Route::prefix('v1')->group(function () {
                 Route::get('/entity-search',                       [ChannelController::class, 'entitySearch']);
                 // ── Message search across your conversations (chat list search box) ──
                 Route::get('/search',                              [ChannelController::class, 'search']);
+                // Every space, names and members only — admin and super admin
+                // (checked in the controller; anyone else gets a 404).
+                Route::get('/spaces/all',                          [ChannelController::class, 'allSpaces']);
                 // ── What still needs me: unread, floating notices, waiting on my reply ──
                 Route::get('/attention',                           [ChannelController::class, 'attention']);
                 // ── Quick replies: the business's saved messages, inserted with `/` ──
@@ -860,6 +863,11 @@ Route::prefix('v1')->group(function () {
             });
 
             // ── Products ─────────────────────────────────────────────────────
+            // Writes to ONE product also pass 'product.editable' (App\Support\ProductEditGate,
+            // owner 2026-12-02): without products.edit_any, only the products a person
+            // added; without products.publish, only while they are drafts. Publishing
+            // and archiving are products.publish. Categories and reviews are catalogue-
+            // wide, so their writes are products.edit_any.
             Route::middleware('permission:products.view,sanctum')->prefix('products')->group(function () {
                 Route::get('/',                               [ProductController::class, 'adminIndex']);
                 Route::get('/export-template',                [ProductController::class, 'exportTemplate']);
@@ -886,37 +894,40 @@ Route::prefix('v1')->group(function () {
                 Route::post('/bulk-import',                   [ProductController::class, 'bulkImport'])
                     ->middleware('permission:products.import,sanctum');
                 Route::put('/{id}',                           [ProductController::class, 'update'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware(['permission:products.edit,sanctum', 'product.editable']);
+                Route::put('/{id}/measurement-profiles/{profile}', [ProductController::class, 'updateMeasurementProfile'])
+                    ->whereIn('profile', ['men', 'ladies'])
+                    ->middleware(['permission:products.edit,sanctum', 'product.editable']);
                 Route::delete('/{id}',                        [ProductController::class, 'destroy'])
                     ->middleware('permission:products.delete,sanctum');
                 Route::put('/{id}/publish',                   [ProductController::class, 'publish'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware('permission:products.publish,sanctum');
                 Route::put('/{id}/archive',                   [ProductController::class, 'archive'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware('permission:products.publish,sanctum');
                 Route::post('/{id}/images',                   [ProductController::class, 'uploadImages'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware(['permission:products.edit,sanctum', 'product.editable']);
                 Route::put('/{id}/images/reorder',            [ProductController::class, 'reorderImages'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware(['permission:products.edit,sanctum', 'product.editable']);
                 Route::put('/{id}/images/{imageId}/primary',  [ProductController::class, 'setPrimaryImage'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware(['permission:products.edit,sanctum', 'product.editable']);
                 Route::delete('/{id}/images/{imageId}',       [ProductController::class, 'deleteImage'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware(['permission:products.edit,sanctum', 'product.editable']);
                 Route::post('/{id}/video',                    [ProductController::class, 'uploadVideo'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware(['permission:products.edit,sanctum', 'product.editable']);
                 // Polled while a conversion runs — a read, so it takes the
                 // view permission rather than edit.
                 Route::get('/{id}/video',                     [ProductController::class, 'videoStatus'])
                     ->middleware('permission:products.view,sanctum');
                 Route::delete('/{id}/video',                  [ProductController::class, 'deleteVideo'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware(['permission:products.edit,sanctum', 'product.editable']);
                 Route::post('/{id}/variants',                 [ProductController::class, 'addVariant'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware(['permission:products.edit,sanctum', 'product.editable']);
                 Route::put('/{productId}/variants/{variantId}',    [ProductController::class, 'updateVariant'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware(['permission:products.edit,sanctum', 'product.editable']);
                 Route::delete('/{productId}/variants/{variantId}', [ProductController::class, 'deleteVariant'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware(['permission:products.edit,sanctum', 'product.editable']);
                 Route::post('/{productId}/tax-rates',         [TaxRateController::class, 'syncProductRates'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware(['permission:products.edit,sanctum', 'product.editable']);
                 // BOM writes have their own key (Phase 2): what a garment is
                 // made of — and so what it costs — is procurement's to decide,
                 // not whoever may edit the catalogue.
@@ -938,19 +949,19 @@ Route::prefix('v1')->group(function () {
                 Route::get('/{id}',    [CategoryController::class, 'adminShow']);
 
                 Route::post('/',                   [CategoryController::class, 'store'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware('permission:products.edit_any,sanctum');
                 Route::put('/reorder',             [CategoryController::class, 'reorder'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware('permission:products.edit_any,sanctum');
                 Route::put('/{id}',                [CategoryController::class, 'update'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware('permission:products.edit_any,sanctum');
                 Route::delete('/{id}',             [CategoryController::class, 'destroy'])
                     ->middleware('permission:products.delete,sanctum');
                 Route::put('/{id}/toggle',         [CategoryController::class, 'toggleStatus'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware('permission:products.edit_any,sanctum');
                 Route::post('/{id}/image',         [CategoryController::class, 'uploadImage'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware('permission:products.edit_any,sanctum');
                 Route::delete('/{id}/image',       [CategoryController::class, 'deleteImage'])
-                    ->middleware('permission:products.edit,sanctum');
+                    ->middleware('permission:products.edit_any,sanctum');
             });
 
             // ── Marketing: liturgical seasons + Blessed Friday campaigns ──────
@@ -999,7 +1010,7 @@ Route::prefix('v1')->group(function () {
             });
 
             // ── Reviews ──────────────────────────────────────────────────────
-            Route::middleware('permission:products.edit,sanctum')->prefix('reviews')->group(function () {
+            Route::middleware('permission:products.edit_any,sanctum')->prefix('reviews')->group(function () {
                 Route::get('/',              [ProductReviewController::class, 'adminIndex']);
                 Route::put('/{id}/approve',  [ProductReviewController::class, 'approve']);
                 Route::put('/{id}/reject',   [ProductReviewController::class, 'reject']);

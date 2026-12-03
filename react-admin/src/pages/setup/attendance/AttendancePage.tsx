@@ -1,3 +1,4 @@
+import { usePermissions } from "@/hooks/usePermissions";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { TrailMap } from "@/components/people/TrailMap";
@@ -176,6 +177,8 @@ function CorrectionModal({ entry, onClose }: { entry: TimeEntry; onClose: () => 
 // ── Main page ───────────────────────────────────────────────────────────────────
 
 export default function AttendancePage() {
+    const { can } = usePermissions();
+    const canManage = can("attendance.manage");
     const table = useTableState({ defaultSortBy: "clock_in_at", defaultPerPage: 25 });
 
     // C1: a request or a notification can open this page on one person and day (?user=&date=) or on the flagged ones (?status=flagged).
@@ -397,12 +400,14 @@ export default function AttendancePage() {
                                                         Map{entry.trail_points ? ` · ${entry.trail_points}` : ""}
                                                     </button>
                                                 )}
-                                                <button
-                                                    onClick={() => setEditing(entry)}
-                                                    className="btn-ghost btn-sm text-xs text-brand-600 hover:bg-brand-50"
-                                                >
-                                                    Correct
-                                                </button>
+                                                {canManage && (
+                                                    <button
+                                                        onClick={() => setEditing(entry)}
+                                                        className="btn-ghost btn-sm text-xs text-brand-600 hover:bg-brand-50"
+                                                    >
+                                                        Correct
+                                                    </button>
+                                                )}
                                             </td>
                                         </tr>
                                     );

@@ -9,6 +9,8 @@ import { Spinner } from "@/components/ui/Spinner";
 import type { ApiError } from "@/types";
 import { groupRowsByDate } from "@/lib/dateGrouping";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { SearchAllSalesLink } from "@/components/orders/SearchAllSalesLink";
 import {
     STATUS_CONFIG,
     OrderTable,
@@ -219,64 +221,76 @@ interface FiltersBarProps {
 }
 
 function FiltersBar({ filters, onChange, onClear, hideChannel }: FiltersBarProps) {
-    const hasFilters = Object.values(filters).some(
-        (v) => v !== undefined && v !== "" && v !== "created_at" && v !== "desc",
-    );
+    const hasFilters = !!(filters.search || filters.status || filters.channel || filters.start_date || filters.end_date);
 
     return (
-        <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-48">
-                <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-surface-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
-                </svg>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="block flex-1 min-w-[220px]">
+                <span className="mb-1 block text-xs font-semibold text-surface-600">Find a sale</span>
                 <input
-                    type="text"
-                    placeholder="Search order #, customer, email…"
+                    type="search"
+                    autoComplete="off"
+                    placeholder="Order, receipt, invoice, quote, customer…"
                     value={filters.search ?? ""}
                     onChange={(e) => onChange("search", e.target.value)}
-                    className="input pl-9"
+                    className="input w-full"
                 />
-            </div>
+            </label>
+            <label className="block min-w-[150px]">
+                <span className="mb-1 block text-xs font-semibold text-surface-600">Status</span>
             <select
                 value={filters.status ?? ""}
                 onChange={(e) => onChange("status", e.target.value)}
-                className="input w-40"
+                className="input w-full"
             >
                 <option value="">All statuses</option>
                 {Object.entries(STATUS_CONFIG).map(([k, v]) => (
                     <option key={k} value={k}>{v.label}</option>
                 ))}
             </select>
+            </label>
             {!hideChannel && (
+                <label className="block min-w-[130px]">
+                    <span className="mb-1 block text-xs font-semibold text-surface-600">Channel</span>
                 <select
                     value={filters.channel ?? ""}
                     onChange={(e) => onChange("channel", e.target.value)}
-                    className="input w-32"
+                    className="input w-full"
                 >
                     <option value="">All channels</option>
                     <option value="online">Online</option>
                     <option value="pos">POS</option>
                 </select>
+                </label>
             )}
+            <label className="block min-w-[150px]">
+            <span className="mb-1 block text-xs font-semibold text-surface-600">Order date from</span>
             <input
                 type="date"
                 value={filters.start_date ?? ""}
                 onChange={(e) => onChange("start_date", e.target.value)}
-                className="input w-36"
-                title="From date"
+                max={filters.end_date || undefined}
+                className="input w-full"
             />
+            </label>
+            <label className="block min-w-[150px]">
+            <span className="mb-1 block text-xs font-semibold text-surface-600">Order date to</span>
             <input
                 type="date"
                 value={filters.end_date ?? ""}
                 onChange={(e) => onChange("end_date", e.target.value)}
-                className="input w-36"
-                title="To date"
+                min={filters.start_date || undefined}
+                className="input w-full"
             />
+            </label>
             {hasFilters && (
                 <button onClick={onClear} className="btn-ghost btn-sm text-danger">
-                    Clear
+                    Clear filters
                 </button>
             )}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-surface-500">Search by number, name, email, phone or payment reference. Results respect your access, the selected channel and order dates.</p><SearchAllSalesLink search={filters.search} /></div>
         </div>
     );
 }
@@ -317,6 +331,9 @@ export default function OrdersPage({ channel }: { channel?: SalesChannel } = {})
     }), [channel]);
 
     const [filters, setFilters] = useState<OrderFilters>(baseFilters);
+    const debouncedSearch = useDebouncedValue((filters.search ?? "").trim());
+    const invalidRange = !!(filters.start_date && filters.end_date && filters.start_date > filters.end_date);
+    const queryFilters = { ...filters, search: debouncedSearch || undefined };
 
     // Re-scope when navigating between channel views (component instance reused).
     useEffect(() => { setFilters(baseFilters()); setPage(1); }, [channel, baseFilters, setPage]);
@@ -331,15 +348,17 @@ export default function OrdersPage({ channel }: { channel?: SalesChannel } = {})
         setPage(1);
     }, [setPage, baseFilters]);
 
-    const { data, isLoading, isFetching } = useQuery({
-        queryKey: ["orders", filters, page],
-        queryFn:  () => ordersApi.list({ ...filters, page }),
+    const { data, isLoading, isFetching, isPlaceholderData, isError, refetch } = useQuery({
+        queryKey: ["orders", queryFilters, page],
+        queryFn:  () => ordersApi.list({ ...queryFilters, page }),
+        enabled: !invalidRange,
         placeholderData: (prev) => prev,
     });
 
     const orders = data?.data ?? [];
     const meta   = data?.meta;
     const stats  = data?.stats;
+    const loadingResults = isLoading || isPlaceholderData || (filters.search ?? "").trim() !== debouncedSearch;
 
     // Group the current page of rows by created_at. Pagination, sort, and
     // filters are untouched - this only re-partitions the rows already fetched.
@@ -355,9 +374,9 @@ export default function OrdersPage({ channel }: { channel?: SalesChannel } = {})
                 <div>
                     <h1 className="page-title">{channel ? CHANNEL_TITLES[channel].title : "Orders"}</h1>
                     <p className="page-subtitle">
-                        {meta ? `${meta.total.toLocaleString()} ${channel ? CHANNEL_TITLES[channel].subtitle : "orders"}` : ""}
-                        {isFetching && !isLoading && (
-                            <span className="ml-2 text-brand-500 text-xs">Refreshing…</span>
+                        {meta && !loadingResults && !isError && !invalidRange ? `${meta.total.toLocaleString()} ${channel ? CHANNEL_TITLES[channel].subtitle : "orders"}` : ""}
+                        {(isFetching || loadingResults) && !invalidRange && (
+                            <span role="status" className="ml-2 text-brand-500 text-xs">Updating results…</span>
                         )}
                     </p>
                 </div>
@@ -373,7 +392,7 @@ export default function OrdersPage({ channel }: { channel?: SalesChannel } = {})
             </div>
 
             {/* ── KPI stats ───────────────────────────────────────────────── */}
-            {stats && (
+            {stats && !loadingResults && !isError && !invalidRange && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
                     <StatCard label="Total Orders"     value={stats.total_orders.toLocaleString()}                          />
                     <StatCard label="Total Revenue (KES at reporting rate)" value={`KES ${fmt(stats.total_revenue)}`}  color="text-brand-600"    />
@@ -388,6 +407,7 @@ export default function OrdersPage({ channel }: { channel?: SalesChannel } = {})
             {/* ── Filters ─────────────────────────────────────────────────── */}
             <div className="card card-body">
                 <FiltersBar filters={filters} onChange={updateFilter} onClear={clearFilters} hideChannel={!!channel} />
+                {invalidRange && <p role="alert" className="mt-3 text-sm text-danger">The start date must be on or before the end date.</p>}
             </div>
 
             {/* ── Phone, tablet, small laptop: a card list ───────────────────
@@ -397,11 +417,13 @@ export default function OrdersPage({ channel }: { channel?: SalesChannel } = {})
                 grouping, same destination on tap; both are the shared
                 components/orders/OrderRow so the four Sales pages agree. */}
             <div className="xl:hidden">
-                {isLoading ? (
+                {invalidRange ? null : loadingResults ? (
                     <OrderCardSkeleton />
+                ) : isError ? (
+                    <div role="alert" className="card card-body text-center text-sm text-danger">Could not load sales. <button type="button" className="underline" onClick={() => void refetch()}>Try again</button></div>
                 ) : orders.length === 0 ? (
                     <div className="card card-body text-center text-surface-500 text-sm py-12">
-                        No orders found
+                        No orders match this search and its channel, date or status filters.
                     </div>
                 ) : (
                     <div className="space-y-4">
@@ -424,18 +446,20 @@ export default function OrdersPage({ channel }: { channel?: SalesChannel } = {})
             {/* ── Table (xl and up) ───────────────────────────────────────── */}
             <div className="card overflow-hidden">
                 <div className="hidden xl:block">
-                {!isLoading && orders.length === 0 ? (
+                {invalidRange ? null : isError && !loadingResults ? (
+                    <div role="alert" className="py-12 text-center text-sm text-danger">Could not load sales. <button type="button" className="underline" onClick={() => void refetch()}>Try again</button></div>
+                ) : !loadingResults && orders.length === 0 ? (
                     <div className="flex flex-col items-center justify-center h-48 gap-3 text-surface-400">
                         <svg className="w-12 h-12" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={0.8}>
                             <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25zM6.75 12h.008v.008H6.75V12zm0 3h.008v.008H6.75V15zm0 3h.008v.008H6.75V18z" />
                         </svg>
-                        <p className="text-sm">No orders found</p>
+                        <p className="text-sm">No orders match this search and its channel, date or status filters.</p>
                     </div>
                 ) : (
                     // A grid with explicit tracks, not an auto-layout table —
                     // see components/orders/OrderRow for why (and the widths).
-                    <OrderTable busy={isLoading}>
-                        {isLoading ? (
+                    <OrderTable busy={loadingResults}>
+                        {loadingResults ? (
                             <OrderRowSkeleton />
                         ) : orderGroups.map((group) => (
                             <Fragment key={group.key}>
@@ -461,7 +485,7 @@ export default function OrdersPage({ channel }: { channel?: SalesChannel } = {})
                 {/* Pagination — shared by both layouts. Below xl the table above
                     it is display:none, so the divider would be a hairline with
                     nothing above it; drop it there. */}
-                {meta && meta.last_page > 1 && (
+                {!invalidRange && !isError && !loadingResults && meta && meta.last_page > 1 && (
                     <div className="px-4 py-3 border-t max-xl:border-t-0 border-line flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                         <p className="text-xs text-surface-500">
                             Page {meta.current_page} of {meta.last_page} · {meta.total.toLocaleString()} orders

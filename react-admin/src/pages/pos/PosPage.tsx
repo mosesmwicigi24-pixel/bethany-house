@@ -38,6 +38,9 @@ import type {
     PosVariant,
     PosOutlet,
     PosMeasurementField,
+    PosMeasurementProfile,
+    PosMeasurementProfiles,
+    PosMeasurementProfileVersions,
     PosSale,
     PosShippingMethod,
     PosSuggestion,
@@ -57,6 +60,7 @@ import UserEodModal from "./components/UserEodModal";
 import MorningCheckGate from "./components/MorningCheckGate";
 import PosReturnsModal from "./components/PosReturnsModal";
 import { whole } from "@/lib/customerMoney";
+import { configuredProfiles, profileMeasurementProblem, productionNotesForItem, selectMeasurementProfile } from "./measurementProfiles";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -100,6 +104,12 @@ interface ExtCartItem extends CartItem {
     tax_name?: string | null;
     /** Preconfigured measurement fields from the product */
     measurement_fields?: PosMeasurementField[];
+    measurement_profiles?: PosMeasurementProfiles | null;
+    measurement_profile_versions?: PosMeasurementProfileVersions | null;
+    measurement_profile?: PosMeasurementProfile;
+    measurement_profile_version?: string;
+    measurement_profile_values?: Partial<Record<PosMeasurementProfile, Record<string, string>>>;
+    source_order_item_id?: number;
     /** Filled-in measurement values keyed by field name */
     measurement_values?: Record<string, string>;
     /** Freetext notes for when no measurement fields are configured */
@@ -318,8 +328,18 @@ function clearCartDraft(): void {
 
 function cartSignature(items: ExtCartItem[]): string {
     return items
-        .map(i => `${i.variant_id}:${i.quantity}:${i.price}:${i.discount_type}:${i.discount_value}`)
+        .map(i => JSON.stringify([i.variant_id, i.quantity, i.price, i.discount_type, i.discount_value,
+            !!i.is_production, i.is_production ? i.measurement_profile ?? null : null,
+            i.is_production ? i.measurement_profile_version ?? null : null,
+            i.is_production ? i.measurement_values ?? {} : null,
+            i.is_production ? i.production_notes ?? "" : null]))
         .join("|");
+}
+
+// A saved signature also protects a production line that was subsequently
+// removed from the cart; checking only the current cart would miss it.
+function signatureHasMeasurementProfile(signature: string): boolean {
+    return /true,"(?:men|ladies)","[a-f0-9]{64}"/.test(signature);
 }
 
 function parseMeasurementsFromNotes(notes: string): Record<string, string> {
@@ -1219,15 +1239,18 @@ function MeasurementSheet({
     index,
     onProduction,
     onMeasurement,
+    onProfile,
     onClose,
 }: {
     item: ExtCartItem;
     index: number;
     onProduction: (i: number, val: boolean, notes?: string) => void;
     onMeasurement: (i: number, field: string, value: string) => void;
+    onProfile: (i: number, profile: PosMeasurementProfile) => void;
     onClose: () => void;
 }) {
     const hasMeasurementFields = (item.measurement_fields?.length ?? 0) > 0;
+    const profiles = configuredProfiles(item);
     return (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
             <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
@@ -1244,7 +1267,26 @@ aria-label="Close">
                     </button>
                 </div>
                 <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
-                    {hasMeasurementFields ? (
+                    {profiles.length > 0 && (
+                        <fieldset className="space-y-2">
+                            <legend className="text-xs font-semibold text-surface-700">Choose a measurement sheet</legend>
+                            <div className="grid grid-cols-2 gap-2">
+                                {profiles.map((profile) => (
+                                    <button key={profile} type="button" onClick={() => onProfile(index, profile)}
+                                        aria-pressed={item.measurement_profile === profile}
+                                        className={clsx("rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors",
+                                            item.measurement_profile === profile ? "border-brand-500 bg-brand-50 text-brand-700" : "border-line text-surface-700 hover:bg-surface-50")}
+                                    >{profile === "men" ? "Men" : "Ladies"}</button>
+                                ))}
+                            </div>
+                            {!item.measurement_profile && <p className="text-xs text-surface-500">Select the sheet requested for this garment.</p>}
+                            {item.measurement_profile && item.measurement_profile_versions?.[item.measurement_profile]
+                                && item.measurement_profile_versions[item.measurement_profile] !== item.measurement_profile_version && (
+                                <p className="text-xs text-amber-700">This saved sheet has changed. Select it again to review the current fields; your entered values will be kept.</p>
+                            )}
+                        </fieldset>
+                    )}
+                    {profiles.length > 0 && !item.measurement_profile ? null : hasMeasurementFields ? (
                         <>
                             <p className="text-xs text-surface-500">Fill in the customer measurements for this item.</p>
                             <div className="grid grid-cols-2 gap-3">
@@ -1276,6 +1318,8 @@ aria-label="Close">
                                 />
                             </div>
                         </>
+                    ) : profiles.length > 0 ? (
+                        <p className="text-xs text-surface-500">No measurement fields are required for this sheet.</p>
                     ) : (
                         <div>
                             <label className="block text-xs font-medium text-surface-700 mb-1">Production notes</label>
@@ -2057,7 +2101,7 @@ export default function PosPage() {
         queryKey: ["pos-outlets"],
         queryFn: () => posApi.outlets(),
     });
-    const outlets: PosOutlet[] = outletsData?.data ?? [];
+    const outlets: PosOutlet[] = useMemo(() => outletsData?.data ?? [], [outletsData]);
 
     // ── Configured payment methods (driven by settings, not hardcoded) ─────────
     // NOTE: uses the public /v1/payment-methods endpoint (availableForSale),
@@ -2318,8 +2362,10 @@ export default function PosPage() {
                         tax_name: variant.tax_name ?? null,
                         is_production: isProduction && variant.stock === 0,
                         product_id: productId,
+                        measurement_profiles: product.is_producible ? product.measurement_profiles : undefined,
+                        measurement_profile_versions: product.is_producible ? product.measurement_profile_versions : undefined,
                         measurement_fields: product.is_producible && product.measurements?.length
-                            ? product.measurements
+                            && !configuredProfiles({ measurement_profiles: product.measurement_profiles }).length ? product.measurements
                             : undefined,
                         measurement_values: {},
                     },
@@ -2416,6 +2462,22 @@ export default function PosPage() {
             }),
         [],
     );
+
+    const updateMeasurementProfile = useCallback((i: number, profile: PosMeasurementProfile) => {
+        setCart((previous) => {
+            const current = previous[i];
+            if (!current || (current.measurement_profile === profile &&
+                current.measurement_profile_versions?.[profile] === current.measurement_profile_version)) return previous;
+            const selected = selectMeasurementProfile(current, profile);
+            if (!selected) {
+                toast.error("This measurement sheet is unavailable. Refresh the product and try again.");
+                return previous;
+            }
+            const next = [...previous];
+            next[i] = selected;
+            return next;
+        });
+    }, [toast]);
 
     const openMeasurementSheet = useCallback((i: number) => setMeasurementSheetIdx(i), []);
     const closeMeasurementSheet = useCallback(() => setMeasurementSheetIdx(-1), []);
@@ -2691,13 +2753,7 @@ export default function PosPage() {
         const productionItems = cart
             .filter((i) => i.is_production)
             .map((i) => {
-                let notes = i.production_notes ?? "";
-                if (i.measurement_fields?.length && i.measurement_values) {
-                    const measStr = i.measurement_fields
-                        .map((f) => `${f.name}: ${i.measurement_values![f.name] ?? "-"}${f.unit ? " " + f.unit : ""}`)
-                        .join(", ");
-                    notes = measStr + (notes ? " | " + notes : "");
-                }
+                const notes = productionNotesForItem(i);
                 return {
                     variant_id:         i.variant_id || null,
                     product_id:         i.product_id,
@@ -2710,6 +2766,11 @@ export default function PosPage() {
                     measurement_values: (i.measurement_values && Object.keys(i.measurement_values).length > 0)
                         ? i.measurement_values
                         : undefined,
+                    ...(i.measurement_profile ? {
+                        measurement_profile: i.measurement_profile,
+                        measurement_profile_version: i.measurement_profile_version,
+                        ...(i.source_order_item_id ? { source_order_item_id: i.source_order_item_id } : {}),
+                    } : {}),
                 };
             });
 
@@ -2804,6 +2865,12 @@ export default function PosPage() {
 
     const handleSaveOrder = useCallback(() => {
         if (!selectedOutletId || cart.length === 0) return;
+        const missingProfile = cart.findIndex((item) => item.is_production && profileMeasurementProblem(item));
+        if (missingProfile >= 0) {
+            toast.error(profileMeasurementProblem(cart[missingProfile]) ?? "Check the measurement sheet.");
+            setMeasurementSheetIdx(missingProfile);
+            return;
+        }
         // If there's already a pending order with no cart changes, just clear
         // locally — no need to create a duplicate.
         if (pendingOrderId && pendingOrderCartSig !== "" &&
@@ -2813,6 +2880,12 @@ export default function PosPage() {
             // Dismiss so auto-resume never re-attaches this order on return
             addDismissedPendingOrderId(pendingOrderId);
             clearCart();
+            return;
+        }
+        if (pendingOrderId && !isResumedOrder && (signatureHasMeasurementProfile(pendingOrderCartSig)
+            || cart.some((item) => item.is_production && item.measurement_profile))
+            && cartSignature(cart) !== pendingOrderCartSig) {
+            toast.error("This order already has a production job. Reopen it from Sales History before making changes.");
             return;
         }
         // If this is a resumed order (restored from history) — or only its note
@@ -2986,6 +3059,12 @@ export default function PosPage() {
     //      void the stale order, create a fresh one, open modal
     const handleOpenPayment = useCallback(() => {
         if (!selectedOutletId || cart.length === 0) return;
+        const missingProfile = cart.findIndex((item) => item.is_production && profileMeasurementProblem(item));
+        if (missingProfile >= 0) {
+            toast.error(profileMeasurementProblem(cart[missingProfile]) ?? "Check the measurement sheet.");
+            setMeasurementSheetIdx(missingProfile);
+            return;
+        }
 
         const currentSig = cartSignature(cart);
         const sigChanged  = pendingOrderCartSig !== "" && currentSig !== pendingOrderCartSig;
@@ -3002,6 +3081,13 @@ export default function PosPage() {
         const totalsMismatch = pendingOrderId != null && Number.isFinite(attachedTotal)
             && Math.abs(attachedTotal - totals.total) > 0.01;
         const cartChanged = sigChanged || totalsMismatch;
+
+        if (pendingOrderId && cartChanged && !isResumedOrder
+            && (signatureHasMeasurementProfile(pendingOrderCartSig)
+                || cart.some((item) => item.is_production && item.measurement_profile))) {
+            toast.error("This order already has a production job. Reopen it from Sales History before making changes.");
+            return;
+        }
 
         // Case B — the attached order already matches the cart: pay it as-is.
         // If only the note changed, save it onto the same order first.
@@ -3045,7 +3131,7 @@ export default function PosPage() {
             onSuccess: () => setShowPaymentModal(true),
         });
     }, [selectedOutletId, cart, pendingOrderId, pendingOrderData, pendingOrderCartSig,
-        isResumedOrder, noteChanged, totals.total, buildCartPayload, pendingOrderMutation, updateOrderMutation]);
+        isResumedOrder, noteChanged, totals.total, buildCartPayload, pendingOrderMutation, updateOrderMutation, toast]);
 
     // ── Payment methods filtered by effective currency ─────────────────────────
     // A method is shown only if its supported_currencies is empty (all currencies)
@@ -3870,6 +3956,7 @@ export default function PosPage() {
                     index={measurementSheetIdx}
                     onProduction={updateProduction}
                     onMeasurement={updateMeasurement}
+                    onProfile={updateMeasurementProfile}
                     onClose={closeMeasurementSheet}
                 />
             )}
@@ -3962,8 +4049,13 @@ export default function PosPage() {
                             const hasPersisted = item.measurement_values &&
                                 Object.keys(item.measurement_values).length > 0;
                             const measurementValues: Record<string, string> = hasPersisted
-                                ? (item.measurement_values as Record<string, string>)
+                                ? { ...(item.measurement_values as Record<string, string>) }
                                 : parseMeasurementsFromNotes(item.production_notes ?? "");
+                            const snapshot = item.measurement_profile_snapshot;
+                            if (snapshot && (snapshot.profile === "men" || snapshot.profile === "ladies") && Array.isArray(snapshot.fields)) {
+                                // The server adds this production-display metadata. It is not a measurement input.
+                                delete measurementValues.gender;
+                            }
 
                             // Strip the measurement prefix from production_notes for pre-migration
                             // orders (it was concatenated inline as "Field: val, ... | extra notes").
@@ -3975,7 +4067,7 @@ export default function PosPage() {
 
                             return {
                                 variant_id:         item.variant_id,
-                                product_id:         (item as any).product_id ?? 0,
+                                product_id:         item.product_id ?? 0,
                                 product_name:       item.product_name,
                                 variant_name:       item.variant_name,
                                 sku:                item.sku,
@@ -3989,9 +4081,17 @@ export default function PosPage() {
                                 image_url:          null, // rehydrated below from catalogue
                                 tax_rate:           item.tax_rate ?? 0,
                                 tax_name:           item.tax_name ?? null,
-                                is_production:      (item as any).is_production ?? false,
-                                measurement_fields: undefined as any, // rehydrated below
+                                is_production:      item.is_production ?? false,
+                                measurement_fields: snapshot?.fields ?? undefined, // legacy fields are rehydrated below
                                 measurement_values: measurementValues,
+                                ...(snapshot ? {
+                                    measurement_profile: snapshot.profile,
+                                    measurement_profile_version: snapshot.version,
+                                    measurement_profiles: { [snapshot.profile]: snapshot.fields },
+                                    measurement_profile_versions: { [snapshot.profile]: snapshot.version },
+                                    measurement_profile_values: { [snapshot.profile]: { ...measurementValues } },
+                                    source_order_item_id: item.id,
+                                } : {}),
                                 production_notes:   productionNotes,
                             };
                         });
@@ -4017,7 +4117,12 @@ export default function PosPage() {
                                         const patch: Partial<ExtCartItem> = {
                                             image_url: matched.image_url ?? ci.image_url,
                                         };
-                                        if (matched.is_producible && matched.measurements?.length) {
+                                        if (ci.measurement_profile && ci.measurement_fields) {
+                                            // Keep the saved sheet/version even if the catalogue changed.
+                                            // Other configured sheets may be selected explicitly.
+                                            patch.measurement_profiles = matched.measurement_profiles ?? ci.measurement_profiles;
+                                            patch.measurement_profile_versions = matched.measurement_profile_versions ?? ci.measurement_profile_versions;
+                                        } else if (matched.is_producible && matched.measurements?.length) {
                                             patch.measurement_fields = matched.measurements;
                                         }
                                         return { ...ci, ...patch };

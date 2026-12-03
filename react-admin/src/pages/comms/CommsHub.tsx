@@ -2697,9 +2697,9 @@ aria-label="Close">
                         }
                     </div>
                     <div className="flex-1 min-w-0">
-                        <p className="text-xs font-semibold text-surface-800">{isPrivate ? "Private - invite only" : "Public - visible to all staff"}</p>
+                        <p className="text-xs font-semibold text-surface-800">{isPrivate ? "Private - marked with a lock" : "Standard - marked with #"}</p>
                         <p className="text-2xs text-surface-400 mt-0.5">
-                            {isPrivate ? "Only members you invite can see this space." : "Any staff member can find and join this space."}
+                            Only the people added to a space can see it, either way.
                         </p>
                     </div>
                     <div className={clsx("relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors mt-0.5",
@@ -3473,9 +3473,9 @@ function NewSpaceModal({ onClose, onCreated, currentUserId }: {
                             }
                         </div>
                         <div className="flex-1 min-w-0">
-                            <p className="text-xs font-semibold text-surface-800">{isPrivate ? "Private - invite only" : "Public - visible to all staff"}</p>
+                            <p className="text-xs font-semibold text-surface-800">{isPrivate ? "Private - marked with a lock" : "Standard - marked with #"}</p>
                             <p className="text-2xs text-surface-400 mt-0.5">
-                                {isPrivate ? "Only members you add can see and join this space." : "Any staff member can find and join this space."}
+                                Only the people added to a space can see it, either way.
                             </p>
                         </div>
                         <div className={clsx("relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors mt-0.5",
@@ -3492,6 +3492,140 @@ function NewSpaceModal({ onClose, onCreated, currentUserId }: {
                     <button onClick={() => mutation.mutate()} disabled={!name.trim() || mutation.isPending} className="btn-primary flex-1">
                         {mutation.isPending ? "Creating…" : "Create Space"}
                     </button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+// ─── All spaces (admin and super admin) ───────────────────────────────────────
+//
+// Which spaces exist and who is in them. Staff see only the conversations they
+// are in; the two overseeing roles can also see this list and put people in or
+// take them out. It shows no message text: to read a space an admin joins it,
+// and the space announces that to its members.
+
+function AllSpacesModal({ onClose, onOpen, currentUserId }: {
+    onClose: () => void; onOpen: (id: number) => void; currentUserId?: number;
+}) {
+    const qc = useQueryClient();
+    const [openId, setOpenId] = useState<number | null>(null);
+    const [adding, setAdding] = useState<MentionUser[]>([]);
+    const [error, setError]   = useState<string | null>(null);
+
+    const { data, isLoading, isError } = useQuery({
+        queryKey: ["channels-all-spaces"],
+        queryFn:  () => channelApi.allSpaces(),
+    });
+    const spaces = data?.spaces ?? [];
+
+    const refresh = () => {
+        qc.invalidateQueries({ queryKey: ["channels-all-spaces"] });
+        qc.invalidateQueries({ queryKey: ["channels"] });
+    };
+    const fail = (e: unknown) =>
+        setError((e as { response?: { data?: { message?: string } } })?.response?.data?.message ?? "That did not save. Try again.");
+
+    const addMutation = useMutation({
+        mutationFn: async ({ spaceId, ids }: { spaceId: number; ids: number[] }) => {
+            for (const id of ids) await channelApi.addMember(spaceId, id);
+        },
+        onSuccess: () => { setAdding([]); setError(null); refresh(); },
+        onError: fail,
+    });
+    const removeMutation = useMutation({
+        mutationFn: ({ spaceId, userId }: { spaceId: number; userId: number }) => channelApi.removeMember(spaceId, userId),
+        onSuccess: () => { setError(null); refresh(); },
+        onError: fail,
+    });
+    const busy = addMutation.isPending || removeMutation.isPending;
+
+    return (
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="All spaces">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-xl p-6 max-h-[90vh] overflow-y-auto">
+                <div className="flex items-start gap-3 mb-1">
+                    <h2 className="text-base font-bold text-surface-900">All spaces</h2>
+                    <button onClick={onClose} aria-label="Close" className="ml-auto w-7 h-7 rounded-full text-surface-400 hover:bg-surface-100">✕</button>
+                </div>
+                <p className="text-xs text-surface-500 mb-4">
+                    Every space and who is in it. Direct messages are private and are not listed.
+                    To read a space, join it; its members are told.
+                </p>
+
+                {error && <p className="mb-3 text-xs text-danger">{error}</p>}
+                {isLoading && <p className="text-sm text-surface-400 text-center py-6">Loading…</p>}
+                {isError && <p className="text-sm text-danger text-center py-6">Could not load the spaces.</p>}
+                {!isLoading && !isError && spaces.length === 0 && (
+                    <p className="text-sm text-surface-400 text-center py-6">No spaces yet.</p>
+                )}
+
+                <div className="space-y-2">
+                    {spaces.map(space => {
+                        const open = openId === space.id;
+                        return (
+                            <div key={space.id} className="border border-surface-200 rounded-xl">
+                                <button onClick={() => { setOpenId(open ? null : space.id); setAdding([]); setError(null); }}
+                                    aria-expanded={open}
+                                    className="w-full flex items-center gap-3 px-3 py-2.5 text-left">
+                                    <span className="w-8 h-8 rounded-lg bg-surface-100 text-surface-600 flex items-center justify-center font-bold shrink-0">#</span>
+                                    <span className="flex-1 min-w-0">
+                                        <span className="block text-sm font-semibold text-surface-900 truncate">{space.name}</span>
+                                        <span className="block text-2xs text-surface-400 truncate">
+                                            {space.members.length} {space.members.length === 1 ? "member" : "members"}
+                                            {space.created_by ? ` · created by ${space.created_by}` : ""}
+                                        </span>
+                                    </span>
+                                    <span className={clsx("px-2 py-0.5 rounded-full text-2xs font-semibold shrink-0",
+                                        space.is_member ? "bg-success-light text-success-dark" : "bg-surface-100 text-surface-500")}>
+                                        {space.is_member ? "You are in it" : "Not a member"}
+                                    </span>
+                                </button>
+
+                                {open && (
+                                    <div className="px-3 pb-3 space-y-3 border-t border-surface-100 pt-3">
+                                        {space.description && <p className="text-xs text-surface-500">{space.description}</p>}
+                                        <ul className="space-y-1">
+                                            {space.members.map(m => (
+                                                <li key={m.id} className="flex items-center gap-2.5 text-xs">
+                                                    <Avatar initials={m.initials} name={m.name} />
+                                                    <span className="flex-1 min-w-0 truncate font-semibold text-surface-800">
+                                                        {m.name}{m.role === "admin" ? " · space admin" : ""}
+                                                    </span>
+                                                    <button disabled={busy}
+                                                        onClick={() => removeMutation.mutate({ spaceId: space.id, userId: m.id })}
+                                                        className="text-danger hover:underline disabled:opacity-50">
+                                                        {m.id === currentUserId ? "Leave" : "Remove"}
+                                                    </button>
+                                                </li>
+                                            ))}
+                                            {space.members.length === 0 && <li className="text-xs text-surface-400">Nobody is in this space.</li>}
+                                        </ul>
+
+                                        <MemberPicker selected={adding}
+                                            onToggle={u => setAdding(prev => prev.some(p => p.id === u.id) ? prev.filter(p => p.id !== u.id) : [...prev, u])}
+                                            excludeIds={space.members.map(m => m.id)} label="Add people" />
+
+                                        <div className="flex flex-wrap gap-2">
+                                            <button disabled={!adding.length || busy}
+                                                onClick={() => addMutation.mutate({ spaceId: space.id, ids: adding.map(a => a.id) })}
+                                                className="btn-primary text-xs">
+                                                {addMutation.isPending ? "Adding…" : `Add ${adding.length || ""}`.trim()}
+                                            </button>
+                                            {space.is_member ? (
+                                                <button onClick={() => { onOpen(space.id); onClose(); }} className="btn-secondary text-xs">Open space</button>
+                                            ) : currentUserId ? (
+                                                <button disabled={busy}
+                                                    onClick={() => addMutation.mutate({ spaceId: space.id, ids: [currentUserId] })}
+                                                    className="btn-secondary text-xs">
+                                                    Join to read (members are told)
+                                                </button>
+                                            ) : null}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })}
                 </div>
             </div>
         </div>
@@ -3708,9 +3842,11 @@ function ChatRow({ channel, active, onClick, currentUserName, snippet, onDismiss
     );
 }
 
-function ChatList({ channels, activeId, onSelect, currentUserName, onNewMessage, onNewSpace, onQuickReplies, onDismiss, recentlyDismissed, onUndismiss }: {
+function ChatList({ channels, activeId, onSelect, currentUserName, onNewMessage, onNewSpace, onQuickReplies, onAllSpaces, onDismiss, recentlyDismissed, onUndismiss }: {
     channels: Channel[]; activeId: number | null; onSelect: (id: number) => void; currentUserName?: string | null;
     onNewMessage: () => void; onNewSpace: () => void; onQuickReplies: () => void;
+    /** Present only for admin and super admin: the list of every space. */
+    onAllSpaces?: () => void;
     onDismiss: (c: Channel) => void; recentlyDismissed: Channel[]; onUndismiss: (id: number) => void;
 }) {
     const [q, setQ]           = useState("");
@@ -3777,6 +3913,14 @@ function ChatList({ channels, activeId, onSelect, currentUserName, onNewMessage,
                             className="w-8 h-8 rounded-full flex items-center justify-center text-surface-500 hover:text-brand-600 hover:bg-brand-50 transition-colors text-base font-bold">#</button>
                         <button onClick={onQuickReplies} title="Quick replies" aria-label="Quick replies"
                             className="w-8 h-8 rounded-full flex items-center justify-center text-surface-500 hover:text-brand-600 hover:bg-brand-50 transition-colors text-base font-bold">/</button>
+                        {onAllSpaces && (
+                            <button onClick={onAllSpaces} title="All spaces" aria-label="All spaces"
+                                className="w-8 h-8 rounded-full flex items-center justify-center text-surface-500 hover:text-brand-600 hover:bg-brand-50 transition-colors">
+                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16"/>
+                                </svg>
+                            </button>
+                        )}
                     </div>
                 </div>
                 <BannersPrompt />
@@ -3839,6 +3983,11 @@ function ChatList({ channels, activeId, onSelect, currentUserName, onNewMessage,
                         <button onClick={() => { setFab(false); onQuickReplies(); }} className="w-full flex items-center gap-3 px-2 py-3 rounded-xl text-[15px] text-surface-800 active:bg-surface-50">
                             <span className="w-9 h-9 rounded-full bg-surface-100 text-surface-700 flex items-center justify-center font-bold">/</span>Quick replies
                         </button>
+                        {onAllSpaces && (
+                            <button onClick={() => { setFab(false); onAllSpaces(); }} className="w-full flex items-center gap-3 px-2 py-3 rounded-xl text-[15px] text-surface-800 active:bg-surface-50">
+                                <span className="w-9 h-9 rounded-full bg-surface-100 text-surface-700 flex items-center justify-center font-bold">≡</span>All spaces
+                            </button>
+                        )}
                     </div>
                 </div>
             )}
@@ -3859,6 +4008,8 @@ export default function CommsHub() {
     const [showNewSpace, setShowNewSpace]   = useState(false);
     const [showDirectory, setShowDirectory] = useState(false);
     const [showQuick, setShowQuick]         = useState(false);
+    const [showAllSpaces, setShowAllSpaces] = useState(false);
+    const { isAdmin } = usePermissions();
     const [activeId, setActiveId]           = useState<number | null>(channelId ? parseInt(channelId) : null);
     // The URL is the truth: /comms is the list, /comms/:id the thread. On a
     // phone that is two screens (WhatsApp); on a desk, two panes.
@@ -3953,6 +4104,7 @@ export default function CommsHub() {
                     onNewMessage={() => setShowDirectory(true)}
                     onNewSpace={() => setShowNewSpace(true)}
                     onQuickReplies={() => setShowQuick(true)}
+                    onAllSpaces={isAdmin ? () => setShowAllSpaces(true) : undefined}
                     onDismiss={handleDismissThread}
                     recentlyDismissed={recentlyDismissed}
                     onUndismiss={handleUndismissThread}
@@ -3999,6 +4151,7 @@ export default function CommsHub() {
             {showNewSpace && <NewSpaceModal currentUserId={user?.id} onClose={() => setShowNewSpace(false)} onCreated={c => { refetch(); selectChannel(c.id); }} />}
             {showDirectory && <UserDirectory onClose={() => setShowDirectory(false)} onOpenDm={id => { refetch(); selectChannel(id); }} />}
             {showQuick && <QuickRepliesModal onClose={() => setShowQuick(false)} />}
+            {showAllSpaces && <AllSpacesModal currentUserId={user?.id} onClose={() => setShowAllSpaces(false)} onOpen={id => { refetch(); selectChannel(id); }} />}
         </div>
     );
 }

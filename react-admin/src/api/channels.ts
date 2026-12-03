@@ -187,6 +187,18 @@ export const quickRepliesApi = {
     remove: (id: number) => del<{ message: string }>(`/v1/admin/channels/quick-replies/${id}`),
 };
 
+/** One row of the admin's "All spaces" view. */
+export interface SpaceOverview {
+    id:               number;
+    type:             string;
+    name:             string;
+    description:      string | null;
+    created_by:       string | null;
+    last_activity_at: string | null;
+    is_member:        boolean;
+    members:          { id: number; name: string; initials: string; role: string }[];
+}
+
 export const channelApi = {
     /** List all my channels. */
     list: () =>
@@ -199,6 +211,13 @@ export const channelApi = {
     /** Message text across my conversations — the chat list's search box. */
     search: (q: string) =>
         get<{ hits: SearchHit[] }>("/v1/admin/channels/search", { params: { q } }),
+
+    /**
+     * Every space with its members — admin and super admin only (the server
+     * answers 404 to anyone else). Names and members, never message text.
+     */
+    allSpaces: () =>
+        get<{ spaces: SpaceOverview[] }>("/v1/admin/channels/spaces/all"),
 
     /** Create a new Space. */
     create: (payload: {

@@ -35,6 +35,11 @@ final class ThresholdRepository
      */
     public function bands(string $event, ?CarbonInterface $at = null): Collection
     {
+        // Variant-wide changes obey the SAME live policy as product prices;
+        // do not clone thresholds, which could later drift apart.
+        if ($event === 'variant_price_override') {
+            $event = 'selling_price_change';
+        }
         $at ??= now();
 
         $from = ApprovalThreshold::where('event', $event)

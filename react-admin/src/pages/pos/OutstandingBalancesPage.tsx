@@ -13,6 +13,8 @@ import { Fragment } from "react";
 import { groupRowsByDate } from "@/lib/dateGrouping";
 import { get } from "@/api/client";
 import { Spinner } from "@/components/ui/Spinner";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { balanceTotalsByCurrency } from "./balanceCurrencyTotals";
 
 interface BalanceRow {
     id: number;
@@ -41,39 +43,41 @@ const fmt = (n: number, currency = "KES") =>
 
 export default function OutstandingBalancesPage() {
     const [search, setSearch] = useState("");
+    const [startDate, setStartDate] = useState("");
+    const [endDate, setEndDate] = useState("");
+    const debouncedSearch = useDebouncedValue(search.trim());
+    const invalidRange = !!(startDate && endDate && startDate > endDate);
     const [page, setPage] = useState(1);
     const perPage = 25;
 
-    const { data, isLoading, isError } = useQuery({
-        queryKey: ["pos-outstanding-balances", search, page],
+    const { data, isLoading, isFetching, isPlaceholderData, isError, refetch } = useQuery({
+        queryKey: ["pos-outstanding-balances", debouncedSearch, startDate, endDate, page],
         queryFn: () =>
             get<Paginated>("/v1/admin/pos/outstanding-balances", {
                 params: {
-                    ...(search ? { search } : {}),
+                    ...(debouncedSearch ? { search: debouncedSearch } : {}),
+                    ...(startDate ? { start_date: startDate } : {}),
+                    ...(endDate ? { end_date: endDate } : {}),
                     page: String(page),
                     per_page: String(perPage),
                 },
             }),
         placeholderData: (prev) => prev,
+        enabled: !invalidRange,
     });
 
     const rows = data?.data ?? [];
     const lastPage = data?.last_page ?? 1;
-    const totalOwed = rows.reduce((sum, r) => sum + r.balance, 0);
+    const updating = isLoading || isPlaceholderData || search.trim() !== debouncedSearch;
 
     // Grouped by the day the sale was made — Today first, then Yesterday, then
     // dated sections — with each day's outstanding total on the header, summed
     // per currency (adding KES to USD would make a number that means nothing).
     const groups = groupRowsByDate(rows, (r) => r.created_at ?? "");
     const dayOwed = (items: BalanceRow[]) => {
-        const perCurrency = new Map<string, number>();
-        for (const r of items) {
-            const c = (r.currency_code || "KES").toUpperCase();
-            perCurrency.set(c, (perCurrency.get(c) ?? 0) + r.balance);
-        }
-        return [...perCurrency.entries()]
+        return balanceTotalsByCurrency(items)
             .map(([c, v]) => fmt(v, c))
-            .join(" + ");
+            .join(" · ");
     };
 
     return (
@@ -87,24 +91,37 @@ export default function OutstandingBalancesPage() {
                             Part-paid POS orders with money still owed
                         </p>
                     </div>
-                    <input
-                        type="search"
-                        value={search}
-                        onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                        placeholder="Search order # or customer…"
-                        className="input w-full sm:w-72"
-                    />
+                    <label className="block w-full sm:w-80">
+                        <span className="mb-1 block text-xs font-semibold text-surface-600">Find an outstanding sale</span>
+                        <input type="search" autoComplete="off" value={search}
+                            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                            placeholder="Order, receipt, customer…" className="input w-full" />
+                    </label>
+                    <label className="block min-w-[145px] flex-1 sm:flex-none">
+                        <span className="mb-1 block text-xs font-semibold text-surface-600">Order date from</span>
+                        <input type="date" className="input w-full" value={startDate} max={endDate || undefined}
+                            onChange={(e) => { setStartDate(e.target.value); setPage(1); }} />
+                    </label>
+                    <label className="block min-w-[145px] flex-1 sm:flex-none">
+                        <span className="mb-1 block text-xs font-semibold text-surface-600">Order date to</span>
+                        <input type="date" className="input w-full" value={endDate} min={startDate || undefined}
+                            onChange={(e) => { setEndDate(e.target.value); setPage(1); }} />
+                    </label>
                 </div>
+                <p className="mt-2 text-xs text-surface-500">Search by document or order number, customer email, phone or payment reference within your access. Dates refer to when a part-paid POS order was created.</p>
+                {(search || startDate || endDate) && <button type="button" className="mt-2 text-xs text-brand-600 hover:underline" onClick={() => { setSearch(""); setStartDate(""); setEndDate(""); setPage(1); }}>Clear filters</button>}
+                {invalidRange && <p role="alert" className="mt-2 text-sm text-danger">The start date must be on or before the end date.</p>}
+                {!invalidRange && (updating || isFetching) && <p role="status" className="mt-2 text-xs text-surface-500">Updating balances…</p>}
             </div>
 
             {/* Body */}
             <div className="flex-1 overflow-auto p-4 sm:p-6">
-                {isLoading ? (
+                {invalidRange ? null : updating ? (
                     <div className="flex justify-center py-16"><Spinner /></div>
                 ) : isError ? (
-                    <p className="text-center text-danger py-16">Failed to load outstanding balances.</p>
+                    <p role="alert" className="text-center text-danger py-16">Failed to load outstanding balances. <button type="button" className="underline" onClick={() => void refetch()}>Try again</button></p>
                 ) : rows.length === 0 ? (
-                    <p className="text-center text-surface-400 py-16">No outstanding balances. 🎉</p>
+                    <p className="text-center text-surface-400 py-16">{search || startDate || endDate ? "No outstanding balances match these filters. Try another search or clear the filters." : "No outstanding balances."}</p>
                 ) : (
                     <div className="overflow-x-auto rounded-xl border border-line">
                         <table className="w-full text-sm">
@@ -156,9 +173,9 @@ export default function OutstandingBalancesPage() {
                     </div>
                 )}
 
-                {rows.length > 0 && (
+                {!invalidRange && !updating && !isError && rows.length > 0 && (
                     <div className="flex items-center justify-between mt-4 text-xs text-surface-500">
-                        <span>Owed on this page: <strong className="text-danger">{fmt(totalOwed)}</strong></span>
+                        <span>Owed on this page: <strong className="text-danger">{dayOwed(rows)}</strong></span>
                         <div className="flex items-center gap-2">
                             <button
                                 disabled={page <= 1}

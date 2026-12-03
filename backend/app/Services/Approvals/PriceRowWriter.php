@@ -77,8 +77,12 @@ final class PriceRowWriter
         if ($variantId !== null) {
             $master = ProductPrice::where('product_id', $productId)->whereNull('product_variant_id')
                 ->where('currency_code', $price['currency_code'])->first();
-            if ($master) {
-                \App\Support\VariantPriceSync::follow($master, $user, 'variant_saved');
+            $custom = \App\Models\ProductVariant::whereKey($variantId)
+                ->where('product_id', $productId)->where('price_override_mode', 'custom')->exists();
+            $productPriced = ProductPrice::where('product_id', $productId)->whereNull('product_variant_id')
+                ->where('regular_price', '>', 0)->exists();
+            if ($master || $custom || $productPriced) {
+                if ($master) \App\Support\VariantPriceSync::follow($master, $user, 'variant_saved');
 
                 $own = ProductPrice::where('product_id', $productId)->where('product_variant_id', $variantId)
                     ->where('currency_code', $price['currency_code'])->first();

@@ -49,7 +49,7 @@ final class ProposalService
      * and measure lines are need-to-know (products.view_cost, the 1C field rule).
      */
     public const COST_EVENTS = ['product_cost_change', 'supplier_cost_change'];
-    public const COST_JUDGED_EVENTS = ['selling_price_change'];
+    public const COST_JUDGED_EVENTS = ['selling_price_change', 'variant_price_override'];
 
     public function __construct(private ApprovalEngine $engine) {}
 
@@ -130,6 +130,9 @@ final class ProposalService
         if (!$this->mayPropose($maker, $h)) {
             $this->fail(403, 'NOT_A_MAKER', "You cannot propose a {$h->title()} change.");
         }
+        if ($why = $h->refusalFor($maker, $subjectId)) {
+            $this->fail(403, 'NOT_THIS_RECORD', $why);
+        }
 
         if ($open = $this->openFor($event, $h->subjectType(), $subjectId)) {
             $this->fail(409, 'PROPOSAL_PENDING', "A {$h->title()} change to this is already "
@@ -172,6 +175,9 @@ final class ProposalService
         if (!$this->mayPropose($maker, $h)) {
             return ['changes' => $p->changeset, 'direct' => false, 'needs' => [], 'allowed' => false,
                 'message' => "You cannot propose a {$h->title()} change."];
+        }
+        if ($why = $h->refusalFor($maker, $subjectId)) {
+            return ['changes' => $p->changeset, 'direct' => false, 'needs' => [], 'allowed' => false, 'message' => $why];
         }
         $open     = $this->openFor($event, $h->subjectType(), $subjectId);
         // A super admin's own change is approved on entry (SuperAdminSelfApproval).
@@ -216,7 +222,8 @@ final class ProposalService
         if ($live === null) {
             $this->fail(404, 'SUBJECT_MISSING', "What this {$h->title()} change is for does not exist.");
         }
-        $new = $h->normalise($new, $subjectId);
+        $new = $h->normaliseForMaker($new, $subjectId, $maker);
+        $h->assertPreparedAgainst($live, $new, $subjectId);
 
         $changes = [];
         foreach ($new as $field => $value) {

@@ -1,3 +1,4 @@
+import { usePermissions } from "@/hooks/usePermissions";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -70,6 +71,8 @@ const DEFAULTS: FormValues = {
 const toLocal = (iso?: string | null) => (iso ? iso.slice(0, 16) : "");
 
 export default function CampaignsPage() {
+    const { can } = usePermissions();
+    const canManage = can("marketing.manage");
     const qc = useQueryClient();
     const toast = useToastStore();
     const [modalOpen, setModalOpen] = useState(false);
@@ -174,9 +177,11 @@ export default function CampaignsPage() {
                         then attach one to a season.
                     </p>
                 </div>
-                <button className="btn-primary" onClick={openCreate}>
-                    New Campaign
-                </button>
+                {canManage && (
+                    <button className="btn-primary" onClick={openCreate}>
+                        New Campaign
+                    </button>
+                )}
             </div>
 
             {isLoading ? (
@@ -188,9 +193,11 @@ export default function CampaignsPage() {
                     title="No campaigns yet"
                     description="Create a Blessed Friday campaign, then link it to a season on the Seasons page."
                     action={
-                        <button className="btn-primary" onClick={openCreate}>
-                            New Campaign
-                        </button>
+                        canManage ? (
+                            <button className="btn-primary" onClick={openCreate}>
+                                New Campaign
+                            </button>
+                        ) : undefined
                     }
                 />
             ) : (
@@ -207,12 +214,16 @@ export default function CampaignsPage() {
                                         {discountLabel(p)} · {windowLabel(p)}
                                     </div>
                                 </div>
-                                <button className="btn-ghost btn-sm" onClick={() => openEdit(p)}>
-                                    Edit
-                                </button>
-                                <button className="btn-ghost btn-sm" onClick={() => setDeleting(p)}>
-                                    Delete
-                                </button>
+                                {canManage && (
+                                    <>
+                                        <button className="btn-ghost btn-sm" onClick={() => openEdit(p)}>
+                                            Edit
+                                        </button>
+                                        <button className="btn-ghost btn-sm" onClick={() => setDeleting(p)}>
+                                            Delete
+                                        </button>
+                                    </>
+                                )}
                             </div>
                         ))}
                     </div>

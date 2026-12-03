@@ -133,6 +133,21 @@ jobs:
         working-directory: react-admin
         run: npm run check:device-security
 
+      - name: Check variant and order price decisions
+        working-directory: react-admin
+        run: npm run check:variant-price
+
+      - name: Check POS measurement sheet decisions
+        working-directory: react-admin
+        run: npm run check:pos-measurements
+
+      - name: Check sales balance currencies and shipment pagination
+        working-directory: react-admin
+        run: |
+          node scripts/check-balance-currency.mjs
+          node scripts/check-shipment-pagination.mjs
+          node scripts/check-pending-source-label.mjs
+
       - name: Check lint regressions
         working-directory: react-admin
         run: npm run lint

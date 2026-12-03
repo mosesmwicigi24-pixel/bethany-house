@@ -4,6 +4,7 @@ name: Variant prices vs their product
 # are sold at the product's price.
 #
 #   "Count": read-only — how many variant prices are not at their product's.
+#   "Inspect": read-only deployment image, timer and migration metadata.
 #   "Email me the list": read-only; the list goes to the owner's address
 #   (AUDIT_OWNER_EMAIL), the log shows only counts.
 #   "Align": sets those variants to their product's selling price and sale
@@ -18,7 +19,7 @@ on:
       mode:
         description: "What to do"
         type: choice
-        options: ["Count", "Email me the list", "Align"]
+        options: ["Count", "Email me the list", "Align", "Inspect"]
         default: "Count"
       actor:
         description: "Align: your hub user number (the super admin approving it)"
@@ -50,6 +51,7 @@ jobs:
           fi
 
       - name: Set up SSH
+        if: inputs.mode != 'Inspect'
         run: |
           mkdir -p ~/.ssh
           printf '%s\n' "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/deploy_key
@@ -67,6 +69,7 @@ jobs:
         timeout-minutes: 3
 
       - name: Run it (counts only)
+        if: inputs.mode != 'Inspect'
         env:
           MODE: ${{ inputs.mode }}
           ACTOR: ${{ inputs.actor }}
@@ -81,3 +84,72 @@ jobs:
             -i ~/.ssh/deploy_key "root@${{ secrets.VPS_HOST }}" \
             "cd /opt/bethany-house && set -o pipefail && docker compose run --rm -T laravel $CMD 2>&1 | grep -E '$KEEP'"
         timeout-minutes: 15
+
+      # This mode intentionally has no fallback to ssh-keyscan: the host key
+      # must already be pinned in VPS_KNOWN_HOSTS. Only aggregate deployment
+      # metadata and migration state are printed; no application data or
+      # secrets are selected. It never invokes align, migrations or deploys.
+      - name: Inspect deployment metadata (read-only)
+        if: inputs.mode == 'Inspect'
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ -n "$VPS_HOST" && -n "$VPS_KEY" && -n "$VPS_KNOWN_HOSTS" ]] || { echo '::error::Pinned host and SSH credentials are required.'; exit 1; }
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.:-]+$ ]] || { echo '::error::Invalid deployment host.'; exit 1; }
+          key_file="$RUNNER_TEMP/bethany-inspect-key"
+          hosts_file="$RUNNER_TEMP/bethany-inspect-known-hosts"
+          trap 'rm -f "$key_file" "$hosts_file"' EXIT
+          printf '%s\n' "$VPS_KEY" > "$key_file"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$hosts_file"
+          unset VPS_KEY VPS_KNOWN_HOSTS
+          ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$hosts_file" \
+            -o ConnectTimeout=15 -o ServerAliveInterval=15 -i "$key_file" \
+            "root@$VPS_HOST" 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          printf 'timer_status='
+          systemctl is-active box-deploy.timer || true
+          printf 'deployed_sha='
+          if [ -r /opt/bethany-house/.deployed-sha ]; then
+            tr -d '\n\r' < /opt/bethany-house/.deployed-sha
+            printf '\n'
+          else
+            printf 'unavailable\n'
+          fi
+          printf 'api_container='
+          docker inspect --format '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}} {{.Config.Image}} {{.Image}}' bethany_laravel
+          image_id=$(docker inspect --format '{{.Image}}' bethany_laravel)
+          printf 'api_image_revision='
+          docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image_id"
+          printf 'api_image_repo_digests:\n'
+          docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image_id"
+          docker exec -i bethany_postgres sh -c 'PGOPTIONS="-c default_transaction_read_only=on" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
+          SELECT 'transaction_read_only=' || current_setting('transaction_read_only');
+          SELECT 'override_migration=' || CASE WHEN EXISTS (
+            SELECT 1 FROM public.migrations WHERE migration = '2026_11_30_190000_add_variant_price_override_mode'
+          ) THEN 'recorded' ELSE 'not-recorded' END;
+          SELECT 'override_column=' || CASE WHEN EXISTS (
+            SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
+              AND table_name = 'product_variants' AND column_name = 'price_override_mode'
+          ) THEN 'present' ELSE 'absent' END;
+          SELECT 'override_constraint=' || CASE WHEN EXISTS (
+            SELECT 1 FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+              JOIN pg_namespace n ON n.oid = t.relnamespace
+             WHERE n.nspname = 'public' AND t.relname = 'product_variants'
+               AND c.conname = 'product_variants_price_override_mode_check'
+          ) THEN 'present' ELSE 'absent' END;
+          SELECT 'override_constraint_validated=' || COALESCE((
+            SELECT CASE WHEN c.convalidated THEN 'yes' ELSE 'no' END
+              FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+              JOIN pg_namespace n ON n.oid = t.relnamespace
+             WHERE n.nspname = 'public' AND t.relname = 'product_variants'
+               AND c.conname = 'product_variants_price_override_mode_check'
+          ), 'absent');
+          SQL
+          REMOTE
+        timeout-minutes: 3

@@ -85,6 +85,8 @@ class StorefrontCheckoutController extends Controller
 
         $validated = $request->validate([
             'client_request_id'      => 'nullable|string|max:100',
+            'preview'                => 'sometimes|boolean',
+            'quote_token'            => 'nullable|string|max:96|regex:/^[0-9]{1,12}\.[a-f0-9]{64}$/',
             'country_code'           => 'nullable|string|size:2',
             'customer.first_name'    => 'required|string|max:100',
             'customer.last_name'     => 'required|string|max:100',
@@ -101,14 +103,24 @@ class StorefrontCheckoutController extends Controller
             'items.*.quantity'       => 'required|integer|min:1|max:500',
             'items.*.measurements'   => 'nullable|array|max:30',
             'items.*.measurements.*' => 'nullable|string|max:50',
+            'items.*.measurement_profile' => 'nullable|in:men,ladies',
+            'items.*.measurement_profile_version' => 'nullable|string|regex:/^[a-f0-9]{64}$/',
             'items.*.size'           => 'nullable|string|max:30',
             'items.*.variant_id'     => 'nullable|integer|exists:product_variants,id',
         ]);
 
+        // Rollout telemetry is an event count, not a unique-client count.
+        // It intentionally contains no request/customer identifiers. Invalid
+        // or throttled requests may not reach this point, and silent/offline
+        // clients cannot be inferred from an absence of events.
+        $legacyFinal = empty($validated['preview']) && empty($validated['quote_token']);
+        if ($legacyFinal) $this->observeLegacy('storefront_legacy_final_attempt');
+
         // ── Idempotency: same client_request_id → same order ─────────────────
-        if (!empty($validated['client_request_id'])) {
+        if (empty($validated['preview']) && !empty($validated['client_request_id'])) {
             $existing = Order::withoutViewerScope()->where('client_request_id', $validated['client_request_id'])->first();
             if ($existing) {
+                if ($legacyFinal) $this->observeLegacy('storefront_legacy_idempotent_replay');
                 return response()->json([
                     'message'      => 'Order already placed',
                     'order'        => $this->orderSummary($existing),
@@ -155,10 +167,29 @@ class StorefrontCheckoutController extends Controller
                         'message' => "The selected option is no longer available for '{$item['slug']}'",
                     ], 422);
                 }
+            } elseif ($product->product_type === 'variable') {
+                // New quoted clients must select an option. During the staged
+                // rollout, old open storefront tabs still invent a successful
+                // order on any 422, so retain their preexisting parent-price
+                // behavior until legacy clients have drained. This is a
+                // temporary compatibility risk, not variant-price parity.
+                if (!empty($validated['preview']) || !empty($validated['quote_token'])) {
+                    $hasOptions = $product->variants()->where('is_active', true)->exists();
+                    return response()->json([
+                        'message' => $hasOptions
+                            ? "Choose an available option for '{$item['slug']}' before checking out."
+                            : "No options are currently available for '{$item['slug']}'.",
+                    ], 422);
+                }
+                // Attempt counter for rollout monitoring; never log customer
+                // details, request bodies, addresses or payment identifiers.
+                $this->observeLegacy('storefront_legacy_variable_without_variant_attempt', [
+                    'product_id' => $product->id,
+                ]);
             }
 
             $priceRows = $variant ? $variant->prices : $product->prices;
-            $price     = CurrencyPricing::priceIn($priceRows, $currency);
+            $price     = CurrencyPricing::priceIn($priceRows, $currency, $product->id, $variant?->id);
             if (!$price) {
                 $name = $product->translations->first()?->name ?? $item['slug'];
 
@@ -169,19 +200,40 @@ class StorefrontCheckoutController extends Controller
 
             $measurements = $this->cleanMeasurements($item['measurements'] ?? []);
             $size         = trim((string) ($item['size'] ?? ''));
+            $profileSnapshot = null;
 
             // A producible product is sold two ways: ready-made (a size, or
             // no customisation at all -> stocked line) and made-to-measure
             // (measurements supplied -> production line). Only lines that
             // actually carry measurements go to production.
-            $isCustom = $product->is_producible && !empty($measurements);
+            $profile = $item['measurement_profile'] ?? null;
+            if (!$profile && !empty($item['measurement_profile_version'])) {
+                return response()->json(['message' => 'Choose a measurement sheet.'], 422);
+            }
+            if ($profile && (!$product->is_producible || empty($item['measurement_profile_version']))) {
+                return response()->json(['message' => 'Choose a configured measurement sheet and reload its version.'], 422);
+            }
+            $isCustom = $product->is_producible && (!empty($measurements) || $profile !== null);
 
             if ($isCustom) {
-                $missing = $this->missingRequiredMeasurements($product, $measurements);
-                if (!empty($missing)) {
-                    return response()->json([
-                        'message' => "Missing required measurements for '{$item['slug']}': " . implode(', ', $missing),
-                    ], 422);
+                if ($profile) {
+                    $result = \App\Support\MeasurementProfiles::snapshot($product, $profile, $item['measurement_profile_version'], $measurements);
+                    if (isset($result['error'])) {
+                        $body = ['message' => $result['error']];
+                        // This branch runs before this request writes any customer
+                        // or order data; clients may safely ask for a new sheet.
+                        if ($result['status'] === 409) $body['code'] = 'MEASUREMENT_SHEET_CHANGED';
+                        return response()->json($body, $result['status']);
+                    }
+                    $measurements = $result['values'];
+                    $profileSnapshot = $result['snapshot'];
+                } else {
+                    $missing = $this->missingRequiredMeasurements($product, $measurements);
+                    if (!empty($missing)) {
+                        return response()->json([
+                            'message' => "Missing required measurements for '{$item['slug']}': " . implode(', ', $missing),
+                        ], 422);
+                    }
                 }
             } elseif ($product->inventoryItems()->exists()
                 && $product->getAvailableStock() < $item['quantity']) {
@@ -208,7 +260,9 @@ class StorefrontCheckoutController extends Controller
                 'variant'         => $variant,
                 'quantity'        => $qty,
                 'unit_price'      => $regular,
+                'effective_unit_price' => $finalUnit,
                 'measurements'    => $isCustom ? $measurements : [],
+                'measurement_profile_snapshot' => $profileSnapshot,
                 'size'            => $size,
                 // TaxCalculationService line shape (mirrors checkout()):
                 'product_id'      => $product->id,
@@ -235,6 +289,67 @@ class StorefrontCheckoutController extends Controller
         $totalDiscount = round($totalDiscount, 2);
         $totalAmount   = $taxCalc['total_gross']; // shipping confirmed later, see class doc
 
+        $delivery = $validated['delivery'];
+        $isPickup = $delivery['method'] === 'pickup';
+        $shippingNote = $isPickup ? null : ($countryCode === 'KE'
+            ? 'Storefront guest order — Nairobi delivery fee confirmed on dispatch (free over KES 2,000)'
+            : 'International order — freight quoted before dispatch');
+        $quoteShippingNote = $isPickup ? null : ($countryCode === 'KE'
+            ? 'Delivery charges will be confirmed later and are not included in this total.'
+            : 'International shipping will be quoted later and is not included in this total.');
+
+        // Both preview and submission use the exact same server-side pricing
+        // and tax calculation. The signed snapshot is compared before any CRM
+        // or order writes; the compared values are the ones persisted below.
+        // A later catalogue change therefore cannot change this order's price.
+        $quoteLines = [];
+        foreach ($lines as $index => $line) {
+            $quoteLines[] = [
+                'product_id' => $line['product']->id,
+                'slug' => $line['product']->slug,
+                'variant_id' => $line['variant']?->id,
+                'product_name' => $line['product']->translations->first()?->name ?? $line['product']->slug,
+                'variant_name' => $line['variant']?->variant_name,
+                'sku' => $line['variant']?->sku ?? $line['product']->sku,
+                'quantity' => $line['quantity'],
+                'regular_unit_price' => $line['unit_price'],
+                'effective_unit_price' => $line['effective_unit_price'],
+                'tax_amount' => $taxCalc['lines'][$index]['tax_amount'],
+                'total_price' => $taxCalc['lines'][$index]['subtotal_gross'],
+            ];
+        }
+        $quote = [
+            'currency_code' => $currency, 'lines' => $quoteLines,
+            'subtotal' => $taxPre['subtotal'], 'discount_amount' => $totalDiscount,
+            'tax_amount' => $taxCalc['total_tax'], 'total_amount' => $totalAmount,
+            'prices_include_tax' => $taxInclusive, 'shipping_amount' => 0,
+            'shipping_fee_note' => $quoteShippingNote,
+        ];
+        // The request ID is reserved for idempotency at submission. All other
+        // validated customer, delivery and item data is bound to the quote.
+        $quoteInputs = $validated;
+        unset($quoteInputs['preview'], $quoteInputs['quote_token'], $quoteInputs['client_request_id']);
+        if (!empty($validated['preview'])) {
+            $expires = now()->getTimestamp() + 300;
+            $quote['expires_at'] = \Carbon\Carbon::createFromTimestampUTC($expires)->toIso8601String();
+            return response()->json([
+                'quote' => $quote,
+                'quote_token' => $expires . '.' . $this->quoteSignature($expires, $quoteInputs, $quote),
+            ])->header('Cache-Control', 'no-store');
+        }
+        if (!empty($validated['quote_token'])) {
+            [$expires, $signature] = explode('.', $validated['quote_token'], 2);
+            $expires = (int) $expires;
+            $quote['expires_at'] = \Carbon\Carbon::createFromTimestampUTC($expires)->toIso8601String();
+            if ($expires <= now()->getTimestamp() || $expires > now()->getTimestamp() + 300
+                || !hash_equals($this->quoteSignature($expires, $quoteInputs, $quote), $signature)) {
+                return response()->json([
+                    'code' => 'PRICE_CHANGED',
+                    'message' => 'Your order details or prices have changed or the quote has expired. Please review a fresh quote.',
+                ], 422)->header('Cache-Control', 'no-store');
+            }
+        }
+
         $prefix      = DB::table('settings')->where('key', 'order_prefix')->value('value') ?? 'ORD-';
         $orderNumber = $prefix . strtoupper(Str::random(8));
         while (Order::withoutViewerScope()->where('order_number', $orderNumber)->exists()) {
@@ -244,11 +359,27 @@ class StorefrontCheckoutController extends Controller
         $paymentToken = hash_hmac('sha256', $orderNumber . now()->toISOString() . Str::random(8), config('app.key'));
 
         $cust     = $validated['customer'];
-        $delivery = $validated['delivery'];
-        $isPickup = $delivery['method'] === 'pickup';
 
         DB::beginTransaction();
         try {
+            // Recheck the exact selected sheets under row locks before any CRM
+            // or order write. A product may have changed after quote validation.
+            $profiledLines = collect($lines)->filter(fn ($line) => $line['measurement_profile_snapshot'] !== null);
+            $profiledIds = $profiledLines->map(fn ($line) => (int) $line['product']->id)->unique()->sort()->values();
+            $lockedProducts = Product::whereIn('id', $profiledIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            foreach ($profiledLines as $line) {
+                $snapshot = $line['measurement_profile_snapshot'];
+                $current = $lockedProducts->get((int) $line['product']->id);
+                $fields = $current ? \App\Support\MeasurementProfiles::sheets($current->measurement_profiles)[$snapshot['profile']] : null;
+                if (!$current || !$current->is_producible || $fields === null
+                    || !hash_equals(\App\Support\MeasurementProfiles::version($fields), $snapshot['version'])) {
+                    DB::rollBack();
+                    return response()->json([
+                        'code' => 'MEASUREMENT_SHEET_CHANGED',
+                        'message' => 'The measurement sheet changed. Reload and review your measurements.',
+                    ], 409);
+                }
+            }
             // ── CRM: find or create the customer record ───────────────────────
             $customer = Customer::where('phone', $cust['phone'])->first();
             if (!$customer) {
@@ -279,11 +410,7 @@ class StorefrontCheckoutController extends Controller
                 'prices_include_tax'       => $taxInclusive,
                 'shipping_amount'          => 0,
                 'shipping_fee_overridden'  => false,
-                'shipping_fee_note'        => $isPickup
-                    ? null
-                    : ($countryCode === 'KE'
-                        ? 'Storefront guest order — Nairobi delivery fee confirmed on dispatch (free over KES 2,000)'
-                        : 'International order — freight quoted before dispatch'),
+                'shipping_fee_note'        => $shippingNote,
                 'total_amount'             => $totalAmount,
                 'delivery_type'            => $delivery['method'],
                 'payment_method'           => $validated['payment_method'],
@@ -323,6 +450,8 @@ class StorefrontCheckoutController extends Controller
                     'discount_amount' => $line['discount_amount'],
                     'tax_amount'      => $lineTax['tax_amount'],
                     'total_price'     => $lineTax['subtotal_gross'],
+                    'measurement_values' => !empty($line['measurements']) ? json_encode($line['measurements']) : null,
+                    'measurement_profile_snapshot' => $line['measurement_profile_snapshot'],
                     'notes'           => !empty($line['measurements'])
                         ? 'Measurements: ' . $this->measurementsToText($line['measurements'])
                         : ($line['size'] !== '' ? "Ready-made — Size {$line['size']}" : null),
@@ -359,6 +488,8 @@ class StorefrontCheckoutController extends Controller
             return ServerError::respond($e, 'Failed to create order');
         }
 
+        if ($legacyFinal) $this->observeLegacy('storefront_legacy_order_created');
+
         try {
             NotificationService::orderPlaced($order->id, $order->order_number);
         } catch (\Throwable $e) {
@@ -385,6 +516,30 @@ class StorefrontCheckoutController extends Controller
             'order'        => $this->orderSummary($order),
             'payment_link' => $this->paymentLink($paymentToken),
         ], 201);
+    }
+
+    /** Non-identifying rollout telemetry must never prevent a checkout. */
+    private function observeLegacy(string $event, array $context = []): void
+    {
+        try {
+            \Illuminate\Support\Facades\Log::notice($event, $context);
+        } catch (\Throwable $e) {
+            // Fixed text only: logger failures must neither expose the request
+            // nor turn a successfully created order into an ambiguous failure.
+            error_log('Storefront legacy telemetry unavailable.');
+        }
+    }
+
+    /** Sign the validated request and the exact server-resolved order amounts. */
+    private function quoteSignature(int $expires, array $inputs, array $quote): string
+    {
+        $key = (string) config('app.key');
+        if ($key === '') {
+            throw new \RuntimeException('Storefront quote signing is not configured.');
+        }
+        $material = json_encode([$expires, $inputs, $quote], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+        $quoteKey = hash_hmac('sha256', 'bethany-storefront-quote-v1', $key, true);
+        return hash_hmac('sha256', $material, $quoteKey);
     }
 
     /** Drop empty values, trim keys/values, cap lengths. */

@@ -58,6 +58,28 @@ class RouteServiceProvider extends ServiceProvider
                 });
         });
 
+        // Reviewed checkout uses two requests (preview and submit). A separate
+        // 10/minute IP bucket permits five reviews + submissions without
+        // consuming the login budget. Keep the former 5/minute order cap for
+        // legacy clients that submit directly without a preview.
+        RateLimiter::for('storefront-checkout', function (Request $request) {
+            $response = function (Request $request, array $headers) {
+                // This typed response occurs before the controller runs;
+                // a generic proxy/network 429 may have an unknown outcome.
+                return response()->json([
+                    'code' => 'CHECKOUT_THROTTLED',
+                    'message' => 'Too many checkout requests. Please wait and try again.',
+                    'retry_after_seconds' => (int) ($headers['Retry-After'] ?? 60),
+                ], 429, $headers);
+            };
+            $ip = $request->ip();
+            $limits = [Limit::perMinute(10)->by('all:' . $ip)->response($response)];
+            if (!$request->boolean('preview')) {
+                $limits[] = Limit::perMinute(5)->by('submit:' . $ip)->response($response);
+            }
+            return $limits;
+        });
+
         // ═══════════════════════════════════════════════════════════════════════
         // PUBLIC API RATE LIMITER
         // Generous but prevents abuse of public endpoints

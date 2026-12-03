@@ -27,7 +27,13 @@ class InterestCartAdminController extends Controller
             'status'   => 'nullable|string|max:30',
             'channel'  => 'nullable|string|max:20',
             'per_page' => 'nullable|integer|min:1|max:100',
+            'start_date' => 'nullable|date_format:Y-m-d',
+            'end_date' => 'nullable|date_format:Y-m-d',
         ]);
+
+        if (!empty($validated['start_date']) && !empty($validated['end_date']) && $validated['start_date'] > $validated['end_date']) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['end_date' => 'The end date must be on or after the start date.']);
+        }
 
         $query = InterestCart::query()->orderByDesc('updated_at');
 
@@ -40,36 +46,33 @@ class InterestCartAdminController extends Controller
         //   - carts that became an order at one of their outlets.
         // Never a browsable list of every lead's name and phone.
         $bounded = DataScopeResolver::outletIdsForUnowned($request->user(), 'orders.view');
-        if ($bounded !== null) {
-            $token = $this->exactToken($validated['q'] ?? '');
-            $query->where(function ($w) use ($token, $bounded) {
-                $w->whereIn('order_ref', \App\Models\Order::withoutViewerScope()
-                        ->whereIn('outlet_id', $bounded)->select('order_number'));
+        $term = trim((string) ($validated['q'] ?? ''));
+        $user = $request->user();
+        $visible = \App\Support\SalesSearch::contactsVisible($user, 'orders.view');
+        $contacts = \App\Support\SalesSearch::contactsAllowed($user, 'orders.view', $term);
+        if ($term !== '' && !$contacts && \App\Support\SalesSearch::isContactTerm($term)) {
+            // A bounded viewer may still use a complete cart token, even when
+            // it is numeric. Do not search other fields for this term, and
+            // reject a stored token that itself contains a masked contact.
+            $token = $bounded !== null ? $this->exactToken($term) : null;
+            if ($token !== null) $this->matchExactToken($query, $token, $visible);
+            else $query->whereRaw('1 = 0');
+        } elseif ($bounded !== null) {
+            $token = $this->exactToken($term);
+            $outletOrders = \App\Models\Order::withoutViewerScope()->whereIn('orders.outlet_id', $bounded)->select('orders.order_number');
+            $query->where(function ($scope) use ($token, $outletOrders, $term, $user, $visible, $contacts) {
+                $scope->where(function ($linked) use ($outletOrders, $term, $user, $visible, $contacts) {
+                    $linked->whereIn('interest_carts.order_ref', $outletOrders);
+                    if ($term !== '') $this->matchTerm($linked, $term, $user, $visible, $contacts);
+                });
                 if ($token !== null) {
-                    // The storefront matches tokens case-insensitively and
-                    // whole (StorefrontInterestCartController::findByToken);
-                    // so does this, with or without the BH- prefix typed.
-                    $w->orWhereIn(\Illuminate\Support\Facades\DB::raw('UPPER(token)'),
-                        array_unique([$token, str_starts_with($token, 'BH-') ? substr($token, 3) : 'BH-' . $token]));
+                    $scope->orWhere(function ($exact) use ($token, $visible) {
+                        $this->matchExactToken($exact, $token, $visible);
+                    });
                 }
             });
-            $validated['q'] = null;   // the token was the whole search
-        }
-
-        if (!empty($validated['q'])) {
-            $q = trim($validated['q']);
-            // A token, a phone, or a name — one box answers all three. Tokens
-            // match loosely (with or without the BH- prefix, any case); phones
-            // match on the canonical join key, full number only.
-            $canonical = Phone::canonical($q);
-            $query->where(function ($w) use ($q, $canonical) {
-                $w->where('token', 'ILIKE', "%{$q}%")
-                  ->orWhere('name', 'ILIKE', "%{$q}%")
-                  ->orWhere('order_ref', 'ILIKE', "%{$q}%");
-                if ($canonical) {
-                    $w->orWhere('phone_canonical', $canonical);
-                }
-            });
+        } elseif ($term !== '') {
+            $this->matchTerm($query, $term, $user, $visible, $contacts);
         }
         if (!empty($validated['status'])) {
             $query->where('status', $validated['status']);
@@ -77,10 +80,41 @@ class InterestCartAdminController extends Controller
         if (!empty($validated['channel'])) {
             $query->where('channel', $validated['channel']);
         }
+        if (!empty($validated['start_date'])) $query->whereDate('interest_carts.created_at', '>=', $validated['start_date']);
+        if (!empty($validated['end_date'])) $query->whereDate('interest_carts.created_at', '<=', $validated['end_date']);
 
         $page = $query->paginate((int) ($validated['per_page'] ?? 25));
 
         return response()->json($page);
+    }
+
+    /** Exact token only, with a stored-value contact guard for masked viewers. */
+    private function matchExactToken($query, string $token, bool $visible): void
+    {
+        $tokenForms = array_unique([$token, str_starts_with($token, 'BH-') ? substr($token, 3) : 'BH-' . $token]);
+        $query->whereIn(\Illuminate\Support\Facades\DB::raw('UPPER(interest_carts.token)'), $tokenForms);
+        $query->where(function ($forms) use ($tokenForms, $visible) {
+            foreach (array_values($tokenForms) as $index => $form) {
+                \App\Support\SalesSearch::matchText($forms, 'interest_carts.token', \App\Support\CustomerSearch::escape($form), $visible, $index > 0);
+            }
+        });
+    }
+
+    /** Match within an already authorized cart scope; linked orders keep their own viewer scope. */
+    private function matchTerm($query, string $term, $user, bool $visible, bool $contacts): void
+    {
+        $like = \App\Support\CustomerSearch::contains($term);
+        $phone = $contacts ? \App\Support\CustomerSearch::wholePhone($term) : null;
+        $canonical = $phone !== null ? Phone::canonical($phone) : null;
+        $orders = \App\Support\SalesSearch::orders(\App\Models\Order::query()->select('orders.order_number'), $term, $user, $visible);
+        $query->where(function ($w) use ($like, $visible, $canonical, $orders, $contacts, $term) {
+            \App\Support\SalesSearch::matchText($w, 'interest_carts.token', $like, $visible);
+            \App\Support\SalesSearch::matchText($w, 'interest_carts.name', $like, $visible, true);
+            \App\Support\SalesSearch::matchText($w, 'interest_carts.order_ref', $like, $visible, true);
+            if ($canonical !== null) $w->orWhere('interest_carts.phone_canonical', $canonical);
+            if ($contacts) \App\Support\SalesSearch::orWherePhoneFragment($w, 'interest_carts.phone_canonical', $term);
+            $w->orWhereIn('interest_carts.order_ref', $orders);
+        });
     }
 
     /** A whole token as typed (no wildcards, no spaces), upper-cased; else null. */

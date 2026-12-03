@@ -2,74 +2,92 @@
 
 namespace App\Services\Neema;
 
+use App\Jobs\DeliverNeemaEvent;
 use App\Models\Order;
-use Illuminate\Support\Facades\Http;
+use App\Services\PaymentLinkService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
+use Throwable;
 
-/**
- * Tells Neema what just happened to an order, so she can act on it —
- * thank the customer the minute payment lands, announce shipping, or hand
- * a disappointment (partial payment / refund) to a human with context.
- *
- * Contract: POST {NEEMA_API_URL}/api/hub/events, HMAC-signed with
- * NEEMA_EVENTS_SECRET (X-Hub-Events-Signature: sha256=<hexdigest>).
- * Neema deduplicates on the event id, so re-fires are harmless.
- *
- * INERT until NEEMA_EVENTS_SECRET is configured. Best-effort by design:
- * an unreachable Neema must NEVER break an order save.
- */
+/** Queue a signed Neema event with the order write, without a network call. */
 class NeemaEventEmitter
 {
-    public static function emit(Order $order, string $type, array $extra = []): void
-    {
-        self::emitRaw(array_merge([
-            'id'             => "hub:{$order->id}:{$type}",
-            'type'           => $type,
-            'order_number'   => $order->order_number,
-            'customer_phone' => $order->customer_phone,
-            'amount'         => $order->total_amount !== null ? (float) $order->total_amount : null,
-            'currency'       => $order->currency_code ?: 'KES',
+    public const QUEUE = 'neema-events';
 
-            // Enough state for Neema to MIRROR the order without calling back.
-            // She previously had to match an event to a conversation to use it
-            // at all, and 23 of 27 order.paid events in a month were dropped as
-            // 'no_conversation' — the state now rides along, so a missing
-            // conversation costs a customer message, never the status.
-            'hub_order_id'       => $order->id,
-            'status'             => $order->status,
-            'payment_status'     => $order->payment_status,
-            'fulfillment_status' => $order->fulfillment_status ?? null,
-            'public_url'         => $order->public_token
-                ? \App\Services\PaymentLinkService::publicUrl($order)
-                : null,
-        ], $extra));
-    }
-
-    /**
-     * Non-order events (catalog.updated on a price edit, …). Same HMAC
-     * contract, same inert-until-configured and never-throws guarantees.
-     */
-    public static function emitRaw(array $payload): void
+    public static function emit(Order $order, string $type): void
     {
-        $secret = (string) config('services.neema.events_secret');
-        $base   = rtrim((string) config('services.neema.url'), '/');
-        if ($secret === '' || $base === '') {
+        if (!self::configured()) {
             return;
         }
 
         try {
-            $body = json_encode($payload, JSON_UNESCAPED_UNICODE);
-            $sig  = 'sha256=' . hash_hmac('sha256', $body, $secret);
-            Http::timeout(4)
-                ->withHeaders([
-                    'Content-Type'           => 'application/json',
-                    'X-Hub-Events-Signature' => $sig,
-                ])
-                ->withBody($body, 'application/json')
-                ->post($base . '/api/hub/events');
-        } catch (\Throwable $e) {
-            $type = $payload['type'] ?? 'event';
-            Log::info("Neema event {$type} not delivered: " . $e->getMessage());
+            // Capture the current transition. A later update to this Eloquent
+            // instance must never change the event that has already been queued.
+            $partial = $type === 'payment.partial';
+            $amount = $partial ? round($order->totalPaid(), 2) : (float) $order->total_amount;
+            $currency = $order->currency_code ?: 'KES';
+            $id = "hub:{$order->id}:{$type}";
+            if ($partial) {
+                $id .= ':' . $currency . ':' . number_format($amount, 2, '.', '');
+            }
+
+            $event = [
+                'id' => $id,
+                'type' => $type,
+                'occurred_at' => now('UTC')->format('Y-m-d\\TH:i:s.uP'),
+                'hub_order_id' => $order->id,
+                'order_number' => $order->order_number,
+                'customer_phone' => $order->customer_phone ?: ($order->customer?->phone ?: $order->user?->phone),
+                'amount' => $amount,
+                'currency' => $currency,
+                'status' => $order->status,
+                'payment_status' => $order->payment_status,
+                'fulfillment_status' => $order->fulfillment_status,
+                'public_url' => $order->public_token ? PaymentLinkService::publicUrl($order) : null,
+            ];
+
+            if ($type === 'order.shipped') {
+                $shipment = $order->shipments()->whereNotIn('status', ['cancelled', 'failed'])
+                    ->latest('id')->first();
+                $event['tracking'] = $shipment?->tracking_number ? [
+                    'number' => $shipment->tracking_number,
+                    'carrier' => $shipment->carrier,
+                ] : null;
+            }
+
+            self::emitRaw($event);
+        } catch (Throwable $error) {
+            self::recordQueueFailure($type, $error);
         }
+    }
+
+    public static function emitRaw(array $event): void
+    {
+        if (!self::configured()) {
+            return;
+        }
+
+        try {
+            // The existing database queue uses the same connection as orders.
+            // A rollback also rolls back the queued row. The nested transaction
+            // isolates a queue insert error from the order's own transaction.
+            DB::transaction(fn () => Queue::connection('database')->pushOn(
+                self::QUEUE, (new DeliverNeemaEvent($event))->beforeCommit()
+            ));
+        } catch (Throwable $error) {
+            self::recordQueueFailure((string) ($event['type'] ?? 'unknown'), $error);
+        }
+    }
+
+    private static function configured(): bool
+    {
+        return (string) config('services.neema.events_secret') !== ''
+            && (string) config('services.neema.url') !== '';
+    }
+
+    private static function recordQueueFailure(string $type, Throwable $error): void
+    {
+        Log::error('Could not queue a Neema event', ['event_type' => $type, 'error_type' => get_class($error)]);
     }
 }

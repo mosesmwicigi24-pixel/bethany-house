@@ -1,3 +1,4 @@
+import { usePermissions } from "@/hooks/usePermissions";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { clsx } from "clsx";
@@ -114,6 +115,8 @@ export function AdvancesPanel() {
 
 /** Payroll › Returns (People PR 7): working CSVs per month for the statutory filings. */
 export function ReturnsPanel() {
+    const { can } = usePermissions();
+    const mayRun = can("payroll.run");
     const toast = useToastStore();
     const [month, setMonth] = useState(() => { const d = new Date(); d.setMonth(d.getMonth() - 1); return d.toISOString().slice(0, 7); });
     const [busy, setBusy] = useState<ReturnKind | null>(null);
@@ -124,12 +127,12 @@ export function ReturnsPanel() {
     return (
         <div className="space-y-4">
             <p className="text-sm text-surface-600">One row per person for every approved or paid run whose period ends in the month, with the identifiers from the employee file. These are the Hub's working files to fill the authorities' templates from, not the upload templates themselves. Each download asks you to confirm it is you and is recorded.</p>
-            <div className="card"><div className="card-body space-y-3">
+            {mayRun && <div className="card"><div className="card-body space-y-3">
                 <label className="text-xs text-surface-500">Month<input type="month" className="input mt-1 max-w-xs" value={month} onChange={e => setMonth(e.target.value)} /></label>
                 <div className="flex flex-wrap gap-2">
                     {(["paye", "nssf", "shif", "housing_levy"] as ReturnKind[]).map(k => <button key={k} onClick={() => void pull(k)} disabled={busy !== null} className="btn-secondary btn-sm">{busy === k && <Spinner size="xs" />}{RETURN_LABEL[k]} CSV</button>)}
                 </div>
-            </div></div>
+            </div></div>}
         </div>
     );
 }

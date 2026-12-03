@@ -138,3 +138,8 @@ Schedule::command(\App\Console\Commands\RosterRemind::class)
 Schedule::command(\App\Console\Commands\AttendancePruneTrails::class)
     ->dailyAt('03:40')
     ->withoutOverlapping();
+
+// This worker consumes only the transactional Neema outbox, kept in the
+// existing jobs table. The general application worker continues to use Redis.
+Schedule::command('queue:work database --queue=neema-events --stop-when-empty --max-time=50')
+    ->everyMinute()->withoutOverlapping(5);

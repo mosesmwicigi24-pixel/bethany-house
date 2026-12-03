@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 
 /**
- * prices:align-variants — bring variants that are not at their product's
+ * prices:align-variants — bring inherited variants that are not at their product's
  * price to it (owner, 2026-11-26; App\Support\VariantPriceSync).
  *
  *   prices:align-variants                    counts only (read-only)
@@ -28,7 +28,7 @@ class PricesAlignVariants extends Command
 {
     protected $signature = 'prices:align-variants {--mail} {--apply} {--actor=}';
 
-    protected $description = 'Variants not at their product\'s price: count, email the list, or align them (dry run unless --apply --actor).';
+    protected $description = 'Inherited variants not at their product\'s price: count, email the list, or align them (custom prices are excluded).';
 
     public function handle(): int
     {

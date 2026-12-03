@@ -1,3 +1,4 @@
+import { usePermissions } from "@/hooks/usePermissions";
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { clsx } from "clsx";
@@ -36,6 +37,7 @@ function fmtDate(iso?: string | null): string | null {
 }
 
 export default function ProductSerialsPage() {
+    const { can } = usePermissions();
     const [filters, setFilters] = useState<SerialFilters>({ per_page: 30 });
     const [page, setPage] = useState(1);
     const [showReconcile, setShowReconcile] = useState(false);
@@ -72,9 +74,11 @@ export default function ProductSerialsPage() {
                         {isFetching && !isLoading && <span className="ml-2 text-brand-500 text-xs">Refreshing…</span>}
                     </p>
                 </div>
-                <button onClick={() => setShowReconcile(true)} className="btn-secondary btn-sm shrink-0 whitespace-nowrap">
-                    🔍 Reconcile
-                </button>
+                {can("inventory.adjust") && (
+                    <button onClick={() => setShowReconcile(true)} className="btn-secondary btn-sm shrink-0 whitespace-nowrap">
+                        🔍 Reconcile
+                    </button>
+                )}
             </div>
 
             {/* Aging alert */}

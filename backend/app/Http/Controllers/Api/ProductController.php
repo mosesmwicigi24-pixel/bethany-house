@@ -98,6 +98,8 @@ class ProductController extends Controller
         // so an out-of-stock item is never quoted. `aliases` serialises via the
         // model cast automatically.
         $products->getCollection()->each->append(['in_stock', 'available_qty']);
+        $products->getCollection()->each->append('measurement_profile_versions');
+        $this->preparePublicProductPrices($products->getCollection(), $request);
         // Overlay any active promotion's discounted sale_price (DISPLAY) — the
         // same PromotionService that checkout CHARGES from, so shelf == charge.
         (new \App\Services\PromotionService())->overlayCollection($products->getCollection());
@@ -124,11 +126,17 @@ class ProductController extends Controller
             abort_if(!$redirectId, 404);
             $product = Product::with($with)->where('id', $redirectId)->published()->firstOrFail();
 
+            $this->preparePublicVariantPrices($product, $product->variants, $request);
+            $this->preparePublicProductPrices([$product], $request);
+            (new \App\Services\PromotionService())->overlayProduct($product);
             $payload = $this->formatPublic($product);
             $payload['redirected_from'] = $slug; // clients may 301 to $payload['slug']
             return response()->json(['product' => $payload]);
         }
 
+        $this->preparePublicVariantPrices($product, $product->variants, $request);
+        $this->preparePublicProductPrices([$product], $request);
+        (new \App\Services\PromotionService())->overlayProduct($product);
         return response()->json(['product' => $this->formatPublic($product)]);
     }
 
@@ -137,6 +145,8 @@ class ProductController extends Controller
         $products = Product::with(['images', 'translations', 'prices'])
             ->published()->featured()
             ->limit(12)->get();
+
+        $products->each->append('measurement_profile_versions');
 
         return response()->json(['data' => $products]);
     }
@@ -147,6 +157,8 @@ class ProductController extends Controller
             ->published()
             ->orderBy('published_at', 'desc')
             ->limit(12)->get();
+
+        $products->each->append('measurement_profile_versions');
 
         return response()->json(['data' => $products]);
     }
@@ -160,6 +172,8 @@ class ProductController extends Controller
         $this->applyCatalogSearch($query, $request->q, $lang);
         $products = $query->limit(20)->get();
 
+        $products->each->append('measurement_profile_versions');
+
         return response()->json(['data' => $products]);
     }
 
@@ -167,9 +181,115 @@ class ProductController extends Controller
     {
         $product  = Product::findOrFail($id);
         $variants = $product->variants()->with(['prices', 'images'])->where('is_active', true)->get();
+        $this->preparePublicVariantPrices($product, $variants, $request);
         // Overlay the parent's active promotion onto variant sale_prices (display).
         (new \App\Services\PromotionService())->overlayVariants($product, $variants);
         return response()->json(['data' => $variants]);
+    }
+
+    /** Project missing parent prices for public display using checkout's stored rows. */
+    private function preparePublicProductPrices(iterable $products, Request $request): void
+    {
+        $codes = DB::table('currencies')->where('is_active', true)->pluck('code')
+            ->map(fn ($code) => strtoupper((string) $code))->all();
+        $asked = $request->query('currency');
+        if (is_string($asked) && preg_match('/^[A-Za-z]{3}$/', $asked)) $codes[] = strtoupper($asked);
+
+        foreach ($products as $product) {
+            // The product relation includes variant rows. Only its own stored
+            // rows are valid sources for a product-level checkout quote.
+            $stored = $product->prices->whereNull('product_variant_id');
+            foreach (array_unique($codes) as $currency) {
+                if ($stored->contains(fn ($row) => strtoupper((string) $row->currency_code) === $currency
+                    && (float) $row->regular_price > 0)) continue;
+                $resolved = \App\Services\CurrencyPricing::priceIn($stored, $currency);
+                if ($resolved === null) continue;
+                $prices = $product->prices->reject(fn ($row) => $row->product_variant_id === null
+                    && strtoupper((string) $row->currency_code) === $currency);
+                $row = new ProductPrice();
+                $row->forceFill(['product_id' => $product->id, 'product_variant_id' => null,
+                    'currency_code' => $currency, 'regular_price' => $resolved['regular_price'],
+                    'sale_price' => $resolved['sale_price'], 'sale_start_date' => null, 'sale_end_date' => null]);
+                if ($resolved['regular_price'] > 0 && $resolved['sale_price'] !== null && $resolved['effective_price'] === 0.0) {
+                    $row->markResolvedZeroEffectivePrice();
+                }
+                $row->setAttribute('id', null);
+                $row->setAttribute('is_computed', true);
+                $row->setAttribute('price_origin', 'converted');
+                $prices->push($row);
+                $product->setRelation('prices', $prices);
+            }
+            // The public list historically includes both types in this
+            // relation. Keep both, but put parent rows first so clients that
+            // select the first row for a currency see the parent quote.
+            $product->setRelation('prices', $product->prices->sortBy(
+                fn ($row) => $row->product_variant_id === null ? 0 : 1
+            )->values());
+        }
+    }
+
+    /**
+     * Public display only. Admin price rows remain real, editable DB rows.
+     * Supply missing parent currencies and the requested currency using the
+     * same resolver as checkout, before applying any product promotion.
+     * Computed rows have no ID or cost and are never saved.
+     */
+    private function preparePublicVariantPrices(Product $product, iterable $variants, Request $request): void
+    {
+        $product->loadMissing('prices');
+        $parentRows = $product->prices->whereNull('product_variant_id')
+            ->filter(fn ($row) => (float) $row->regular_price > 0);
+        $parentPrices = $parentRows
+            ->groupBy(fn ($row) => strtoupper((string) $row->currency_code));
+        $parentCodes = $parentPrices->keys();
+        // Existing storefront clients do not send a currency parameter.
+        // Project each active currency that the canonical resolver can price.
+        $activeCodes = DB::table('currencies')->where('is_active', true)->pluck('code')
+            ->map(fn ($code) => strtoupper((string) $code))->all();
+        $asked = $request->query('currency');
+        $asked = is_string($asked) && preg_match('/^[A-Za-z]{3}$/', $asked) ? strtoupper($asked) : null;
+        foreach ($variants as $variant) {
+            // Always resolve against the stored rows. A computed USD display
+            // row must not become the source of a later ZAR conversion.
+            $storedPrices = $variant->prices;
+            $codes = array_merge($activeCodes, $variant->price_override_mode === 'inherit' ? $parentCodes->all() : []);
+            if ($asked !== null) $codes[] = $asked;
+            foreach (array_unique($codes) as $currency) {
+                $direct = $storedPrices->first(fn ($row) => strtoupper((string) $row->currency_code) === $currency
+                    && (float) $row->regular_price > 0);
+                if ($direct) continue;
+                $parents = $parentPrices->get($currency);
+                if ($variant->price_override_mode === 'inherit' && $parents) {
+                    // The loaded parent rows are exactly what the canonical
+                    // resolver would inspect; avoid per-variant parent queries.
+                    if ($parents->count() !== 1) continue;
+                    $resolved = \App\Services\CurrencyPricing::priceIn($parents, $currency);
+                } else {
+                    $resolved = \App\Services\CurrencyPricing::priceIn($storedPrices, $currency, $product->id, $variant->id,
+                        $variant->price_override_mode === 'inherit', $parentRows);
+                }
+                if ($resolved === null) continue;
+                // Drop a zero placeholder for this currency so it cannot mask
+                // the computed figure for clients that pick the first row.
+                $prices = $variant->prices->reject(fn ($row) => strtoupper((string) $row->currency_code) === $currency)->values();
+                $row = new ProductPrice();
+                $row->forceFill(['product_id' => $product->id, 'product_variant_id' => $variant->id,
+                    'currency_code' => $currency, 'regular_price' => $resolved['regular_price'],
+                    'sale_price' => $resolved['sale_price'], 'sale_start_date' => null, 'sale_end_date' => null]);
+                if ($resolved['regular_price'] > 0 && $resolved['sale_price'] !== null && $resolved['effective_price'] === 0.0) {
+                    $row->markResolvedZeroEffectivePrice();
+                }
+                $row->setAttribute('id', null);
+                $row->setAttribute('is_computed', true);
+                $row->setAttribute('price_origin', $resolved['converted_from'] === null ? 'inherited' : 'converted');
+                $prices->push($row);
+                $variant->setRelation('prices', $prices);
+            }
+            // Eloquent serializes a collection with sparse numeric keys as a
+            // JSON object. The public API promises a list, including when no
+            // projection was necessary or a resolver could not add a row.
+            $variant->setRelation('prices', $variant->prices->values());
+        }
     }
 
     // =========================================================================
@@ -327,6 +447,55 @@ class ProductController extends Controller
         return response()->json(['product' => CostVisibility::forViewer($detail, request()->user())]);
     }
 
+    /** Save exactly one sheet without replacing the other or legacy fields. */
+    public function updateMeasurementProfile(Request $request, $id, string $profile)
+    {
+        $validated = $request->validate([
+            'fields' => 'present|array|max:30',
+            'fields.*' => 'required|array:name,unit,required',
+            'fields.*.name' => 'required|string|max:100',
+            'fields.*.unit' => 'nullable|string|max:30',
+            'fields.*.required' => 'required|boolean',
+            'expected_version' => 'required|string|regex:/^[a-f0-9]{64}$/',
+        ]);
+        if (!array_is_list($validated['fields'])) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['fields' => 'Measurements must be a list.']);
+        }
+        $fields = [];
+        $seen = [];
+        foreach ($validated['fields'] as $field) {
+            $name = trim($field['name']);
+            $key = mb_strtolower($name);
+            if ($name === '' || isset($seen[$key])) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['fields' => 'Each measurement needs a unique name.']);
+            }
+            if (\App\Support\MeasurementProfiles::reservedName($name)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['fields' => 'Gender is reserved for the selected measurement sheet.']);
+            }
+            $seen[$key] = true;
+            $unit = trim((string) ($field['unit'] ?? ''));
+            $fields[] = ['name' => $name, 'unit' => $unit === '' ? null : $unit, 'required' => (bool) $field['required']];
+        }
+
+        return DB::transaction(function () use ($id, $profile, $validated, $fields) {
+            $product = Product::whereKey($id)->lockForUpdate()->firstOrFail();
+            $sheets = \App\Support\MeasurementProfiles::sheets($product->measurement_profiles);
+            if (!hash_equals(\App\Support\MeasurementProfiles::version($sheets[$profile]), $validated['expected_version'])) {
+                return response()->json(['message' => 'This measurement sheet changed. Reload before saving.'], 409);
+            }
+            $sheets[$profile] = $fields;
+            $product->measurement_profiles = $sheets;
+            $product->save();
+            return response()->json([
+                'profile' => $profile,
+                'fields' => $fields,
+                'version' => \App\Support\MeasurementProfiles::version($fields),
+                'measurement_profiles' => $sheets,
+                'measurement_profile_versions' => \App\Support\MeasurementProfiles::versions($sheets),
+            ]);
+        });
+    }
+
     /**
      * POST /api/v1/admin/products
      *
@@ -398,7 +567,19 @@ class ProductController extends Controller
                 $validated['slug'] ?? collect($validated['translations'])->firstWhere('language_code', 'en')['name'] ?? $validated['sku']
             );
 
+            // Without products.publish, what a person saves is a draft: someone
+            // who may publish puts it on sale (App\Support\ProductEditGate).
+            $heldAsDraft = $validated['status'] !== Product::STATUS_DRAFT
+                && !\App\Support\ProductEditGate::mayPublish($request->user());
+            if ($heldAsDraft) {
+                $validated['status'] = Product::STATUS_DRAFT;
+            }
+            // A cost is set by someone who may set costs (products.edit_cost),
+            // on a new product as on an existing one (PriceRowWriter).
+            $costWritable = $request->user()->can('products.edit_cost');
+
             $product = Product::create([
+                'created_by'          => $request->user()->id,
                 'sku'                 => strtoupper($validated['sku']),
                 'slug'                => $slug,
                 'category_id'         => $validated['category_id'] ?? null,
@@ -440,7 +621,7 @@ class ProductController extends Controller
                     'currency_code'      => $price['currency_code'],
                     'regular_price'      => $price['regular_price'],
                     'sale_price'         => $price['sale_price'] ?? null,
-                    'cost_price'         => $price['cost_price'] ?? null,
+                    'cost_price'         => $costWritable ? ($price['cost_price'] ?? null) : null,
                     'sale_start_date'    => $price['sale_start_date'] ?? null,
                     'sale_end_date'      => $price['sale_end_date'] ?? null,
                 ]);
@@ -471,7 +652,10 @@ class ProductController extends Controller
             $detail['tax_rates']    = $this->loadTaxRates($product->id);
 
             return response()->json([
-                'message' => 'Product created successfully.',
+                'message' => $heldAsDraft
+                    ? 'Saved as a draft. Someone who may publish products puts it on sale.'
+                    : 'Product created successfully.',
+                'saved_as_draft' => $heldAsDraft,
                 'product' => CostVisibility::forViewer($detail, $request->user()),
             ], 201);
 
@@ -547,6 +731,17 @@ class ProductController extends Controller
             'tax_rate_ids'                     => 'sometimes|nullable|array',
             'tax_rate_ids.*'                   => 'integer|exists:tax_rates,id',
         ]);
+
+        // Putting a product on sale, taking it off or archiving it is
+        // products.publish (App\Support\ProductEditGate). The form resends the
+        // status with every save, so only a CHANGE is refused.
+        if (isset($validated['status']) && $validated['status'] !== $product->status
+            && !\App\Support\ProductEditGate::mayPublish($request->user())) {
+            return response()->json([
+                'message' => \App\Support\ProductEditGate::NO_PUBLISH,
+                'code'    => 'PRODUCT_PUBLISH_REQUIRED',
+            ], 403);
+        }
 
         DB::beginTransaction();
         try {
@@ -1046,7 +1241,8 @@ class ProductController extends Controller
                     'currency_code'      => $price['currency_code'],
                     'regular_price'      => $price['regular_price'],
                     'sale_price'         => $price['sale_price'] ?? null,
-                    'cost_price'         => $price['cost_price'] ?? null,
+                    // Only from someone who may set costs (products.edit_cost).
+                    'cost_price'         => $request->user()->can('products.edit_cost') ? ($price['cost_price'] ?? null) : null,
                 ]);
             }
 
@@ -1099,10 +1295,17 @@ class ProductController extends Controller
             'prices.*.regular_price'    => 'required|numeric|min:0',
             'prices.*.sale_price'       => 'nullable|numeric|min:0',
             'prices.*.cost_price'       => 'nullable|numeric|min:0',
+            'price_override'             => 'sometimes|array',
+            'price_override.mode'        => 'required_with:price_override|in:custom,inherit',
+            'price_override.kes_price'   => 'required_if:price_override.mode,custom|numeric|gt:0|max:9999999999.99',
+            'price_override.clear_sale'  => 'sometimes|boolean',
         ]);
 
         DB::beginTransaction();
         try {
+            // Serialize a variant price decision with new parent-currency
+            // rows and price synchronization for this product.
+            DB::table('products')->where('id', $productId)->lockForUpdate()->first(['id']);
             if (isset($validated['is_default']) && $validated['is_default']) {
                 ProductVariant::where('product_id', $productId)->update(['is_default' => false]);
             }
@@ -1114,7 +1317,9 @@ class ProductController extends Controller
                 $updateData['sku'] = strtoupper($validated['sku']);
             }
 
-            $variant->update($updateData);
+            if ($updateData !== []) {
+                $variant->update($updateData);
+            }
 
             // Same rule as update() (Phase 3C): price and cost changes are proposals.
             $proposals = [];
@@ -1123,6 +1328,12 @@ class ProductController extends Controller
                     array_push($proposals, ...app(\App\Services\Approvals\PriceRowWriter::class)
                         ->write((int) $productId, $variant->id, $price, $request->user(), false));
                 }
+            }
+
+            if (isset($validated['price_override'])) {
+                $proposal = app(\App\Services\Approvals\ProposalService::class)
+                    ->propose('variant_price_override', (int) $variant->id, $validated['price_override'], $request->user());
+                if ($proposal) $proposals[] = $proposal;
             }
 
             DB::commit();
@@ -1379,6 +1590,26 @@ class ProductController extends Controller
         } catch (\Exception) {}
     }
 
+    /**
+     * What the signed-in person may do with this product, so the console shows
+     * only the buttons that will work (App\Support\ProductEditGate decides;
+     * the routes enforce it). Empty for the public storefront.
+     *
+     * @return array<string, bool>
+     */
+    private static function editFlags(Product $product): array
+    {
+        $user = request()->user();
+        if (!$user) {
+            return [];
+        }
+
+        return [
+            'can_edit'    => $user->can('products.edit') && \App\Support\ProductEditGate::mayEdit($user, $product),
+            'can_publish' => \App\Support\ProductEditGate::mayPublish($user),
+        ];
+    }
+
     private function formatListItem(Product $product): array
     {
         $enTrans   = $product->translations->firstWhere('language_code', 'en');
@@ -1386,7 +1617,7 @@ class ProductController extends Controller
         $primary   = $productImages->firstWhere('is_primary', true) ?? $productImages->first();
         $basePrice = $product->prices->whereNull('product_variant_id')->firstWhere('currency_code', 'KES');
 
-        return [
+        return self::editFlags($product) + [
             'id'                  => $product->id,
             'uuid'                => $product->uuid,
             'sku'                 => $product->sku,
@@ -1403,6 +1634,8 @@ class ProductController extends Controller
             // Per-product measurement fields ({name, unit, required}) so pickers can
             // render the structured MTO-style measurement form on selection.
             'measurements'        => $product->measurements ?? [],
+            'measurement_profiles' => $product->measurement_profiles,
+            'measurement_profile_versions' => \App\Support\MeasurementProfiles::versions($product->measurement_profiles),
             'en_translation'      => $enTrans ? ['name' => $enTrans->name, 'short_description' => $enTrans->short_description] : null,
             'primary_image'       => $primary ? ['id' => $primary->id, 'image_url' => $primary->image_url, 'alt_text' => $primary->alt_text] : null,
             'base_price'          => $basePrice ? ['regular_price' => $basePrice->regular_price, 'sale_price' => $basePrice->sale_price, 'currency_code' => 'KES'] : null,
@@ -1414,9 +1647,9 @@ class ProductController extends Controller
         ];
     }
 
-    private function formatDetail(Product $product): array
+    private function formatDetail(Product $product, bool $includePriceOverrideMode = true): array
     {
-        return [
+        return self::editFlags($product) + [
             'id'                  => $product->id,
             'uuid'                => $product->uuid,
             'sku'                 => $product->sku,
@@ -1449,12 +1682,14 @@ class ProductController extends Controller
                 'is_active'    => (bool) $v->is_active,
                 'prices'       => $v->prices->values(),
                 'images'       => $v->images->values(),
-            ])->values(),
+            ] + ($includePriceOverrideMode ? ['price_override_mode' => $v->price_override_mode] : []))->values(),
             'images'              => $product->images->whereNull('product_variant_id')->sortBy('sort_order')->values(),
             // Short product clip (hover-to-play on storefront cards). Null when none.
             'video_url'           => $product->video_url,
             'seo'                 => $product->seo->values(),
             'measurements'        => $product->measurements ?? [],
+            'measurement_profiles' => $product->measurement_profiles,
+            'measurement_profile_versions' => \App\Support\MeasurementProfiles::versions($product->measurement_profiles),
             // features/aliases were populated for the whole catalog on
             // 2026-07-30 but this formatter never exposed them — the admin
             // Features tab loaded an empty list (and a Save from that state
@@ -1469,6 +1704,6 @@ class ProductController extends Controller
 
     private function formatPublic(Product $product): array
     {
-        return $this->formatDetail($product);
+        return $this->formatDetail($product, false);
     }
 }

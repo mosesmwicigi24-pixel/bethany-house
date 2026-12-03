@@ -152,6 +152,9 @@ class VariantNamingTest extends TestCase
         $user = User::factory()->create();
         $user->givePermissionTo(Permission::findOrCreate('products.view', 'sanctum'));
         $user->givePermissionTo(Permission::findOrCreate('products.edit', 'sanctum'));
+        // A full editor: publishes, and reaches every product (ProductEditGate).
+        $user->givePermissionTo(Permission::findOrCreate('products.publish', 'sanctum'));
+        $user->givePermissionTo(Permission::findOrCreate('products.edit_any', 'sanctum'));
         app(PermissionRegistrar::class)->forgetCachedPermissions();
         Sanctum::actingAs($user);
 

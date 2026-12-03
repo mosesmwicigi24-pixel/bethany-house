@@ -57,6 +57,7 @@ class InvoiceController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $request->validate(['start_date' => 'nullable|date_format:Y-m-d', 'end_date' => 'nullable|date_format:Y-m-d']);
         $perPage = min((int) $request->integer('per_page', 25), 100);
 
         $query = $this->scopeToViewer(
@@ -76,8 +77,24 @@ class InvoiceController extends Controller
 
         if ($request->filled('search')) {
             $s = trim((string) $request->string('search'));
-            $query->where('number', 'ILIKE', "%{$s}%");
+            $like = \App\Support\CustomerSearch::contains($s);
+            $contacts = \App\Support\SalesSearch::contactsAllowed($request->user(), 'orders.view', $s);
+            $visible = \App\Support\SalesSearch::contactsVisible($request->user(), 'orders.view');
+            if (!$contacts && \App\Support\SalesSearch::isContactTerm($s)) {
+                $query->whereRaw('1 = 0');
+            } else {
+            $orders = \App\Support\SalesSearch::orders(Order::query()->select('orders.id'), $s, $request->user());
+            $query->where(function (Builder $q) use ($like, $orders, $visible) {
+                \App\Support\SalesSearch::matchText($q, 'sales_documents.number', $like, $visible);
+                $q->orWhere(function (Builder $w) use ($orders) {
+                        $w->where('sales_documents.documentable_type', Order::class)
+                            ->whereIn('sales_documents.documentable_id', $orders);
+                    });
+            });
+            }
         }
+        if ($request->filled('start_date')) $query->whereDate('sales_documents.issued_at', '>=', $request->input('start_date'));
+        if ($request->filled('end_date')) $query->whereDate('sales_documents.issued_at', '<=', $request->input('end_date'));
         // status = issued | paid | void (the document's own state).
         if ($request->filled('status')) {
             $query->where('status', $request->string('status'));

@@ -2539,6 +2539,7 @@ function BOMTab() {
                                             )}
                                             {bom.notes && <span className="text-xs text-surface-500 italic truncate">{bom.notes}</span>}
                                         </div>
+                                        {canEditProducts && (
                                         <div className="flex gap-2 shrink-0">
                                             {!bom.is_active && (
                                                 <button onClick={() => activateMut.mutate({ productId: selectedProductId!, bomId: bom.id })}
@@ -2546,6 +2547,7 @@ function BOMTab() {
                                             )}
                                             <button onClick={() => setEditingBom(bom)} className="btn-ghost btn-sm">Edit</button>
                                         </div>
+                                        )}
                                     </div>
 
                                     {/* Desktop: full table */}
@@ -2855,6 +2857,8 @@ function BOMEditModal({ productId, bom, onClose, onSaved }: {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 function QualityControlTab() {
+    const { can } = usePermissions();
+    const canSubmitQc = can("production.submit_qc");
     const qc = useQueryClient();
     const navigate = useNavigate();
     const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -2969,7 +2973,7 @@ function QualityControlTab() {
                                         </div>
 
                                         {/* QC action inline for pending */}
-                                        {o.status === "qc_pending" && (
+                                        {o.status === "qc_pending" && canSubmitQc && (
                                             <button type="button"
                                                 onClick={(e) => { e.stopPropagation(); setInspecting(o); }}
                                                 className="min-h-11 text-xs text-accent-700 font-semibold bg-accent-50 hover:bg-accent-100 rounded-xl px-3 py-2 shrink-0 flex items-center gap-1.5 transition-colors">

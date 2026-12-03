@@ -570,7 +570,7 @@ private fun CartRow(line: CartLine, onInc: () -> Unit, onDec: () -> Unit, onEdit
 @Composable
 private fun LineEditorSheet(initial: CartLine, cap: Double?, onDismiss: () -> Unit, save: (CartLine) -> Unit) {
     var line by remember { mutableStateOf(initial) }
-    val missingRequired = line.isProduction && line.measurementFields.any { it.required && (line.measurementValues[it.name] ?: "").isBlank() }
+    val missingRequired = line.missingRequiredMeasurements
     PosSheet(line.title, subtitle = line.sku, onDismiss = onDismiss, actions = {
         TextButton(onClick = onDismiss) { Text("Cancel") }
         Button(onClick = { save(line) }, enabled = !missingRequired) { Text("Save") }
@@ -589,7 +589,18 @@ private fun LineEditorSheet(initial: CartLine, cap: Double?, onDismiss: () -> Un
         }
         ToggleRow("Made to order", line.isProduction, { line = line.copy(isProduction = it) })
         if (line.isProduction) {
-            if (line.measurementFields.isEmpty()) {
+            if (line.requiresMeasurementProfile) {
+                Text("Measurement sheet", style = MaterialTheme.typography.bodySmall)
+                val options = listOf("men" to "Men", "ladies" to "Ladies").filter { it.first in line.measurementProfiles }
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    options.forEachIndexed { i, (value, label) ->
+                        SegmentedButton(selected = line.measurementProfile == value, onClick = { line = line.chooseMeasurementProfile(value) },
+                            shape = SegmentedButtonDefaults.itemShape(i, options.size)) { Text(label) }
+                    }
+                }
+                if (!line.measurementProfileIsValid) CaptionText("Choose the sheet for this garment before continuing.")
+            }
+            if (line.measurementFields.isEmpty() && !line.requiresMeasurementProfile) {
                 OutlinedTextField(value = line.productionNotes, onValueChange = { line = line.copy(productionNotes = it) }, label = { Text("Measurements, colours, preferences…") }, minLines = 3, modifier = Modifier.fillMaxWidth())
             } else {
                 line.measurementFields.forEach { f ->

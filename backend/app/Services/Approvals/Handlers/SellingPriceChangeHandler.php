@@ -37,6 +37,14 @@ final class SellingPriceChangeHandler extends ProposalHandler
     public function unit(): string { return 'percent'; }
     public function makerPermissions(): array { return ['products.edit']; }
 
+    /** A price is changed by someone who may change that product (ProductEditGate). */
+    public function refusalFor(User $maker, int $subjectId): ?string
+    {
+        $product = \App\Models\Product::find(ProductPrice::whereKey($subjectId)->value('product_id'));
+
+        return $product ? \App\Support\ProductEditGate::refusal($maker, $product) : null;
+    }
+
     public function fields(): array
     {
         return ['regular_price' => 'Regular price', 'sale_price' => 'Sale price'];
@@ -59,6 +67,9 @@ final class SellingPriceChangeHandler extends ProposalHandler
 
     public function normalise(array $new, int $subjectId): array
     {
+        // A variant's prices are a single multi-currency decision, not a
+        // collection of independently approved price rows.
+        $this->assertVariantPriceIsNotGuarded(ProductPrice::find($subjectId));
         $out = array_intersect_key($new, $this->fields());
         // A proposal carries the price as it will be saved: to the cent
         // (CustomerMoney::listPrice).
@@ -87,6 +98,20 @@ final class SellingPriceChangeHandler extends ProposalHandler
         }
 
         return $out;
+    }
+
+    private function assertVariantPriceIsNotGuarded(?ProductPrice $row): void
+    {
+        if ($row?->product_variant_id !== null && $row?->product_variant_id) {
+            $hasMaster = ProductPrice::where('product_id', $row->product_id)->whereNull('product_variant_id')
+                ->where('currency_code', $row->currency_code)->exists();
+            $productPriced = ProductPrice::where('product_id', $row->product_id)->whereNull('product_variant_id')
+                ->where('regular_price', '>', 0)->exists();
+            $custom = \App\Models\ProductVariant::whereKey($row->product_variant_id)->where('price_override_mode', 'custom')->exists();
+            if ($hasMaster || $custom || $productPriced) {
+                throw ValidationException::withMessages(['regular_price' => 'Change variant selling prices using the variant price override.']);
+            }
+        }
     }
 
     /** [cost KES, KES per unit of the row's currency] — either may be null. */
@@ -154,7 +179,12 @@ final class SellingPriceChangeHandler extends ProposalHandler
 
     public function apply(ChangeProposal $p, array $new, ?User $by): void
     {
+        $productId = ProductPrice::whereKey($p->subject_id)->value('product_id');
+        if ($productId) \Illuminate\Support\Facades\DB::table('products')->where('id', $productId)->lockForUpdate()->first(['id']);
         $row = ProductPrice::whereKey($p->subject_id)->lockForUpdate()->firstOrFail();
+        // Old pending single-row variant proposals can outlive this policy.
+        // Refuse them rather than falsely marking an ignored save as applied.
+        $this->assertVariantPriceIsNotGuarded($row);
         $row->fill(array_intersect_key($new, $this->fields()));
         // The model's own rules still hold (sale below regular; the owner's 5%),
         // judged on the MAKER's discretion: a markdown the owner proposed stays

@@ -42,5 +42,6 @@ let package = Package(
             dependencies: ["BethanyKit"],
             path: "Tests/BethanyKitTests"
         ),
+        .testTarget(name: "BethanyUITests", dependencies: ["BethanyUI", "BethanyKit"], path: "Tests/BethanyUITests"),
     ]
 )
