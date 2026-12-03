@@ -43,18 +43,18 @@ function open(): Promise<IDBDatabase> {
 }
 
 /** Queue a request for replay, then ask the worker to sync. */
-export async function enqueueOffline(item: QueuedRequest): Promise<void> {
+export async function enqueueOffline(item: QueuedRequest, sessionToken = tokenStorage.get() ?? ""): Promise<void> {
     const db = await open();
     await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE, "readwrite");
         const store = tx.objectStore(STORE);
-        const write = () => store.add({ ...item, token: tokenStorage.get() ?? "", queuedAt: Date.now() });
+        const write = () => store.add({ ...item, token: sessionToken, queuedAt: Date.now() });
         if (item.dedupeKey) {
             // Drop an older entry for the same stage, then add the latest.
             const all = store.getAll();
             all.onsuccess = () => {
-                for (const row of all.result as Array<{ id: IDBValidKey; dedupeKey?: string }>) {
-                    if (row.dedupeKey === item.dedupeKey) store.delete(row.id);
+                for (const row of all.result as Array<{ id: IDBValidKey; dedupeKey?: string; token?: string }>) {
+                    if (row.dedupeKey === item.dedupeKey && row.token === sessionToken) store.delete(row.id);
                 }
                 write();
             };
@@ -101,7 +101,8 @@ export function requestReplay(): void {
 
 /** A request that never reached the server (no HTTP status), as opposed to a refusal. */
 export const isNetworkFailure = (e: unknown) =>
-    !!e && typeof e === "object" && (e as { status?: number }).status === undefined;
+    !!e && typeof e === "object" && (e as { status?: number }).status === undefined
+    && (e as { reason?: string }).reason !== "session_changed";
 
 /** The queued sign-out's URL, which the worker replays quietly (sw.ts). */
 export const SIGN_OUT_URL = "/api/v1/admin/auth/logout";
@@ -116,8 +117,7 @@ export const SIGN_OUT_URL = "/api/v1/admin/auth/logout";
  * Returns how many of her updates are still waiting (0: nothing queued, the
  * caller signs out normally).
  */
-export async function queueSignOutBehindUpdates(): Promise<number> {
-    const token = tokenStorage.get() ?? "";
+export async function queueSignOutBehindUpdates(token: string): Promise<number> {
     const db = await open();
     const rows = await new Promise<Array<{ url: string; token?: string }>>((resolve, reject) => {
         const req = db.transaction(STORE, "readonly").objectStore(STORE).getAll();
@@ -129,6 +129,6 @@ export async function queueSignOutBehindUpdates(): Promise<number> {
     // same tablet replays under that tailor's token and holds nobody up.
     const waiting = rows.filter((r) => r.token === token && r.url !== SIGN_OUT_URL).length;
     if (waiting === 0) return 0;
-    await enqueueOffline({ url: SIGN_OUT_URL, method: "POST", body: {}, dedupeKey: `sign-out:${token}` });
+    await enqueueOffline({ url: SIGN_OUT_URL, method: "POST", body: {}, dedupeKey: `sign-out:${token}` }, token);
     return waiting;
 }

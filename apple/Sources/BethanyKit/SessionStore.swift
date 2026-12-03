@@ -1,6 +1,13 @@
 import Foundation
 import Observation
 
+/// Opaque identity of the account and token that initiated asynchronous work.
+public struct SessionContext: Sendable {
+    let accountID: Int?
+    let token: String
+    let generation: UUID
+}
+
 /// The signed-in session, shared by every screen (react-admin's
 /// auth.store.ts and security.store.ts in one place).
 ///
@@ -44,6 +51,7 @@ public final class SessionStore: SessionAuth {
     public var pushRegistrar: PushRegistration?
 
     private var token: String?
+    private var sessionGeneration = UUID()
     private var pinWaiters: [CheckedContinuation<Bool, Never>] = []
     private var stepUpWaiters: [CheckedContinuation<Bool, Never>] = []
     private var lastActivity = Date()
@@ -53,11 +61,11 @@ public final class SessionStore: SessionAuth {
     private static let tokenAccount = "bh_admin_token"
     private static let meCache = "bh_me_cache"
 
-    public init(baseURL: URL, keychain: Keychain = Keychain(), flavor: AppFlavor = .hub) {
+    public init(baseURL: URL, keychain: Keychain = Keychain(), flavor: AppFlavor = .hub, configuration: URLSessionConfiguration = .default) {
         self.flavor = flavor
         self.keychain = keychain
         self.device = DeviceIdentity.current(keychain: keychain)
-        self.client = APIClient(baseURL: baseURL, device: device)
+        self.client = APIClient(baseURL: baseURL, device: device, configuration: configuration)
         self.auth = AuthService(client: client)
         self.token = keychain.string(for: Self.tokenAccount)
         Task { await client.attach(auth: self) }
@@ -69,13 +77,18 @@ public final class SessionStore: SessionAuth {
     /// `/me` confirms it. Only 401/403 from `/me` clear the session; an
     /// unreachable API keeps the cached session and shows the startup problem.
     public func start() async {
-        guard token != nil else { state = .signedOut; return }
+        guard let startingToken = token else { state = .signedOut; return }
         if let cached = keychain.data(for: Self.meCache), let me = try? HubJSON.decoder.decode(Me.self, from: cached) {
             apply(me: me)
             state = .signedIn
         }
+        let context = SessionContext(accountID: me?.id, token: startingToken, generation: sessionGeneration)
         do {
-            let fresh = try await auth.me()
+            let request = APIClient.Request(.get, "/v1/admin/auth/me")
+            guard let response = try await sendIfCurrent(context, request: request) else { return }
+            guard let json = response.json, let user = json["user"] else { throw APIError(status: 0, message: "Unexpected /me response") }
+            let fresh = try AuthService.me(from: json, user: user)
+            guard isCurrent(context), context.accountID == nil || fresh.id == context.accountID else { return }
             apply(me: fresh)
             state = .signedIn
             startupError = nil
@@ -83,11 +96,13 @@ public final class SessionStore: SessionAuth {
             startIdleClock()
             await pushRegistrar?.register(after: self)
         } catch let e as APIError where e.status == 401 || e.status == 403 {
-            clearSession()
+            if isCurrent(context) { clearSession() }
         } catch let e as APIError {
+            guard isCurrent(context) else { return }
             startupError = e
             if me == nil { state = .signedOut }
         } catch {
+            guard isCurrent(context) else { return }
             startupError = APIError.transport(error.localizedDescription)
             if me == nil { state = .signedOut }
         }
@@ -96,10 +111,15 @@ public final class SessionStore: SessionAuth {
     // MARK: Sign-in
 
     public func signIn(email: String, password: String, remember: Bool) async throws {
+        sessionGeneration = UUID()
+        let generation = sessionGeneration
         state = .signingIn
         do {
-            try await handle(try await auth.login(email: email, password: password, remember: remember))
+            let outcome = try await auth.login(email: email, password: password, remember: remember)
+            guard sessionGeneration == generation, state == .signingIn else { return }
+            try await handle(outcome)
         } catch {
+            guard sessionGeneration == generation else { return }
             state = .signedOut
             throw error
         }
@@ -107,17 +127,25 @@ public final class SessionStore: SessionAuth {
 
     public func verifyTwoFactor(code: String?, recoveryCode: String?) async throws {
         guard case .twoFactor(let uid, let challenge) = state else { return }
-        try await handle(try await auth.verifyTwoFactor(userId: uid, challenge: challenge, code: code, recoveryCode: recoveryCode))
+        let generation = sessionGeneration
+        let result = try await auth.verifyTwoFactor(userId: uid, challenge: challenge, code: code, recoveryCode: recoveryCode)
+        guard sessionGeneration == generation, state == .twoFactor(userId: uid, challenge: challenge) else { return }
+        try await handle(result)
     }
 
     public func beginTwoFactorSetup() async throws -> AuthService.TwoFactorSetup {
         guard case .twoFactorSetup(let uid, let st) = state else { throw APIError(status: 0, message: "No setup in progress") }
-        return try await auth.beginTwoFactorSetup(userId: uid, setupToken: st)
+        let generation = sessionGeneration
+        let result = try await auth.beginTwoFactorSetup(userId: uid, setupToken: st)
+        guard sessionGeneration == generation, state == .twoFactorSetup(userId: uid, setupToken: st) else { throw APIError(status: 0, message: "Sign-in changed") }
+        return result
     }
 
     public func confirmTwoFactorSetup(code: String) async throws -> [String] {
         guard case .twoFactorSetup(let uid, let st) = state else { throw APIError(status: 0, message: "No setup in progress") }
+        let generation = sessionGeneration
         let result = try await auth.confirmTwoFactorSetup(userId: uid, setupToken: st, code: code)
+        guard sessionGeneration == generation, state == .twoFactorSetup(userId: uid, setupToken: st) else { throw APIError(status: 0, message: "Sign-in changed") }
         try await handle(result.outcome)
         return result.recoveryCodes
     }
@@ -144,18 +172,25 @@ public final class SessionStore: SessionAuth {
     }
 
     public func cancelSignIn() {
+        sessionGeneration = UUID()
         state = .signedOut
     }
 
     // MARK: Session
 
     public func signOut() async {
+        guard let token else { clearSession(); return }
+        sessionGeneration = UUID()
+        let context = SessionContext(accountID: me?.id, token: token, generation: sessionGeneration)
         await pushRegistrar?.unregister(after: self)
-        try? await auth.logout()
-        clearSession()
+        guard isCurrent(context) else { return }
+        let request = APIClient.Request(.post, "/v1/admin/auth/logout", body: .json(.object([:])))
+        _ = try? await sendIfCurrent(context, request: request)
+        if isCurrent(context) { clearSession() }
     }
 
     private func clearSession() {
+        sessionGeneration = UUID()
         renewalTask?.cancel()
         idleTask?.cancel()
         token = nil
@@ -174,9 +209,82 @@ public final class SessionStore: SessionAuth {
         stepUpWaiters.removeAll()
     }
 
+    public func captureSession(expectedAccountID: Int? = nil) -> SessionContext? {
+        guard state == .signedIn, let me, let token, expectedAccountID == nil || expectedAccountID == me.id else { return nil }
+        return SessionContext(accountID: me.id, token: token, generation: sessionGeneration)
+    }
+
+    public func isCurrent(_ context: SessionContext, requireSuperAdmin: Bool = false) -> Bool {
+        token == context.token && sessionGeneration == context.generation && me?.id == context.accountID && (!requireSuperAdmin || me?.isSuperAdmin == true)
+    }
+
+    /// Return nothing when the session changed; never reuse the next person's bearer token.
+    public func sendIfCurrent(_ context: SessionContext, request: APIClient.Request, requireSuperAdmin: Bool = false) async throws -> APIClient.Response? {
+        var pinRetries = 3
+        var stepUpRetries = 2
+        while isCurrent(context, requireSuperAdmin: requireSuperAdmin) {
+            do {
+                let response = try await client.sendBound(request, token: context.token)
+                guard isCurrent(context, requireSuperAdmin: requireSuperAdmin) else { return nil }
+                return response
+            } catch let error as APIError {
+                guard isCurrent(context, requireSuperAdmin: requireSuperAdmin) else { return nil }
+                if error.status == 401 {
+                    clearSession()
+                    throw error
+                }
+                if error.status == 423, error.raw?["reason"]?.string == "pin_locked", pinRetries > 0 {
+                    pinRetries -= 1
+                    guard await pinUnlock(for: context), isCurrent(context, requireSuperAdmin: requireSuperAdmin) else { return nil }
+                    continue
+                }
+                if error.status == 403, error.raw?["code"]?.string == "step_up_required", stepUpRetries > 0 {
+                    stepUpRetries -= 1
+                    guard await stepUp(for: context, challenge: StepUpChallenge(json: error.raw)),
+                          isCurrent(context, requireSuperAdmin: requireSuperAdmin) else { return nil }
+                    continue
+                }
+                if error.status == 403, error.raw?["code"]?.string == "download_approval_required" { heldDownload = error.raw }
+                throw error
+            }
+        }
+        return nil
+    }
+
+    private func pinUnlock(for context: SessionContext) async -> Bool {
+        guard isCurrent(context) else { return false }
+        let unlocked = await withCheckedContinuation { continuation in
+            guard isCurrent(context) else { continuation.resume(returning: false); return }
+            pinLocked = true
+            pinWaiters.append(continuation)
+        }
+        return unlocked && isCurrent(context)
+    }
+
+    private func stepUp(for context: SessionContext, challenge: StepUpChallenge) async -> Bool {
+        guard isCurrent(context) else { return false }
+        let confirmed = await withCheckedContinuation { continuation in
+            guard isCurrent(context) else { continuation.resume(returning: false); return }
+            stepUp = challenge
+            stepUpWaiters.append(continuation)
+        }
+        return confirmed && isCurrent(context)
+    }
+
     public func refreshMe(background: Bool = true) async {
-        guard let fresh = try? await auth.me(background: background) else { return }
-        apply(me: fresh)
+        guard let context = captureSession() else { return }
+        let request = APIClient.Request(.get, "/v1/admin/auth/me", background: background)
+        do {
+            guard let response = try await sendIfCurrent(context, request: request),
+                  let json = response.json, let user = json["user"],
+                  let fresh = try? AuthService.me(from: json, user: user),
+                  isCurrent(context), fresh.id == context.accountID else { return }
+            apply(me: fresh)
+        } catch let error as APIError where error.status == 401 {
+            if isCurrent(context) { clearSession() }
+        } catch {
+            // A failed background refresh does not change the active identity.
+        }
     }
 
     private func apply(me: Me) {
@@ -249,16 +357,20 @@ public final class SessionStore: SessionAuth {
     }
 
     public func renewNow() async {
-        guard state == .signedIn, !pinLocked else { return }
+        guard state == .signedIn, !pinLocked, let context = captureSession() else { return }
         do {
-            let r = try await auth.renew()
+            let request = APIClient.Request(.post, "/v1/admin/auth/renew", body: .json(.object([:])))
+            guard let response = try await sendIfCurrent(context, request: request),
+                  isCurrent(context) else { return }
+            let r = try AuthService.renewal(from: response.json)
+            guard isCurrent(context) else { return }
             token = r.token
             try? keychain.set(r.token, for: Self.tokenAccount)
             tokenExpiresAt = r.expiresAt
             sessionStartedAt = r.sessionStartedAt ?? sessionStartedAt
         } catch let e as APIError where e.status == 409 {
             // Not renewable (kiosk token, no expiry): keep using it until it ends.
-            renewalTask?.cancel()
+            if isCurrent(context) { renewalTask?.cancel() }
         } catch {
             // Offline or transient: the loop tries again.
         }
@@ -274,6 +386,21 @@ public final class SessionStore: SessionAuth {
     }
 
     // MARK: PIN lock & step-up (SessionAuth)
+
+    private func captureRequestContext() -> SessionContext? {
+        guard let token, state == .signedIn || state == .starting else { return nil }
+        return SessionContext(accountID: me?.id, token: token, generation: sessionGeneration)
+    }
+    nonisolated public func requestContext() async -> SessionContext? { await captureRequestContext() }
+    nonisolated public func isRequestContextCurrent(_ context: SessionContext) async -> Bool { await isCurrent(context) }
+    nonisolated public func expireIfCurrent(_ context: SessionContext) async {
+        await MainActor.run { if self.isCurrent(context) { self.clearSession() } }
+    }
+    nonisolated public func awaitPinUnlock(for context: SessionContext) async -> Bool { await pinUnlock(for: context) }
+    nonisolated public func awaitStepUp(_ challenge: StepUpChallenge, for context: SessionContext) async -> Bool { await stepUp(for: context, challenge: challenge) }
+    nonisolated public func downloadHeld(_ payload: JSONValue?, for context: SessionContext) async {
+        await MainActor.run { if self.isCurrent(context) { self.heldDownload = payload } }
+    }
 
     nonisolated public func bearerToken() async -> String? { await token }
 
@@ -303,7 +430,9 @@ public final class SessionStore: SessionAuth {
 
     /// Terminal PIN entered on the lock overlay.
     public func unlock(pin: String) async throws {
-        try await auth.unlockWithPin(pin)
+        guard let context = captureRequestContext() else { throw APIError(status: 0, message: "Session changed") }
+        try await sendCredentialRequest(.init(.post, "/v1/admin/auth/pin/unlock", body: .json(.object(["pin": .string(pin)]))), context: context)
+        guard isCurrent(context) else { throw APIError(status: 0, message: "Session changed") }
         pinLocked = false
         touch()
         for w in pinWaiters { w.resume(returning: true) }
@@ -317,8 +446,29 @@ public final class SessionStore: SessionAuth {
 
     /// Step-up completed (password/TOTP here; passkey via PasskeyStepUp then `stepUpSucceeded`).
     public func stepUp(password: String?, code: String?) async throws {
-        try await auth.stepUp(password: password, code: code)
+        guard let context = captureRequestContext() else { throw APIError(status: 0, message: "Session changed") }
+        var body: [String: JSONValue] = [:]
+        if let password { body["password"] = .string(password) }
+        if let code { body["code"] = .string(code) }
+        try await sendCredentialRequest(.init(.post, "/v1/admin/auth/step-up", body: .json(.object(body))), context: context)
+        guard isCurrent(context) else { throw APIError(status: 0, message: "Session changed") }
         stepUpSucceeded()
+    }
+
+    /// Credential challenges must never be replayed with a later account's bearer,
+    /// and must not recursively present another PIN/step-up challenge.
+    @discardableResult
+    func sendCredentialRequest(_ request: APIClient.Request, context: SessionContext) async throws -> APIClient.Response {
+        guard isCurrent(context) else { throw APIError(status: 0, message: "Session changed") }
+        do {
+            let response = try await client.sendBound(request, token: context.token)
+            guard isCurrent(context) else { throw APIError(status: 0, message: "Session changed") }
+            return response
+        } catch let error as APIError {
+            guard isCurrent(context) else { throw APIError(status: 0, message: "Session changed") }
+            if error.status == 401 { clearSession() }
+            throw error
+        }
     }
 
     public func stepUpSucceeded() {

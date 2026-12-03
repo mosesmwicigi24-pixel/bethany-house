@@ -17,7 +17,7 @@ import { AssistSheet } from "@/components/comms/AssistRail";
 import { useParams, useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { clsx } from "clsx";
-import { get } from "@/api/client";
+import { get, tokenStorage } from "@/api/client";
 import { channelApi, quickRepliesApi, type QuickReply, type Channel, type ChannelMessage, type ChannelUser, type ChannelAttachment, type ChannelRead, type LinkedEntity, type EntitySearchResult, type EntityPreview } from "@/api/channels";
 import { audiencesApi, type Audience } from "@/api/people-c2";
 import { EntityChipWithPreview, ENTITY_CHIP } from "@/components/comms/EntityChipWithPreview";
@@ -28,7 +28,7 @@ import { avatarGradient, initialsOf } from "@/lib/commsAvatar";
 import { useToastStore } from "@/store/toast.store";
 import { useAttention, useActiveChannel, refreshAttention, announceAttention, waited } from "@/lib/commsAttention";
 import type { AttentionChannel } from "@/api/channels";
-import { subscribeToChannel, subscribeToReaction, subscribeToRead, joinPresenceChannel, whisperTyping, getEcho } from "@/lib/echo";
+import { subscribeToChannel, subscribeToReaction, subscribeToRead, joinPresenceChannel, whisperTyping, getEcho, leaveEchoChannels } from "@/lib/echo";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -400,12 +400,19 @@ function PreviewModal({ src, name, kind, rawUrl, onClose }: PreviewModalProps) {
 
 // Central hook: fetch protected file → blob URL, cache in state
 function useAuthBlob(url: string, autoFetch = false) {
+    const sessionScope = useAuthStore((state) => state.sessionScope);
     const [blobUrl, setBlobUrl] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const [error,   setError]   = useState(false);
+    const blobOwner = useRef<string | null>(null);
+    const fetchOwner = useRef<string | null>(null);
 
     const fetch_ = async () => {
-        if (blobUrl || loading) return blobUrl;
+        const token = tokenStorage.get();
+        if (!token) return null;
+        if (blobUrl && blobOwner.current === token) return blobUrl;
+        if (loading && fetchOwner.current === token) return null;
+        fetchOwner.current = token;
         setLoading(true);
         try {
             // The serve URL in the message is the ISSUER (4D): with the staff
@@ -413,26 +420,41 @@ function useAuthBlob(url: string, autoFetch = false) {
             // the conversation, and the bytes come from that link. Older
             // http:// URLs are upgraded to https inside fetchSignedFile.
             const { fetchSignedFile } = await import("@/api/signedFiles");
-            const file = await fetchSignedFile(url);
+            if (tokenStorage.get() !== token) return null;
+            const file = await fetchSignedFile(url, token);
+            if (tokenStorage.get() !== token) return null;
             const obj  = URL.createObjectURL(file.blob);
+            blobOwner.current = token;
             setBlobUrl(obj);
             setLoading(false);
             return obj;
         } catch {
+            if (tokenStorage.get() !== token) return null;
             setError(true);
             setLoading(false);
             return null;
         }
     };
 
+    useEffect(() => {
+        setBlobUrl(null);
+        blobOwner.current = null;
+        fetchOwner.current = null;
+        setLoading(false);
+        setError(false);
+    }, [sessionScope, url]);
+
     // Auto-fetch on mount (for images - we want them to load immediately)
     useEffect(() => {
         if (autoFetch) fetch_();
-        return () => { if (blobUrl) URL.revokeObjectURL(blobUrl); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [url]);
+    }, [url, sessionScope]);
 
-    return { blobUrl, loading, error, fetch: fetch_ };
+    useEffect(() => () => { if (blobUrl) URL.revokeObjectURL(blobUrl); }, [blobUrl]);
+
+    const token = tokenStorage.get();
+    return { blobUrl: token && blobOwner.current === token ? blobUrl : null,
+        loading: !!token && fetchOwner.current === token && loading, error, fetch: fetch_ };
 }
 
 // Image attachment - auto-fetches, shows thumbnail, opens full preview on click.
@@ -2947,8 +2969,9 @@ function ChannelView({ channel, onOpenSidebar }: { channel: Channel; onOpenSideb
     useEffect(() => {
         // Live updates are a bonus over the polls: a socket that cannot start
         // must not take the conversation down with it.
-        let live = false;
+        let liveConnection: ReturnType<typeof getEcho> | null = null;
         try {
+            liveConnection = getEcho();
             subscribeToChannel(channel.id, msg => {
                 setMessages(prev => { const m2 = msg as unknown as ChannelMessage; return prev.some(m => String(m.id) === String(m2.id)) ? prev : [...prev, m2]; });
                 // Reading is being HERE when it lands: advance my pointer so the
@@ -2995,7 +3018,6 @@ function ChannelView({ channel, onOpenSidebar }: { channel: Channel; onOpenSideb
                     timers.current[name] = setTimeout(() => setTyping(prev => prev.filter(n => n !== name)), 2500);
                 },
             });
-            live = true;
         } catch (e) {
             console.warn("Live updates unavailable in this conversation.", e);
         }
@@ -3005,7 +3027,7 @@ function ChannelView({ channel, onOpenSidebar }: { channel: Channel; onOpenSideb
         document.addEventListener("visibilitychange", onVisible);
         return () => {
             document.removeEventListener("visibilitychange", onVisible);
-            if (live) { getEcho().leave(`channel.${channel.id}`); getEcho().leave(`presence.channel.${channel.id}`); }
+            leaveEchoChannels(liveConnection, [`channel.${channel.id}`, `presence.channel.${channel.id}`]);
         };
     }, [channel.id]);
 

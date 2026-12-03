@@ -61,7 +61,7 @@ targets:
         LSApplicationCategoryType: public.app-category.business
         LSMinimumSystemVersion: "14.0"
         NSHumanReadableCopyright: © Bethany House
-        NSLocationUsageDescription: Bethany House Hub checks that you are at the shop when you clock in or out.
+        NSLocationUsageDescription: Bethany House Hub uses your location, with your permission, for sign-in security and to check your location when clocking in or out.
         NSCameraUsageDescription: Attach receipts and QC photos.
         BHReverbKey: ""
         CFBundleURLTypes:
@@ -96,7 +96,7 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
-        NSLocationWhenInUseUsageDescription: Bethany House Hub checks that you are at the shop when you clock in or out, and records your position while you are on shift.
+        NSLocationWhenInUseUsageDescription: Bethany House Hub uses your location, with your permission, for sign-in security, clocking in or out, and the on-shift attendance trail.
         NSLocationAlwaysAndWhenInUseUsageDescription: While you are clocked in, Bethany House Hub records your position every few minutes so your manager can see you are on site. It stops when you clock out and never runs off shift.
         NSFaceIDUsageDescription: Unlock the Hub with Face ID instead of typing your password.
         NSCameraUsageDescription: Attach receipts, QC photos, scan serial numbers, and take the clock-in kiosk punch photo.
@@ -140,7 +140,7 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
-        NSLocationWhenInUseUsageDescription: Tailors Hub checks that you are at the workshop when you clock in or out, and records your position while you are on shift.
+        NSLocationWhenInUseUsageDescription: Tailors Hub uses your location, with your permission, for sign-in security, clocking in or out, and the on-shift attendance trail.
         NSLocationAlwaysAndWhenInUseUsageDescription: While you are clocked in, Tailors Hub records your position every few minutes so your manager can see you are on site. It stops when you clock out and never runs off shift.
         NSFaceIDUsageDescription: Unlock Tailors Hub with Face ID instead of typing your password.
         NSCameraUsageDescription: Take QC photos and attach photos to your messages.

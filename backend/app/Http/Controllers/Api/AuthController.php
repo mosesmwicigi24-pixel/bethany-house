@@ -529,8 +529,18 @@ class AuthController extends Controller
      */
     public function adminMe(Request $request)
     {
+        $capture = null;
+        try {
+            $currentToken = $request->user()->currentAccessToken();
+            if ($currentToken && isset($currentToken->id)) {
+                $capture = app(\App\Services\Auth\SignInLocation::class)->pending($request->user(), (int) $currentToken->id);
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('pending sign-in location could not be read', ['user_id' => $request->user()->id, 'error' => $e->getMessage()]);
+        }
         return response()->json([
             'user' => $this->withPermissions($request->user()),
+            'location_capture' => $capture,
         ]);
     }
 
@@ -612,7 +622,7 @@ class AuthController extends Controller
         $user->recovery_codes_left = $user->two_factor_enabled ? app(TwoFactor::class)->recoveryCodesLeft($user) : null;
         // The device this session is on, so the console can ask for a name.
         $deviceId = app(\App\Services\Auth\Devices::class)->currentId($user, request());
-        $user->current_device = $deviceId ? app(\App\Services\Auth\Devices::class)->presentById($deviceId) : null;
+        $user->current_device = $deviceId ? app(\App\Services\Auth\Devices::class)->presentById($deviceId, $user) : null;
 
         // The most this user may discount at the till, on an order or on a
         // quotation, in percent — their role's limit (Setup → Discount
@@ -640,17 +650,44 @@ class AuthController extends Controller
     private function completeAdminLogin(User $user, Request $request, bool $remember, string $event, array $extra = [])
     {
         app(AccountLockout::class)->recordSuccess($user, $request);
+        $unassociated = app(\App\Services\Auth\NewDeviceSignInAlert::class)->isUnassociated($user, $request);
         app(LoginDevices::class)->remember($user, $request);
 
-        $token = $user->createAuthToken($remember ? 'remember_token' : 'auth_token')->plainTextToken;
+        $issued = $user->createAuthToken($remember ? 'remember_token' : 'auth_token');
+        $token = $issued->plainTextToken;
+        $locationEvent = null;
+        if ($unassociated) {
+            try {
+                $facts = \App\Services\Auth\Devices::facts((string) $request->userAgent(), \App\Services\Auth\Devices::touchPoints($request));
+                $locationEvent = app(\App\Services\Auth\SignInLocation::class)->begin($user, (int) $issued->accessToken->id, $facts);
+            } catch (\Throwable $e) {
+                // Location is optional; a storage failure must never prevent login.
+                \Illuminate\Support\Facades\Log::error('sign-in location request could not be created', ['user_id' => $user->id, 'error' => $e->getMessage()]);
+            }
+            app(\App\Services\Auth\NewDeviceSignInAlert::class)->notify($user, $locationEvent);
+        }
 
         // Phase 3 - audit log
-        try { ActivityLogService::auth($event, $user); } catch (\Exception) {}
+        $device = null;
+        try {
+            $deviceId = $request->attributes->get('device_id');
+            $device = $deviceId ? app(\App\Services\Auth\Devices::class)->presentById((int) $deviceId, $user) : null;
+        } catch (\Throwable $e) {
+            // Still record the sign-in when the optional device lookup fails.
+            report($e);
+        }
+        try {
+            ActivityLogService::auth($event, $user, $device ?? ['id' => null, 'name' => null, 'label' => 'Unknown device', 'association_status' => 'unknown']);
+        } catch (\Throwable $e) {
+            // Preserve the existing non-blocking sign-in behavior, but surface audit failures.
+            report($e);
+        }
 
         return response()->json(array_merge([
             'message' => 'Login successful',
             'user'    => $this->withPermissions($user),
             'token'   => $token,
+            'location_capture' => $locationEvent ? ['event_id' => $locationEvent, 'expires_in_seconds' => 900] : null,
         ], array_filter($extra, fn ($v) => $v !== null)));
     }
 

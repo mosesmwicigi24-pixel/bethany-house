@@ -19,6 +19,9 @@ import kotlinx.serialization.json.JsonElement
  * person's own terminal PIN, which the server checks with its lock-out.
  */
 class KioskStore(private val store: SecureStore) {
+    private val lock = Any()
+    private var revision = 0L
+    class Binding internal constructor(internal val token: String, internal val revision: Long) { override fun toString() = "KioskBinding([redacted])" }
     private val _token = MutableStateFlow(store.get(TOKEN))
     val token: StateFlow<String?> = _token.asStateFlow()
 
@@ -28,14 +31,22 @@ class KioskStore(private val store: SecureStore) {
 
     val isKiosk: Boolean get() = _token.value != null
 
-    fun enter(token: String) {
+    fun enter(token: String) = synchronized(lock) {
+        revision++
         store.set(TOKEN, token)
         _token.value = token
         _ended.value = null
     }
 
+    internal fun capture(): Binding? = synchronized(lock) { _token.value?.let { Binding(it, revision) } }
+    internal fun isCurrent(binding: Binding): Boolean = synchronized(lock) { _token.value == binding.token && revision == binding.revision }
+    internal fun clearIfCurrent(binding: Binding, reason: String?) = synchronized(lock) {
+        if (isCurrent(binding)) clear(reason)
+    }
+
     /** Forgets the token; `reason` is shown to whoever picks up the tablet next. */
-    fun clear(reason: String? = null) {
+    fun clear(reason: String? = null) = synchronized(lock) {
+        revision++
         store.remove(TOKEN)
         _token.value = null
         _ended.value = reason
@@ -96,37 +107,50 @@ data class KioskBoard(val kioskName: String, val outlet: String?, val people: Li
  * the set-up screen. The kiosk never waits on a PIN lock or a step-up.
  */
 class KioskApi(baseUrl: okhttp3.HttpUrl, device: DeviceIdentity, private val kiosk: KioskStore) {
-    val client = ApiClient(baseUrl, device).also { c ->
-        c.auth = object : SessionAuth {
-            override suspend fun bearerToken(): String? = kiosk.token.value
-            override suspend fun sessionExpired() = kiosk.clear(ENDED_ON_HUB)
-            override suspend fun awaitPinUnlock(): Boolean = false
-            override suspend fun awaitStepUp(challenge: StepUpChallenge): Boolean = false
-            override suspend fun downloadHeld(payload: JsonElement?) {}
+    val client = ApiClient(baseUrl, device)
+
+    private suspend fun send(binding: KioskStore.Binding, request: ApiClient.Request, clearOnUnauthorized: Boolean = true): ApiClient.Response {
+        if (!kiosk.isCurrent(binding)) throw ApiError(0, "Kiosk session changed.", reason = "session_changed")
+        try {
+            val response = client.sendPinned(request, binding.token)
+            if (!kiosk.isCurrent(binding)) throw ApiError(0, "Kiosk session changed.", reason = "session_changed")
+            return response
+        } catch (e: ApiError) {
+            if (e.status == 401 && clearOnUnauthorized) kiosk.clearIfCurrent(binding, ENDED_ON_HUB)
+            throw e
         }
     }
 
-    suspend fun board(): KioskBoard = KioskBoard.from(client.get("$BASE/board", background = true).json)
+    fun captureSession(): KioskStore.Binding? = kiosk.capture()
+    fun isCurrentSession(binding: KioskStore.Binding): Boolean = kiosk.isCurrent(binding)
+    private fun binding() = captureSession() ?: throw ApiError(401, "Kiosk session ended.")
+
+    suspend fun board(): KioskBoard = KioskBoard.from(send(binding(), ApiClient.Request(ApiClient.Method.GET, "$BASE/board", background = true)).json)
 
     /**
      * `POST /kiosk/punch {user_id, pin, action: in|out, photo?}`. The photo is
      * a `data:image/jpeg;base64,…` URL (the server keeps JPEGs up to 450 KB).
      * Returns the server's message ("Amina clocked in at 08:02.").
      */
-    suspend fun punch(userId: Int, pin: String, clockIn: Boolean, photoDataUrl: String?): String {
-        val r = client.post("$BASE/punch", jsonOf(
+    suspend fun punch(userId: Int, pin: String, clockIn: Boolean, photoDataUrl: String?): String =
+        punch(binding(), userId, pin, clockIn, photoDataUrl)
+
+    suspend fun punch(session: KioskStore.Binding, userId: Int, pin: String, clockIn: Boolean, photoDataUrl: String?): String {
+        val r = send(session, ApiClient.Request(ApiClient.Method.POST, "$BASE/punch", body = ApiClient.Body.Json(jsonOf(
             "user_id" to userId,
             "pin" to pin,
             "action" to if (clockIn) "in" else "out",
             "photo" to (photoDataUrl ?: Omit),
-        ))
+        ))))
         return r.json["message"].str ?: if (clockIn) "Clocked in." else "Clocked out."
     }
 
     /** `DELETE /kiosk/token`: the tablet leaves kiosk mode and its token dies on the Hub. */
-    suspend fun leave() {
-        try { client.delete("$BASE/token") } catch (_: ApiError) { /* already gone */ }
-        kiosk.clear(null)
+    suspend fun leave() { kiosk.capture()?.let { leave(it) } }
+
+    suspend fun leave(session: KioskStore.Binding) {
+        try { send(session, ApiClient.Request(ApiClient.Method.DELETE, "$BASE/token"), clearOnUnauthorized = false) } catch (_: ApiError) { /* already gone */ }
+        kiosk.clearIfCurrent(session, null)
     }
 
     companion object {

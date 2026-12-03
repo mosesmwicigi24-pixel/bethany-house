@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { authApi } from "@/api/auth";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
-import { stepUpFinished, useSecurityPrompts, type StepUpMethod } from "@/store/security.store";
+import { currentStepUpPrompt, isCurrentStepUpPrompt, stepUpFinished, useSecurityPrompts, type StepUpMethod } from "@/store/security.store";
 import { assertPasskey, passkeyErrorMessage, passkeysSupported } from "@/lib/webauthn";
+import { runSessionPasskey } from "./credentialSession";
 import type { ApiError } from "@/types";
 
 /**
@@ -26,54 +27,69 @@ export function StepUpDialog() {
     useEffect(() => {
         setValue("");
         setError(null);
+        setBusy(false);
         attempted.current = false;
         // A passkey the browser cannot use falls straight back to the code or password.
         setMethod(prompt?.method === "passkey" && !passkeysSupported() ? prompt.fallback : (prompt?.method ?? "password"));
     }, [prompt]);
 
-    const cancel = () => stepUpFinished(false);
+    const context = () => {
+        const owner = currentStepUpPrompt();
+        return owner && owner.id === prompt?.id && isCurrentStepUpPrompt(owner) ? owner : null;
+    };
 
-    const usePasskey = async () => {
-        if (busy) return;
+    const cancel = () => {
+        const owner = currentStepUpPrompt();
+        if (owner && owner.id === prompt?.id) stepUpFinished(false, owner);
+    };
+
+    const runPasskey = async () => {
+        const owner = context();
+        if (busy || !owner) return;
         setBusy(true);
         setError(null);
         try {
-            const { options } = await authApi.passkeyStepUpOptions();
-            const credential = await assertPasskey(options);
-            await authApi.passkeyStepUp(credential);
-            stepUpFinished(true);
+            const confirmed = await runSessionPasskey(owner, {
+                options: authApi.passkeyStepUpOptions,
+                assert: assertPasskey,
+                submit: authApi.passkeyStepUp,
+            });
+            if (confirmed) stepUpFinished(true, owner);
         } catch (err) {
+            if (!isCurrentStepUpPrompt(owner)) return;
             const apiErr = err as ApiError;
             setError(apiErr?.errors?.credential?.[0] ?? apiErr?.message ?? passkeyErrorMessage(err));
         } finally {
-            setBusy(false);
+            if (isCurrentStepUpPrompt(owner)) setBusy(false);
         }
     };
 
     // Ask the device as soon as the dialog opens on a passkey.
     useEffect(() => {
-        if (prompt && passkey && !attempted.current) {
+        if (prompt?.method === "passkey" && passkey && !attempted.current) {
             attempted.current = true;
-            void usePasskey();
+            void runPasskey();
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [prompt, passkey]);
 
     const confirm = async (e?: React.FormEvent) => {
         e?.preventDefault();
-        if (passkey) return usePasskey();
-        if (!value || busy) return;
+        if (passkey) return runPasskey();
+        const owner = context();
+        if (!value || busy || !owner) return;
         setBusy(true);
         setError(null);
         try {
-            await authApi.stepUp(totp ? { code: value } : { password: value });
-            stepUpFinished(true);
+            await authApi.stepUp(totp ? { code: value } : { password: value }, owner.token);
+            if (isCurrentStepUpPrompt(owner)) stepUpFinished(true, owner);
         } catch (err) {
+            if (!isCurrentStepUpPrompt(owner)) return;
             const apiErr = err as ApiError;
             setError(apiErr.errors?.code?.[0] ?? apiErr.errors?.password?.[0] ?? apiErr.message ?? "That did not work.");
             setValue("");
         } finally {
-            setBusy(false);
+            if (isCurrentStepUpPrompt(owner)) setBusy(false);
         }
     };
 

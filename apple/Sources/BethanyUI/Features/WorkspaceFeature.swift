@@ -163,6 +163,7 @@ struct NotificationsView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var list: PagedList<NotificationItem>?
     @State private var unreadOnly = false
+    @State private var locationEvent: SignInLocationEvent?
 
     var body: some View {
         Page("Notifications") {
@@ -213,11 +214,18 @@ struct NotificationsView: View {
             Task { await list?.load() }
         }
         .refreshable { await list?.load() }
+        .sheet(item: $locationEvent) { event in SignInLocationView(event: event) }
     }
 
     private func open(_ n: NotificationItem) async {
         if !n.isRead { _ = try? await env.session.client.post("/v1/admin/notifications/\(n.id)/read") ; env.unreadNotifications = max(0, env.unreadNotifications - 1) }
-        if let url = n.actionURL, let route = Route.from(consolePath: url) { env.navigator.go(route) }
+        if let url = n.actionURL {
+            let components = URLComponents(string: url)
+            let id = components?.queryItems?.first(where: { $0.name == "device_sign_in_event" })?.value
+            if components?.path == "/notifications", let id, UUID(uuidString: id) != nil {
+                locationEvent = SignInLocationEvent(id: id)
+            } else if let route = Route.from(consolePath: url) { env.navigator.go(route) }
+        }
         await list?.load()
     }
 

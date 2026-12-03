@@ -11,6 +11,8 @@
  * auth store (pushApi → client.ts → tokenStorage, same as authApi).
  */
 
+import { tokenStorage } from '@/api/client'
+
 // ── URL-safe base64 → Uint8Array ──────────────────────────────────────────────
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
@@ -26,16 +28,19 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
 
 // ── Register ──────────────────────────────────────────────────────────────────
 
-export async function registerPush(): Promise<void> {
+export async function registerPush(expectedToken = tokenStorage.get()): Promise<void> {
     try {
+        if (!expectedToken) return
+        const current = () => tokenStorage.get() === expectedToken
         // Store app (People PR 8): the app holds the Expo push token; ask it
         // and hand the token to the server. No service worker involved.
         const { isNative, askNative } = await import('@/lib/native')
         if (isNative()) {
             const reply = await askNative<{ type: string; token?: string }>({ type: 'push:register' }, 'push:token')
-            if (!reply?.token) return
+            if (!reply?.token || !current()) return
             const { pushApi } = await import('@/api/push')
-            await pushApi.subscribeExpo(reply.token)
+            if (!current()) return
+            await pushApi.subscribeExpo(reply.token, expectedToken)
             return
         }
         if (!('serviceWorker' in navigator) || !('PushManager' in window)) return
@@ -48,22 +53,25 @@ export async function registerPush(): Promise<void> {
             navigator.serviceWorker.ready,
             swTimeout,
         ])
+        if (!current()) return
         const { pushApi }  = await import('@/api/push')
 
         // Fetch VAPID key — silently abort if not configured
         const { public_key } = await pushApi.getVapidPublicKey()
-        if (!public_key) return
+        if (!public_key || !current()) return
 
         // Check existing subscription
         const existing = await registration.pushManager.getSubscription()
+        if (!current()) return
 
         const subscription = existing ?? await registration.pushManager.subscribe({
             userVisibleOnly:      true,
             applicationServerKey: urlBase64ToUint8Array(public_key),
         })
+        if (!current()) return
 
         // Upsert on server — safe to call on every login
-        await pushApi.subscribe(subscription.toJSON() as PushSubscriptionJSON)
+        await pushApi.subscribe(subscription.toJSON() as PushSubscriptionJSON, expectedToken)
 
     } catch (err) {
         // Push is non-critical — permission denied, SW not ready, etc.
@@ -73,14 +81,17 @@ export async function registerPush(): Promise<void> {
 
 // ── Unregister ────────────────────────────────────────────────────────────────
 
-export async function unregisterPush(): Promise<void> {
+export async function unregisterPush(expectedToken: string): Promise<void> {
     try {
+        const current = () => tokenStorage.get() === expectedToken
+        if (!expectedToken || !current()) return
         const { isNative, askNative } = await import('@/lib/native')
         if (isNative()) {
             const reply = await askNative<{ type: string; token?: string }>({ type: 'push:token?' }, 'push:token', 3000)
-            if (!reply?.token) return
+            if (!reply?.token || !current()) return
             const { pushApi } = await import('@/api/push')
-            await pushApi.unsubscribeExpo(reply.token)
+            if (!current()) return
+            await pushApi.unsubscribeExpo(reply.token, expectedToken)
             return
         }
         if (!('serviceWorker' in navigator) || !('PushManager' in window)) return
@@ -94,15 +105,18 @@ export async function unregisterPush(): Promise<void> {
             navigator.serviceWorker.ready,
             timeoutPromise,
         ])
+        if (!current()) return
 
         const subscription = await registration.pushManager.getSubscription()
-        if (!subscription) return
+        if (!subscription || !current()) return
 
         const endpoint    = subscription.endpoint
         const { pushApi } = await import('@/api/push')
-
-        await subscription.unsubscribe()
-        await pushApi.unsubscribe(endpoint)
+        if (!current()) return
+        // The browser subscription is shared by all users of this profile.
+        // Logout removes only this account's server association; deleting the
+        // browser-wide subscription here could break a newly signed-in user.
+        await pushApi.unsubscribe(endpoint, expectedToken)
 
     } catch (err) {
         console.warn('[Push] Unregister skipped:', err)

@@ -488,6 +488,8 @@ Route::prefix('v1')->group(function () {
                 // Named sign-in devices: the person's own list, names and removals.
                 Route::get('/devices',                    [ProfileController::class, 'devices']);
                 Route::put('/devices/{deviceId}',         [ProfileController::class, 'renameDevice'])->whereNumber('deviceId');
+                Route::put('/devices/{deviceId}/association', [ProfileController::class, 'decideDeviceAssociation'])->whereNumber('deviceId');
+                Route::put('/sign-in-location/{eventId}', [\App\Http\Controllers\Api\SignInLocationController::class, 'capture'])->whereUuid('eventId');
                 Route::delete('/devices/{deviceId}',      [ProfileController::class, 'removeDevice'])->whereNumber('deviceId');
                 // The person's own terminal PIN (Phase 4C) — set/change with their password.
                 Route::put('/terminal-pin',               [AccountSecurityController::class, 'setTerminalPin']);
@@ -498,6 +500,13 @@ Route::prefix('v1')->group(function () {
                 Route::post('/passkeys',                  [\App\Http\Controllers\Api\PasskeyController::class, 'store'])->middleware('step.up');
                 Route::delete('/passkeys/{id}',           [\App\Http\Controllers\Api\PasskeyController::class, 'destroy'])->whereNumber('id')->middleware('step.up');
             });
+
+            Route::get('/security/sign-in-locations/{eventId}', [\App\Http\Controllers\Api\SignInLocationController::class, 'show'])->whereUuid('eventId');
+
+            // Disabled experimental transport only. A valid signature does
+            // not change session trust, alerts, permissions or login behavior.
+            Route::post('/security/managed-device-proofs/challenge', [\App\Http\Controllers\Api\ManagedDeviceProofController::class, 'challenge'])->middleware('throttle:10,1');
+            Route::post('/security/managed-device-proofs/{challengeId}/verify', [\App\Http\Controllers\Api\ManagedDeviceProofController::class, 'verify'])->whereUuid('challengeId')->middleware('throttle:10,1');
 
             // A clerk's PIN is cleared by their outlet manager (shared outlet),
             // or the owner — decided in the controller, not by users.* (Phase 4C).

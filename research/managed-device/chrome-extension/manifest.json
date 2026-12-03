@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Bethany managed-device transport research",
+  "version": "0.0.1",
+  "description": "Disabled local research prototype. Not for installation or production.",
+  "permissions": ["nativeMessaging"],
+  "background": { "service_worker": "service-worker.js", "type": "module" },
+  "externally_connectable": { "matches": ["https://hub.bethanyhouse.co.ke/*"] }
+}

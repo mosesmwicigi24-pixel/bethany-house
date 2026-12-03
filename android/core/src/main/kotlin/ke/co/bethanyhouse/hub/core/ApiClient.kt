@@ -90,6 +90,9 @@ class ApiClient(
      * 401 → session ended.
      */
     suspend fun send(request: Request): Response {
+        // Account sessions must carry the initiating token through retries and callbacks.
+        // KioskApi uses a separate SessionAuth and keeps its existing flow.
+        (auth as? SessionStore)?.let { return it.sendBoundRequest(request) }
         var pinRetries = 3
         var stepUpRetries = 2
         while (true) {
@@ -119,6 +122,20 @@ class ApiClient(
                 else -> throw ApiError.from(response)
             }
         }
+    }
+
+    /** One request bound to the initiating token: never expires or challenges a later session. */
+    internal suspend fun sendPinned(request: Request, token: String): Response {
+        val response = perform(request.copy(headers = request.headers.filterKeys { !it.equals("Authorization", ignoreCase = true) } + ("Authorization" to "Bearer $token")))
+        if (response.status in 200..299) return response
+        throw ApiError.from(response)
+    }
+
+    /** Sign-in challenges must never borrow or expire a different signed-in session. */
+    internal suspend fun sendAnonymous(request: Request): Response {
+        val response = perform(request.copy(headers = request.headers.filterKeys { !it.equals("Authorization", ignoreCase = true) } + ("Authorization" to "")))
+        if (response.status in 200..299) return response
+        throw ApiError.from(response)
     }
 
     suspend fun get(path: String, query: List<Pair<String, String>> = emptyList(), background: Boolean = false): Response =
@@ -151,8 +168,10 @@ class ApiClient(
             .header("X-Device-Touch", "5")
             .header("X-Requested-With", "BethanyHub")
         if (request.background) builder.header("X-Background-Request", "1")
-        auth?.bearerToken()?.let { builder.header("Authorization", "Bearer $it") }
-        request.headers.forEach { (k, v) -> builder.header(k, v) }
+        if (request.headers.keys.none { it.equals("Authorization", ignoreCase = true) }) {
+            auth?.bearerToken()?.let { builder.header("Authorization", "Bearer $it") }
+        }
+        request.headers.forEach { (k, v) -> if (!(k.equals("Authorization", ignoreCase = true) && v.isEmpty())) builder.header(k, v) }
 
         val body: RequestBody? = when (val b = request.body) {
             null -> if (request.method == Method.GET) null else "".toRequestBody(null)

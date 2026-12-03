@@ -100,6 +100,8 @@ struct SignInForm: View {
                 FieldError(error?.errors["password"]?.first)
             }
             Toggle("Keep me signed in on this device", isOn: $remember).font(Theme.Font.secondary)
+            Text("For sign-in security, your device may share its location with super administrators. Your device controls permission. Locations are available for up to 7 days, with deletion scheduled after expiry.")
+                .font(Theme.Font.secondary).foregroundStyle(Theme.textSecondary)
             if let error, error.errors.isEmpty {
                 Text(error.status == 423 ? error.message : (error.status == 429 ? "Too many attempts. Wait \(error.retryAfterSeconds ?? 60) seconds." : error.message))
                     .font(Theme.Font.secondary).foregroundStyle(Theme.Palette.danger)

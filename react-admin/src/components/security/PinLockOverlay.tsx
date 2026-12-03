@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { authApi } from "@/api/auth";
 import { useAuthStore } from "@/store/auth.store";
-import { pinUnlocked, useSecurityPrompts } from "@/store/security.store";
+import { currentPinPrompt, isCurrentPinPrompt, pinUnlocked, useSecurityPrompts } from "@/store/security.store";
 import { Spinner } from "@/components/ui/Spinner";
 import type { ApiError } from "@/types";
 
@@ -13,6 +13,7 @@ import type { ApiError } from "@/types";
  */
 export function PinLockOverlay() {
     const locked = useSecurityPrompts((s) => s.pinLocked);
+    const promptId = useSecurityPrompts((s) => s.pinPromptId);
     const user = useAuthStore((s) => s.user);
     const logout = useAuthStore((s) => s.logout);
     const [pin, setPin] = useState("");
@@ -24,28 +25,31 @@ export function PinLockOverlay() {
         if (locked) {
             setPin("");
             setError(null);
+            setBusy(false);
             setTimeout(() => input.current?.focus(), 50);
         }
-    }, [locked]);
+    }, [locked, promptId]);
 
     if (!locked) return null;
 
     const submit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (pin.length < 4 || busy) return;
+        const owner = currentPinPrompt();
+        if (pin.length < 4 || busy || !owner || owner.id !== promptId || !isCurrentPinPrompt(owner)) return;
         setBusy(true);
         setError(null);
         try {
-            await authApi.unlockWithPin(pin);
-            pinUnlocked();
+            await authApi.unlockWithPin(pin, owner.token);
+            if (isCurrentPinPrompt(owner)) pinUnlocked(owner);
         } catch (err) {
+            if (!isCurrentPinPrompt(owner)) return;
             const apiErr = err as ApiError;
             // 401: too many wrong PINs — the client has already signed out.
             setError(apiErr.errors?.pin?.[0] ?? apiErr.message ?? "That PIN did not work.");
             setPin("");
             input.current?.focus();
         } finally {
-            setBusy(false);
+            if (isCurrentPinPrompt(owner)) setBusy(false);
         }
     };
 

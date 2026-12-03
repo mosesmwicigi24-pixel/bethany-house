@@ -1,4 +1,4 @@
-import { get, post, put, patch, del } from "./client";
+import { get, post, put, patch, del, publicRequest } from "./client";
 import { paginationMeta, type PaginationMeta } from "./pagination";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -278,9 +278,9 @@ export const shipmentsApi = {
 
     /** Public endpoint - no auth token needed, called from the tracking page */
     publicTrack: (token: string) =>
-        get<PublicTrackingData>(`/v1/track/${token}`),
+        get<PublicTrackingData>(`/v1/track/${token}`, publicRequest()),
 
     /** Customer submits a query from the tracking page - no auth required */
     submitQuery: (token: string, data: { name: string; email: string; message: string }) =>
-        post<{ message: string }>(`/v1/track/${token}/query`, data),
+        post<{ message: string }>(`/v1/track/${token}/query`, data, publicRequest()),
 };

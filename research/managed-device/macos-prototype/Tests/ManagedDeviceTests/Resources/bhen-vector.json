@@ -1,0 +1,22 @@
+{
+  "challenge": {
+    "v": 2,
+    "audience": "https://hub.bethanyhouse.co.ke",
+    "issuerKeyId": "issuer-test",
+    "id": "approval-1",
+    "machineId": "machine-1",
+    "fingerprint": "0bde77111acec51e2738fd2cd167ae928223638a0ee8facfff7133f839c48109",
+    "manager": "1",
+    "managerSession": "10",
+    "account": "2",
+    "session": "20",
+    "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "issuedAt": 1796030000000,
+    "expiresAt": 1796030300000
+  },
+  "canonicalHex": "4248454e02001e68747470733a2f2f6875622e62657468616e79686f7573652e636f2e6b65000b6973737565722d74657374000a617070726f76616c2d3100096d616368696e652d310040306264653737313131616365633531653237333866643263643136376165393238323233363338613065653866616366666637313333663833396334383130390001310002313000013200023230000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f000001a22bbaeb80000001a22bbf7f60",
+  "issuerSpki": "MCowBQYDK2VwAyEAiqaeGnPe-8QvzhNVTOMho1wTaUgmMUsLDNjy7qOIjwo",
+  "deviceSpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3k9YH7r9wYKio9HaJr7d_Vt9nFkx_zGX9xB-UwSE_DfFEw3mpdHZre3HCEnZhEz1fPAmqG_R_31JVKWZEwuyog",
+  "serverSignature": "walrvXtmU9kFFWFzqpHsHKdWkyiewi32jwwvCamJhwD0mKSuLOnNu6lDX_79r2GVErmZyG_Cq7fJt-fWp9AqCQ",
+  "proof": "MEUCIDVm6Yt31vFgxj-hLGSSKWFXxv3jPh8T8kIRAVoSRjUxAiEAifeQ0joiK2HDX46mS1BYQjTA7WATjER4HJJ67uVxkiE"
+}

@@ -62,6 +62,9 @@ export interface DeviceInfo {
   name_source: 'self' | 'admin' | null
   named_by: string | null
   needs_name: boolean
+  /** Per-account association, never a hardware identity or a 2FA bypass. */
+  association_status?: 'legacy' | 'pending' | 'accepted' | 'declined'
+  association_name?: string | null
 }
 
 export interface DeviceRow extends DeviceInfo {
@@ -97,6 +100,7 @@ export interface LoginResponse {
   // Shown once, after 2FA is switched on
   recovery_codes?: string[]
   recovery_codes_left?: number
+  location_capture?: { event_id: string } | null
 }
 
 // ─── RBAC ─────────────────────────────────────────────────────────────────────

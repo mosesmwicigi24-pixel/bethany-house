@@ -212,13 +212,30 @@ class ActivityLogService
     /**
      * Log an authentication event (login / logout / 2fa etc.)
      */
-    public static function auth(string $event, $user): void
+    public static function auth(string $event, $user, ?array $device = null): void
     {
+        $properties = ['ip' => Request::ip(), 'user_agent' => Request::userAgent()];
+        $description = ucfirst($event) . ' - ' . ($user->email ?? 'unknown');
+        if ($device !== null) {
+            // Completion-time, account-scoped labels only; never browser keys
+            // or coordinates. created_at remains the authoritative audit time.
+            $properties += [
+                'device_id' => $device['id'] ?? null,
+                'device_name' => $device['name'] ?? null,
+                'device_label' => $device['label'] ?? 'Unknown device',
+                'device_association_status' => $device['association_status'] ?? 'unknown',
+                'signed_in_at' => now()->toIso8601String(),
+            ];
+            $description .= ' · ' . $properties['device_label'];
+            if (!in_array($properties['device_association_status'], ['accepted', 'legacy'], true)) {
+                $description .= ' (unassociated)';
+            }
+        }
         self::log(
             event:       $event,
             subject:     $user,
-            properties:  ['ip' => Request::ip(), 'user_agent' => Request::userAgent()],
-            description: ucfirst($event) . ' - ' . ($user->email ?? 'unknown'),
+            properties:  $properties,
+            description: $description,
             causer:      $user
         );
     }

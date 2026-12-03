@@ -1,6 +1,8 @@
 package ke.co.bethanyhouse.hub.ui.features
 
 import androidx.compose.foundation.background
+import android.net.Uri
+import java.util.UUID
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -201,13 +203,19 @@ fun NotificationsScreen() {
     val env = LocalEnv.current
     val scope = rememberCoroutineScope()
     var unreadOnly by remember { mutableStateOf(false) }
+    var locationEvent by remember { mutableStateOf<String?>(null) }
     val list = remember { PagedList(scope, env.client, "/v1/admin/notifications", map = ::Record) }
     LaunchedEffect(unreadOnly) { list.query["unread_only"] = if (unreadOnly) "1" else null; list.reload() }
 
     suspend fun open(n: Record) {
         val read = n["is_read"].bool ?: !n["read_at"].isNull
         if (!read) { runCatching { env.client.post("/v1/admin/notifications/${n.id}/read") }; env.unreadNotifications = maxOf(0, env.unreadNotifications - 1) }
-        n.string("action_url")?.let { Route.fromConsolePath(it.removePrefix("/admin")) }?.let { env.navigator.go(it) }
+        n.string("action_url")?.let { path ->
+            val uri = Uri.parse(path)
+            val event = if (uri.path == "/notifications") runCatching { uri.getQueryParameter("device_sign_in_event") }.getOrNull()?.takeIf { runCatching { UUID.fromString(it) }.isSuccess } else null
+            if (uri.path == "/notifications" && event != null) locationEvent = event
+            else Route.fromConsolePath(path.removePrefix("/admin"))?.let { env.navigator.go(it) }
+        }
         list.reload()
     }
 
@@ -240,6 +248,7 @@ fun NotificationsScreen() {
             }
         }
     }
+    locationEvent?.let { id -> SignInLocationDialog(id) { locationEvent = null } }
 }
 
 // ── Approvals (ApprovalEngine::present) ──────────────────────────────────────

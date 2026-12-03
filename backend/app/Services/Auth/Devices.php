@@ -29,6 +29,7 @@ class Devices
         'ipad'           => 'iPad',
         'android_phone'  => 'Android phone',
         'android_tablet' => 'Android tablet',
+        'android_device' => 'Android device',
         'mac'            => 'Mac',
         'windows_pc'     => 'Windows PC',
         'chromebook'     => 'Chromebook',
@@ -38,6 +39,12 @@ class Devices
 
     public static function kindOf(string $ua, int $touchPoints = 0): string
     {
+        // Native client strings are self-reported labels, not proof of hardware.
+        if (preg_match('/BethanyHub\/[^\s]+\s*\((ios|ipados|macos|android);/i', $ua, $match)) {
+            return match (strtolower($match[1])) {
+                'ios' => 'iphone', 'ipados' => 'ipad', 'macos' => 'mac', 'android' => 'android_device',
+            };
+        }
         return match (true) {
             str_contains($ua, 'iPhone') || str_contains($ua, 'iPod')           => 'iphone',
             str_contains($ua, 'iPad')                                          => 'ipad',
@@ -127,6 +134,7 @@ class Devices
         if ($linked === 0) {
             DB::table('device_user')->insertOrIgnore([
                 'device_id' => $id, 'user_id' => $user->id, 'first_seen_at' => $now, 'last_seen_at' => $now,
+                'association_status' => 'pending',
             ]);
         }
 
@@ -158,9 +166,9 @@ class Devices
             ->leftJoin('users as nb', 'nb.id', '=', 'd.named_by')
             ->where('du.user_id', $user->id)
             ->orderByDesc('du.last_seen_at')
-            ->get(['d.*', 'du.first_seen_at as user_first_seen', 'du.last_seen_at as user_last_seen',
+            ->get(['d.*', 'du.first_seen_at as user_first_seen', 'du.last_seen_at as user_last_seen', 'du.association_status', 'du.association_name',
                    'nb.first_name as nb_first', 'nb.last_name as nb_last'])
-            ->map(fn ($d) => self::present($d) + [
+            ->map(fn ($d) => $this->presentFor($user, $d, $d) + [
                 'first_seen'      => $d->user_first_seen,
                 'last_seen'       => $d->user_last_seen,
                 'active_sessions' => (int) ($sessions[$d->id] ?? 0),
@@ -192,12 +200,54 @@ class Devices
         ];
     }
 
-    public function presentById(int $id): ?array
+    public function presentById(int $id, ?User $user = null): ?array
     {
         $d = DB::table('devices as d')->leftJoin('users as nb', 'nb.id', '=', 'd.named_by')
             ->where('d.id', $id)->first(['d.*', 'nb.first_name as nb_first', 'nb.last_name as nb_last']);
 
-        return self::present($d);
+        return $user ? $this->presentFor($user, $d) : self::present($d);
+    }
+
+    private function presentFor(User $user, ?object $device, ?object $link = null): ?array
+    {
+        if (!$device) return null;
+        $link ??= DB::table('device_user')->where('user_id', $user->id)->where('device_id', $device->id)->first();
+        if (!$link) return null;
+        $status = $link->association_status ?? 'legacy';
+
+        $copy = clone $device;
+        if ($device->name_source !== 'admin') {
+            if ($link->association_name !== null) {
+                $copy->name = $link->association_name;
+                $copy->name_source = 'self';
+                $copy->nb_first = $user->first_name;
+                $copy->nb_last = $user->last_name;
+            } elseif ($status !== 'legacy' || (int) $device->named_by !== (int) $user->id) {
+                // A shared machine must not reveal someone else's personal label.
+                $copy->name = $copy->name_source = $copy->nb_first = $copy->nb_last = null;
+            }
+        }
+        return self::present($copy) + [
+            'association_status' => $status,
+            'association_name' => $link->association_name,
+        ];
+    }
+
+    /** Record this account's choice only. This never grants access or skips 2FA. */
+    public function decideAssociation(User $user, int $deviceId, string $decision, ?string $name): bool
+    {
+        $query = DB::table('device_user')->where('user_id', $user->id)->where('device_id', $deviceId);
+        if (!(clone $query)->exists()) return false;
+        $name = $name === null ? null : trim(preg_replace('/[\p{C}]+/u', ' ', $name));
+        $query->update([
+            'association_status' => $decision === 'accept' ? 'accepted' : 'declined',
+            'association_name' => $decision === 'accept' && $name !== '' ? $name : null,
+            'association_decided_at' => now(),
+        ]);
+        ActivityLogService::log('device_association_decided', $user, [
+            'device_id' => $deviceId, 'decision' => $decision,
+        ], 'Device association ' . ($decision === 'accept' ? 'accepted' : 'declined'), $user);
+        return true;
     }
 
     /**
@@ -217,19 +267,32 @@ class Devices
 
         $name = $name === null ? null : trim(preg_replace('/[\p{C}]+/u', ' ', $name));
         $name = $name === '' ? null : $name;
+        $previousName = $this->presentById($deviceId, $owner)['name'] ?? null;
 
-        DB::table('devices')->where('id', $device->id)->update([
-            'name'        => $name,
-            'name_source' => $name === null ? null : ($asAdmin ? 'admin' : 'self'),
-            'named_by'    => $name === null ? null : $actor->id,
-            'named_at'    => $name === null ? null : now(),
-        ]);
+        if ($asAdmin) {
+            DB::table('devices')->where('id', $device->id)->update([
+                'name' => $name, 'name_source' => $name === null ? null : 'admin',
+                'named_by' => $name === null ? null : $actor->id, 'named_at' => $name === null ? null : now(),
+            ]);
+        } else {
+            // A personal label belongs to the account, not to the shared machine.
+            // Naming is not consent to the separate association prompt.
+            DB::table('device_user')->where('device_id', $deviceId)->where('user_id', $owner->id)
+                ->update(['association_name' => $name]);
+            // A legacy global self-name belonging to this account must not
+            // reappear after the account explicitly clears its own label.
+            if ($name === null && $device->name_source === 'self' && (int) $device->named_by === (int) $owner->id) {
+                DB::table('devices')->where('id', $device->id)->update([
+                    'name' => null, 'name_source' => null, 'named_by' => null, 'named_at' => null,
+                ]);
+            }
+        }
 
         ActivityLogService::log('device_named', $owner, [
-            'device_id' => $device->id, 'from' => $device->name, 'to' => $name, 'by_admin' => $asAdmin,
+            'device_id' => $device->id, 'from' => $previousName, 'to' => $name, 'by_admin' => $asAdmin,
         ], $name === null
-            ? "Device name cleared ({$device->name})"
-            : "Device named \"{$name}\"" . ($device->name ? " (was \"{$device->name}\")" : ''), $actor);
+            ? "Device name cleared ({$previousName})"
+            : "Device named \"{$name}\"" . ($previousName ? " (was \"{$previousName}\")" : ''), $actor);
 
         return null;
     }
@@ -246,7 +309,9 @@ class Devices
             return null;
         }
 
+        $label = $this->presentById((int) $device->id, $owner)['label'];
         $ended = DB::transaction(function () use ($owner, $device) {
+            DB::table('device_account_history')->insertOrIgnore(['user_id' => $owner->id, 'first_seen_at' => now()]);
             $ended = DB::table('personal_access_tokens')
                 ->where('tokenable_id', $owner->id)->where('tokenable_type', $owner->getMorphClass())
                 ->where('device_id', $device->id)->delete();
@@ -256,7 +321,6 @@ class Devices
             return $ended;
         });
 
-        $label = self::present($device)['label'];
         ActivityLogService::log('device_removed', $owner, ['device_id' => $device->id, 'sessions_ended' => $ended],
             "Device removed: {$label} ({$ended} session(s) ended)", $actor);
 

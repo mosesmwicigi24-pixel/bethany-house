@@ -1,0 +1,22 @@
+{
+  "description": "Synthetic cross-language cryptography fixture; private keys were discarded",
+  "challenge": {
+    "v": 1,
+    "purpose": "bethany.managed-device-proof.v1",
+    "issuerKeyId": "issuer-2026-11",
+    "id": "00000000-0000-4000-8000-000000000001",
+    "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "audience": "https://hub.bethanyhouse.co.ke",
+    "account": "user-42",
+    "session": "session-123",
+    "device": "mac-abc",
+    "browser": "Safari",
+    "issuedAt": 1796030000000,
+    "expiresAt": 1796030030000,
+    "association": "link-epoch-001"
+  },
+  "issuerPublicKeySpki": "MCowBQYDK2VwAyEAe67m-II9ukPpm0KqgDCyBKORQwBt9Yl4s7HgciVIG50",
+  "serverSignature": "FhTXEnQ0kZ_zPEhXC3PR9RcchyvovVPf1ZI8y3qrfNaUqB-KyPF14fZIWibl_cKbmox9ORbJ_cm95g_FeJH7BQ",
+  "devicePublicKeySpki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAERW03Kb0cb0tNv11Dz6g2qe1NH_boi1I10lx5Uk2Cou_9UZnH7c4LWNRnyUG84ckD2U78eWfOwTzz3oAQM-4WPg",
+  "proof": "MEUCIQD-2NMAmV_K2hxArWs7PjLbX7o9emEkHvUfW9mC9k5-7wIgE5p74LybBQclSLRJeHkb_zinM5iptAQLibwThkFd60E"
+}

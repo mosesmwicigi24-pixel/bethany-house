@@ -6,13 +6,14 @@
  */
 
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { clsx } from "clsx";
 import { get, post, del } from "@/api/client";
 import { useToastStore } from "@/store/toast.store";
 import { Spinner } from "@/components/ui/Spinner";
 import type { ApiError } from "@/types";
+import { SignInLocationDetails } from "./SignInLocationDetails";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -205,6 +206,8 @@ function NotifRow({
 export default function NotificationsPage() {
     const toast = useToastStore();
     const qc    = useQueryClient();
+    const [searchParams, setSearchParams] = useSearchParams();
+    const locationEvent = searchParams.get("device_sign_in_event");
     const [filter, setFilter] = useState<"all" | "unread">("all");
     const [page,   setPage]   = useState(1);
 
@@ -251,6 +254,11 @@ export default function NotificationsPage() {
 
     return (
         <div className="flex flex-col gap-5 animate-fade-in">
+            {locationEvent && <SignInLocationDetails eventId={locationEvent} onClose={() => {
+                const next = new URLSearchParams(searchParams);
+                next.delete("device_sign_in_event");
+                setSearchParams(next, { replace: true });
+            }} />}
             {/* Header */}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:flex-wrap">
                 <div>

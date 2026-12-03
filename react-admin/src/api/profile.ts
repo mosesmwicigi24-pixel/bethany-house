@@ -1,5 +1,4 @@
-import { del, get, post, put } from "./client";
-import type { UserSetup } from "@/types/setup";
+import { del, get, post, put, sessionBound } from "./client";
 import type { DeviceInfo, DeviceRow } from "@/types";
 
 export interface ProfileData {
@@ -81,9 +80,9 @@ export interface AuditIntegrity {
 
 export const profileApi = {
     // Get current user's profile
-    get: () =>
+    get: (token: string) =>
         get<{ user: ProfileData; stats: Record<string, unknown> }>(
-            "/v1/admin/profile",
+            "/v1/admin/profile", sessionBound(token),
         ),
 
     // Update profile info
@@ -117,7 +116,7 @@ export const profileApi = {
     },
 
     // Get active sessions
-    sessions: () =>
+    sessions: (token: string) =>
         get<{
             data: {
                 id: string;
@@ -127,24 +126,28 @@ export const profileApi = {
                 last_used: string;
                 is_current: boolean;
             }[];
-        }>("/v1/admin/profile/sessions"),
+        }>("/v1/admin/profile/sessions", sessionBound(token)),
 
     // Named sign-in devices: my list, naming one, removing one (its sessions end)
-    devices: () => get<{ data: DeviceRow[] }>("/v1/admin/profile/devices"),
-    renameDevice: (deviceId: number, name: string | null) =>
-        put<{ message: string; device: DeviceInfo }>(`/v1/admin/profile/devices/${deviceId}`, { name }),
-    removeDevice: (deviceId: number) =>
-        del<{ message: string }>(`/v1/admin/profile/devices/${deviceId}`),
+    devices: (token: string) => get<{ data: DeviceRow[] }>("/v1/admin/profile/devices", sessionBound(token)),
+    renameDevice: (deviceId: number, name: string | null, token: string) =>
+        put<{ message: string; device: DeviceInfo }>(`/v1/admin/profile/devices/${deviceId}`, { name }, sessionBound(token)),
+    associateDevice: (deviceId: number, decision: 'accept' | 'decline', name: string | undefined, token: string) =>
+        put<{ message: string; device: DeviceInfo }>(`/v1/admin/profile/devices/${deviceId}/association`, { decision, ...(name ? { name } : {}) }, sessionBound(token)),
+    submitSignInLocation: (eventId: string, location: { status: 'granted' | 'denied' | 'unavailable'; latitude?: number; longitude?: number; accuracy_m?: number; captured_at?: string }, token: string) =>
+        put<{ message: string }>(`/v1/admin/profile/sign-in-location/${encodeURIComponent(eventId)}`, location, sessionBound(token)),
+    removeDevice: (deviceId: number, token: string) =>
+        del<{ message: string }>(`/v1/admin/profile/devices/${deviceId}`, sessionBound(token)),
 
     // Revoke a session
-    revokeSession: (tokenId: string) =>
+    revokeSession: (tokenId: string, token: string) =>
         post<{ message: string }>(
-            `/v1/admin/profile/sessions/${tokenId}/revoke`,
+            `/v1/admin/profile/sessions/${tokenId}/revoke`, undefined, sessionBound(token),
         ),
 
     // Revoke all other sessions
-    revokeAllSessions: () =>
-        post<{ message: string }>("/v1/admin/profile/sessions/revoke-all"),
+    revokeAllSessions: (token: string) =>
+        post<{ message: string }>("/v1/admin/profile/sessions/revoke-all", undefined, sessionBound(token)),
 
     // 2FA setup
     setup2fa: () =>
@@ -171,10 +174,10 @@ export const profileApi = {
     removePasskey: (id: number) => del<{ message: string }>(`/v1/admin/profile/passkeys/${id}`),
 
     // Activity log for current user
-    myActivity: (params?: Record<string, string>) =>
+    myActivity: (token: string, params?: Record<string, string>) =>
         get<{ data: ActivityLogEntry[]; meta: Record<string, unknown> }>(
             "/v1/admin/profile/activity",
-            { params },
+            { ...sessionBound(token), params },
         ),
 };
 

@@ -59,7 +59,7 @@ class UserSecurityController extends Controller
                 'id'          => (string) $t->id,
                 'ip'          => $t->ip_address ?? '-',
                 'agent'       => $t->user_agent ? \App\Services\Auth\LoginDevices::agentFamily($t->user_agent) : ($t->name ?? 'Admin panel'),
-                'device'      => $t->device_id ? app(Devices::class)->presentById((int) $t->device_id) : null,
+                'device'      => $t->device_id ? app(Devices::class)->presentById((int) $t->device_id, $target) : null,
                 'signed_in'   => $t->created_at,
                 'last_used'   => $t->last_used_at ?? $t->created_at,
                 'last_active' => $t->last_active_at,
@@ -115,7 +115,7 @@ class UserSecurityController extends Controller
         $target = $this->administrable($request, $id);
 
         return $devices->rename($target, $deviceId, $validated['name'] ?? null, $request->user(), true) === null
-            ? response()->json(['message' => 'Device named.', 'device' => $devices->presentById($deviceId)])
+            ? response()->json(['message' => 'Device named.', 'device' => $devices->presentById($deviceId, $target)])
             : response()->json(['message' => 'Device not found.'], 404);
     }
 

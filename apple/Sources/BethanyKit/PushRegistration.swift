@@ -12,6 +12,7 @@ public final class PushRegistration {
     public private(set) var deviceToken: String?
     public private(set) var registeredToken: String?
     public private(set) var lastError: APIError?
+    private var registeredContext: SessionContext?
 
     private let client: APIClient
     private let device: DeviceIdentity
@@ -33,26 +34,32 @@ public final class PushRegistration {
     }
 
     public func register(after session: SessionStore) async {
-        guard session.state == .signedIn, let token = deviceToken, token != registeredToken else { return }
+        guard session.state == .signedIn, let token = deviceToken, let context = session.captureSession() else { return }
+        if token == registeredToken, let registeredContext, session.isCurrent(registeredContext) { return }
         do {
-            _ = try await client.post("/v1/admin/push/subscribe-device", json: .object([
+            let request = APIClient.Request(.post, "/v1/admin/push/subscribe-device", body: .json(.object([
                 "platform": .string(device.platform.rawValue),
                 "token": .string(token),
                 "model": .string(device.model),
-            ]))
+            ])))
+            guard try await session.sendIfCurrent(context, request: request) != nil else { return }
             registeredToken = token
+            registeredContext = context
             lastError = nil
         } catch let e as APIError {
-            lastError = e
+            if session.isCurrent(context) { lastError = e }
         } catch {
-            lastError = APIError.transport(error.localizedDescription)
+            if session.isCurrent(context) { lastError = APIError.transport(error.localizedDescription) }
         }
     }
 
     public func unregister(after session: SessionStore) async {
-        guard let token = registeredToken ?? deviceToken else { return }
-        _ = try? await client.post("/v1/admin/push/unsubscribe-device", json: .object(["token": .string(token)]))
+        guard let token = registeredToken ?? deviceToken, let context = session.captureSession() else { return }
+        let request = APIClient.Request(.post, "/v1/admin/push/unsubscribe-device", body: .json(.object(["token": .string(token)])))
+        _ = try? await session.sendIfCurrent(context, request: request)
+        guard session.isCurrent(context) else { return }
         registeredToken = nil
+        registeredContext = nil
     }
 }
 

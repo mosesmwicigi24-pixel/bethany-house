@@ -45,6 +45,7 @@ public actor APIClient {
         /// Marks polling (no human touched the screen): does not count as activity.
         public var background: Bool
         public var headers: [String: String]
+        fileprivate var skipSession = false
         /// 0…1 as the body goes up (a clip can be tens of megabytes; a bare
         /// spinner for a minute reads as "stuck"). Nil: no progress reported.
         public var uploadProgress: (@Sendable (Double) -> Void)?
@@ -93,30 +94,60 @@ public actor APIClient {
     /// 403 step_up_required → wait for step-up, retry (up to 2);
     /// 401 → session ended.
     public func send(_ request: Request) async throws -> Response {
+        let requestAuth = auth
+        let context = await requestAuth?.requestContext()
+        var bound = request
+        bound.skipSession = true
+        if let context {
+            bound.headers = bound.headers.filter { $0.key.caseInsensitiveCompare("Authorization") != .orderedSame }
+            bound.headers["Authorization"] = "Bearer \(context.token)"
+        }
         var pinRetries = 3
         var stepUpRetries = 2
         while true {
-            let response = try await perform(request)
+            if let context, await requestAuth?.isRequestContextCurrent(context) != true { throw APIError(status: 0, message: "Session changed") }
+            let response = try await perform(bound)
+            if let context, await requestAuth?.isRequestContextCurrent(context) != true { throw APIError(status: 0, message: "Session changed") }
             switch response.status {
             case 200..<300:
                 return response
             case 401:
-                await auth?.sessionExpired()
+                if let context { await requestAuth?.expireIfCurrent(context) }
                 throw APIError(response)
             case 423 where response.json?["reason"]?.string == "pin_locked" && pinRetries > 0:
                 pinRetries -= 1
-                guard let auth, await auth.awaitPinUnlock() else { throw APIError(response) }
+                guard let requestAuth, let context, await requestAuth.awaitPinUnlock(for: context) else { throw APIError(response) }
             case 403 where response.json?["code"]?.string == "step_up_required" && stepUpRetries > 0:
                 stepUpRetries -= 1
                 let challenge = StepUpChallenge(json: response.json)
-                guard let auth, await auth.awaitStepUp(challenge) else { throw APIError(response) }
+                guard let requestAuth, let context, await requestAuth.awaitStepUp(challenge, for: context) else { throw APIError(response) }
             case 403 where response.json?["code"]?.string == "download_approval_required":
-                await auth?.downloadHeld(response.json)
+                if let context { await requestAuth?.downloadHeld(response.json, for: context) }
                 throw APIError(response)
             default:
                 throw APIError(response)
             }
         }
+    }
+
+    /// Uses the captured session only. A failure must never sign out or prompt a later account.
+    public func sendBound(_ request: Request, token: String) async throws -> Response {
+        var bound = request
+        bound.headers = bound.headers.filter { $0.key.caseInsensitiveCompare("Authorization") != .orderedSame }
+        bound.headers["Authorization"] = "Bearer \(token)"
+        let response = try await perform(bound)
+        guard (200..<300).contains(response.status) else { throw APIError(response) }
+        return response
+    }
+
+    /// Sign-in challenges do not use or expire an existing authenticated session.
+    public func sendWithoutSession(_ request: Request) async throws -> Response {
+        var unbound = request
+        unbound.skipSession = true
+        unbound.headers = unbound.headers.filter { $0.key.caseInsensitiveCompare("Authorization") != .orderedSame }
+        let response = try await perform(unbound)
+        guard (200..<300).contains(response.status) else { throw APIError(response) }
+        return response
     }
 
     public func get(_ path: String, query: [String: String?] = [:], background: Bool = false) async throws -> Response {
@@ -166,7 +197,8 @@ public actor APIClient {
         urlRequest.setValue(device.id, forHTTPHeaderField: "X-Device-Id")
         urlRequest.setValue("0", forHTTPHeaderField: "X-Device-Touch")
         if request.background { urlRequest.setValue("1", forHTTPHeaderField: "X-Background-Request") }
-        if let token = await auth?.bearerToken() { urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if !request.skipSession && !request.headers.keys.contains(where: { $0.caseInsensitiveCompare("Authorization") == .orderedSame }),
+           let token = await auth?.bearerToken() { urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         for (k, v) in request.headers { urlRequest.setValue(v, forHTTPHeaderField: k) }
 
         switch request.body {
@@ -222,6 +254,12 @@ private struct AnyEncodable: Encodable {
 /// What the session store must provide to the client, and what the client
 /// reports back. Implemented by `SessionStore`.
 public protocol SessionAuth: AnyObject, Sendable {
+    func requestContext() async -> SessionContext?
+    func isRequestContextCurrent(_ context: SessionContext) async -> Bool
+    func expireIfCurrent(_ context: SessionContext) async
+    func awaitPinUnlock(for context: SessionContext) async -> Bool
+    func awaitStepUp(_ challenge: StepUpChallenge, for context: SessionContext) async -> Bool
+    func downloadHeld(_ payload: JSONValue?, for context: SessionContext) async
     func bearerToken() async -> String?
     func sessionExpired() async
     /// Blocks until the person has unlocked with their terminal PIN; false if they signed out instead.

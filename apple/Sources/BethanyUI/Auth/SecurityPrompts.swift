@@ -16,6 +16,8 @@ public struct SecurityPrompts: ViewModifier {
                     PinLockOverlay()
                 } else if session.idleLockedOut {
                     IdleLockedOutOverlay()
+                } else if session.stepUp == nil && session.heldDownload == nil {
+                    SignInDevicePrompts()
                 }
             }
             .sheet(isPresented: Binding(get: { session.stepUp != nil }, set: { if !$0 { session.cancelStepUp() } })) {
@@ -146,8 +148,7 @@ struct StepUpDialog: View {
         defer { busy = false }
         error = nil
         do {
-            try await PasskeyStepUp(client: session.client).perform()
-            session.stepUpSucceeded()
+            try await PasskeyStepUp(session: session).perform()
         } catch {
             self.error = (error as? APIError)?.message ?? "Passkey didn't work here. Try another way."
             if let fb = challenge.fallback { method = fb }

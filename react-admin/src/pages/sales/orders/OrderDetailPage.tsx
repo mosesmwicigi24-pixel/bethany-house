@@ -19,7 +19,7 @@ import { useCustomerSearchTerm } from "@/hooks/useCustomerSearchTerm";
 import { channelApi, type Channel, type ChannelMessage, type LinkedEntity, type EntitySearchResult } from "@/api/channels";
 import { parseBodyToNodes } from "@/pages/comms/CommsHub";
 import { commentApi, type MentionUser } from "@/api/comments";
-import { subscribeToChannel, getEcho } from "@/lib/echo";
+import { subscribeToChannel, getEcho, leaveEchoChannels } from "@/lib/echo";
 import { neemaChatUrl, neemaCallsUrl, chatChannelLabel } from "@/lib/neema";
 import { useAuthStore } from "@/store/auth.store";
 import { discountCapHint, maxDiscountAmount, useDiscountCap } from "@/lib/discountCap";
@@ -2916,17 +2916,20 @@ function ProductionOrderChannelThread({ poId }: { poId: number }) {
     }, [poId]);
 
     // 2. Subscribe to real-time messages
+    const activeThreadId = channel?.id;
     useEffect(() => {
-        if (!channel) return;
-        subscribeToChannel(channel.id, (raw) => {
-            const msg = raw as unknown as ChannelMessage;
-            setMessages(prev => prev.find(m => m.id === msg.id) ? prev : [...prev, msg]);
-            scrollBottom();
-        });
-        return () => {
-            try { getEcho().leave(`channel.${channel.id}`); } catch { /* ignore */ }
-        };
-    }, [channel?.id]);
+        if (activeThreadId == null) return;
+        let connection: ReturnType<typeof getEcho> | null = null;
+        try {
+            connection = getEcho();
+            subscribeToChannel(activeThreadId, (raw) => {
+                const msg = raw as unknown as ChannelMessage;
+                setMessages(prev => prev.find(m => m.id === msg.id) ? prev : [...prev, msg]);
+                scrollBottom();
+            });
+        } catch { /* session ended or live updates unavailable */ }
+        return () => leaveEchoChannels(connection, [`channel.${activeThreadId}`]);
+    }, [activeThreadId]);
 
     // ── Composer handlers ────────────────────────────────────────────────────
 

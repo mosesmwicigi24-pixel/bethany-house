@@ -141,17 +141,22 @@ fun KioskScreen() {
     fun submit() {
         val p = picked ?: return
         if (pin.length < 4 || busy) return
+        val session = env.kioskApi.captureSession() ?: return
+        val submittedPin = pin
         busy = true
         scope.launch {
             try {
                 val photo = camera.capture()
-                val msg = env.kioskApi.punch(p.id, pin, clockIn = !p.isIn, photoDataUrl = photo)
+                val msg = env.kioskApi.punch(session, p.id, submittedPin, clockIn = !p.isIn, photoDataUrl = photo)
+                if (!env.kioskApi.isCurrentSession(session)) return@launch
                 show(true, msg)
                 picked = null; pin = ""
                 refresh()
             } catch (e: ApiError) {
-                show(false, e.message)
-                pin = ""
+                if (env.kioskApi.isCurrentSession(session)) {
+                    show(false, e.message)
+                    pin = ""
+                }
             } finally { busy = false }
         }
     }
@@ -183,7 +188,11 @@ fun KioskScreen() {
         onDismissRequest = { leaving = false },
         title = { Text("Leave kiosk mode?") },
         text = { Text("This tablet stops being the clock-in kiosk and its kiosk key is removed from the Hub. A manager can set it up again from People › Attendance › Kiosks.") },
-        confirmButton = { TextButton(onClick = { leaving = false; scope.launch { env.kioskApi.leave() } }) { Text("Yes, leave", color = Palette.danger) } },
+        confirmButton = { TextButton(onClick = {
+            val session = env.kioskApi.captureSession()
+            leaving = false
+            if (session != null) scope.launch { env.kioskApi.leave(session) }
+        }) { Text("Yes, leave", color = Palette.danger) } },
         dismissButton = { TextButton(onClick = { leaving = false }) { Text("No") } },
     )
 }

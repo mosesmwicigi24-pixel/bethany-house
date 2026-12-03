@@ -19,11 +19,74 @@ import {
 
 import "@/lib/native"; // window.BethanyNative typing
 const TOKEN_KEY = "bh_admin_token";
+// Keep a tab's account separate from the shared browser token. sessionStorage
+// survives a reload of this tab, so reloading after another tab signs in
+// cannot silently adopt that other person's account. The value is already a
+// same-origin localStorage secret; it is never put in a URL, log or cache key.
+const TAB_TOKEN_KEY = "bh_admin_tab_token";
+const STALE_TAB_MARKER = "!bethany-session-invalidated!";
+const sharedToken = (): string | null => localStorage.getItem(TOKEN_KEY);
+function notifySessionChanging(): void {
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("auth:session-changing"));
+}
+let tabInvalidated = false;
+let tabToken: string | null = (() => {
+    const current = sharedToken();
+    try {
+        const saved = sessionStorage.getItem(TAB_TOKEN_KEY);
+        if (saved === STALE_TAB_MARKER) { tabInvalidated = true; return null; }
+        if (saved !== null) {
+            if (saved === current) return saved;
+            // The storage event can be missed while this tab is suspended.
+            // Retire its old bearer and keep the reload fail-closed.
+            sessionStorage.setItem(TAB_TOKEN_KEY, STALE_TAB_MARKER);
+            tabInvalidated = true;
+            return null;
+        }
+        if (current !== null) sessionStorage.setItem(TAB_TOKEN_KEY, current);
+    } catch {
+        // A restored shared token cannot be attributed to this tab without
+        // its marker. Require explicit sign-in rather than adopt another tab.
+        tabInvalidated = true;
+        return null;
+    }
+    return current;
+})();
+
+function rememberTabToken(token: string | null): void {
+    tabToken = token;
+    tabInvalidated = false;
+    try {
+        if (token === null) sessionStorage.removeItem(TAB_TOKEN_KEY);
+        else sessionStorage.setItem(TAB_TOKEN_KEY, token);
+    } catch {
+        // The in-memory binding still protects this page while it is open.
+    }
+}
 
 export const tokenStorage = {
-    get: (): string | null => localStorage.getItem(TOKEN_KEY),
-    set: (token: string) => localStorage.setItem(TOKEN_KEY, token),
-    remove: () => localStorage.removeItem(TOKEN_KEY),
+    get: (): string | null => !tabInvalidated && sharedToken() === tabToken ? tabToken : null,
+    ownsSharedSession: (): boolean => !tabInvalidated && sharedToken() === tabToken,
+    isSharedTokenKey: (key: string | null): boolean => key === TOKEN_KEY || key === null,
+    invalidateLocalSession: () => {
+        tabToken = null;
+        tabInvalidated = true;
+        // Do not retain the previous bearer after another tab takes over.
+        // The non-secret marker prevents a reload from silently adopting it.
+        try { sessionStorage.setItem(TAB_TOKEN_KEY, STALE_TAB_MARKER); } catch { /* stays invalid in memory */ }
+    },
+    set: (token: string) => {
+        if (token !== tabToken) notifySessionChanging();
+        localStorage.setItem(TOKEN_KEY, token);
+        rememberTabToken(token);
+    },
+    remove: () => {
+        // A stale tab must never remove the replacement account's token.
+        if (tabInvalidated || sharedToken() !== tabToken) return;
+        if (tabToken !== null) notifySessionChanging();
+        localStorage.removeItem(TOKEN_KEY);
+        rememberTabToken(null);
+    },
 };
 
 // ─── Device key (named sign-in devices) ───────────────────────────────────────
@@ -81,7 +144,35 @@ if (typeof window !== "undefined") {
     }
 }
 
-type RetryableConfig = InternalAxiosRequestConfig & { _securityRetries?: number };
+type RetryableConfig = InternalAxiosRequestConfig & { _securityRetries?: number; expectedSessionToken?: string; dispatchedSessionToken?: string | null; skipSecurityPrompts?: boolean; anonymousSession?: boolean; independentPublicRequest?: boolean; anonymousSharedToken?: string | null };
+
+/** Bind sensitive asynchronous work to the session that initiated it. */
+export function sessionBound(token: string, options?: { nonInteractive?: boolean }): AxiosRequestConfig & { expectedSessionToken: string; skipSecurityPrompts?: boolean } {
+    return { expectedSessionToken: token, ...(options?.nonInteractive ? { skipSecurityPrompts: true } : {}) };
+}
+
+/** A sign-in/recovery request must not inherit a different tab's bearer. */
+export function anonymousSession(): AxiosRequestConfig & { anonymousSession: true } {
+    return { anonymousSession: true };
+}
+
+/** Public endpoints do not depend on an administrator's account or bearer. */
+export function publicRequest(): AxiosRequestConfig & { anonymousSession: true; independentPublicRequest: true } {
+    return { anonymousSession: true, independentPublicRequest: true };
+}
+
+function sessionChanged(): ApiError {
+    return { message: "Your session changed. Please try again.", errors: {}, reason: "session_changed" };
+}
+
+function sessionIsCurrent(config?: RetryableConfig): boolean {
+    if (config?.anonymousSession)
+        return config.independentPublicRequest || config.anonymousSharedToken === undefined || sharedToken() === config.anonymousSharedToken;
+    if (!tokenStorage.ownsSharedSession()) return false;
+    if (config?.expectedSessionToken !== undefined)
+        return !!config.expectedSessionToken && tokenStorage.get() === config.expectedSessionToken;
+    return config?.dispatchedSessionToken === undefined || tokenStorage.get() === config.dispatchedSessionToken;
+}
 
 // ─── Client factory ───────────────────────────────────────────────────────────
 
@@ -98,10 +189,18 @@ function createApiClient(): AxiosInstance {
 
     // ── Request: inject Bearer token ──────────────────────────────────────────
     client.interceptors.request.use(
-        (config: InternalAxiosRequestConfig) => {
-            const token = tokenStorage.get();
-            if (token) {
-                config.headers.Authorization = `Bearer ${token}`;
+        (config: RetryableConfig) => {
+            if (config.anonymousSession) {
+                if (!sessionIsCurrent(config)) throw sessionChanged();
+                config.anonymousSharedToken = sharedToken();
+                delete config.headers.Authorization;
+            } else {
+                const token = tokenStorage.get();
+                if (!sessionIsCurrent(config)) throw sessionChanged();
+                config.dispatchedSessionToken = token;
+                if (token) {
+                    config.headers.Authorization = `Bearer ${config.expectedSessionToken ?? token}`;
+                }
             }
             const key = deviceKey();
             if (key) {
@@ -125,8 +224,12 @@ function createApiClient(): AxiosInstance {
 
     // ── Response: normalise errors, handle 401 ────────────────────────────────
     client.interceptors.response.use(
-        (response: AxiosResponse) => response,
+        (response: AxiosResponse) => sessionIsCurrent(response.config as RetryableConfig)
+            ? response : Promise.reject(sessionChanged()),
         (error) => {
+            if (error?.reason === "session_changed") return Promise.reject(error);
+            const config = error.config as RetryableConfig | undefined;
+            if (!sessionIsCurrent(config)) return Promise.reject(sessionChanged());
             if (!error.response) {
                 // Network / timeout error
                 return Promise.reject({
@@ -136,14 +239,14 @@ function createApiClient(): AxiosInstance {
             }
 
             const { status, data } = error.response;
-            const config = error.config as RetryableConfig | undefined;
             const retries = config?._securityRetries ?? 0;
 
             // A clerk's idle session is held behind the terminal PIN. Wait for
             // the PIN (PinLockOverlay), then send the same request again. The
             // register and the sale on screen are untouched.
-            if (status === 423 && config && retries < 3) {
+            if (status === 423 && config && !config.skipSecurityPrompts && retries < 3) {
                 return readJson(data).then(async (body) => {
+                    if (!sessionIsCurrent(config)) return Promise.reject(sessionChanged());
                     if (body?.reason !== "pin_locked") {
                         return Promise.reject({
                             status,
@@ -152,13 +255,20 @@ function createApiClient(): AxiosInstance {
                             reason: body?.reason,
                         } satisfies ApiError);
                     }
-                    await waitForPinUnlock();
+                    await waitForPinUnlock(config.expectedSessionToken ?? config.dispatchedSessionToken ?? undefined);
+                    if (!sessionIsCurrent(config)) return Promise.reject(sessionChanged());
                     config._securityRetries = retries + 1;
                     return client.request(config);
                 });
             }
 
             if (status === 401) {
+                if (config?.anonymousSession) return Promise.reject({
+                    status, message: data?.message ?? (config.independentPublicRequest ? "Request failed." : "Sign-in failed."), errors: data?.errors ?? {},
+                } satisfies ApiError);
+                // A late response from any old request must not sign out the
+                // account that replaced it while the request was in flight.
+                if (config && config.dispatchedSessionToken !== tokenStorage.get()) return Promise.reject(sessionChanged());
                 tokenStorage.remove();
                 // Redirect to login without hard reload to preserve SPA history
                 window.dispatchEvent(new CustomEvent("auth:expired"));
@@ -175,14 +285,17 @@ function createApiClient(): AxiosInstance {
                 // need reading first. Announce it (DownloadApprovalDialog opens)
                 // instead of flattening it into "no permission".
                 return readJson(data).then(async (body) => {
+                    if (!sessionIsCurrent(config)) return Promise.reject(sessionChanged());
                     // A privileged action needs the person to confirm it is
                     // them (Phase 4C step-up). Ask (StepUpDialog), then send
                     // the same request again; cancelling fails it quietly.
-                    if (body?.code === "step_up_required" && config && retries < 2) {
+                    if (body?.code === "step_up_required" && config && !config.skipSecurityPrompts && retries < 2) {
                         const confirmed = await waitForStepUp(
                             (body.method ?? "password") as StepUpMethod,
                             (body.fallback ?? (body.method === "totp" ? "totp" : "password")) as Exclude<StepUpMethod, "passkey">,
+                            config.expectedSessionToken ?? config.dispatchedSessionToken ?? undefined,
                         );
+                        if (!sessionIsCurrent(config)) return Promise.reject(sessionChanged());
                         if (confirmed) {
                             config._securityRetries = retries + 1;
                             return client.request(config);

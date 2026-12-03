@@ -11,6 +11,7 @@ import { clsx } from "clsx";
 import { QrCode } from "@/components/security/QrCode";
 import { RecoveryCodes } from "@/components/security/RecoveryCodes";
 import type { ApiError, LoginResponse } from "@/types";
+import { requestInitialSignInLocationPermission } from "@/lib/signInLocationPermission";
 import { readReturningUser, forgetReturningUser } from "@/lib/returningUser";
 
 
@@ -344,7 +345,11 @@ export default function LoginPage() {
                                     </p>
                                 </div>
 
-                                <form onSubmit={credForm.handleSubmit(onLoginSubmit)} noValidate className="space-y-5">
+                                <form onSubmit={(event) => {
+                                    const values = credForm.getValues();
+                                    if (loginSchema.safeParse(values).success) requestInitialSignInLocationPermission();
+                                    void credForm.handleSubmit(onLoginSubmit)(event);
+                                }} noValidate className="space-y-5">
                                     {returning ? (
                                         <div className="min-w-0 space-y-1 rounded-xl border border-surface-200 bg-surface-50 px-3 py-2.5">
                                             <p className="break-all text-sm text-surface-700">{returning.email}</p>
@@ -431,7 +436,7 @@ export default function LoginPage() {
                                     hub keeps an audit trail (Kenya DPA 2019 — monitoring of
                                     employees is disclosed). Individual reviews stay silent. */}
                                 <p className="mt-4 text-center text-[11px] leading-relaxed text-surface-400">
-                                    Activity on Bethany Hub is logged and reviewed.
+                                    Sign-in activity is logged. With device permission, location is available to super administrators for up to seven days for security; deletion is scheduled after expiry.
                                 </p>
                             </>
                         )}
@@ -537,7 +542,7 @@ export default function LoginPage() {
                                 </div>
                                 <RecoveryCodes
                                     codes={pendingSession.recovery_codes ?? []}
-                                    onDone={() => { completeLogin(pendingSession); navigate(from, { replace: true }); }}
+                                    onDone={() => { if (completeLogin(pendingSession)) navigate(from, { replace: true }); else toast.error("Your sign-in changed. Please sign in again."); }}
                                 />
                             </>
                         )}

@@ -1,4 +1,4 @@
-import { del, get, post, put } from "./client";
+import { del, get, post, put, sessionBound } from "./client";
 import type { DeviceInfo, DeviceRow } from "@/types";
 
 // Acting on another person's sign-in (Phase 4C). The server decides who may:
@@ -23,24 +23,24 @@ export const userSecurityApi = {
     resetTwoFactor: (userId: number, reason: string) =>
         post<{ message: string }>(`/v1/admin/users/${userId}/2fa/reset`, { reason }),
 
-    sessions: (userId: number) =>
-        get<{ data: AdminSessionRow[] }>(`/v1/admin/users/${userId}/sessions`),
+    sessions: (userId: number, token: string) =>
+        get<{ data: AdminSessionRow[] }>(`/v1/admin/users/${userId}/sessions`, sessionBound(token)),
 
-    revokeSession: (userId: number, tokenId: string) =>
-        post<{ message: string }>(`/v1/admin/users/${userId}/sessions/${tokenId}/revoke`),
+    revokeSession: (userId: number, tokenId: string, token: string) =>
+        post<{ message: string }>(`/v1/admin/users/${userId}/sessions/${tokenId}/revoke`, undefined, sessionBound(token)),
 
-    revokeAllSessions: (userId: number) =>
-        post<{ message: string; revoked_count: number }>(`/v1/admin/users/${userId}/sessions/revoke-all`),
+    revokeAllSessions: (userId: number, token: string) =>
+        post<{ message: string; revoked_count: number }>(`/v1/admin/users/${userId}/sessions/revoke-all`, undefined, sessionBound(token)),
 
     // Named sign-in devices: an administrator's name wins over the person's own.
-    devices: (userId: number) =>
-        get<{ data: DeviceRow[] }>(`/v1/admin/users/${userId}/devices`),
+    devices: (userId: number, token: string) =>
+        get<{ data: DeviceRow[] }>(`/v1/admin/users/${userId}/devices`, sessionBound(token)),
 
-    renameDevice: (userId: number, deviceId: number, name: string | null) =>
-        put<{ message: string; device: DeviceInfo }>(`/v1/admin/users/${userId}/devices/${deviceId}`, { name }),
+    renameDevice: (userId: number, deviceId: number, name: string | null, token: string) =>
+        put<{ message: string; device: DeviceInfo }>(`/v1/admin/users/${userId}/devices/${deviceId}`, { name }, sessionBound(token)),
 
-    removeDevice: (userId: number, deviceId: number) =>
-        del<{ message: string }>(`/v1/admin/users/${userId}/devices/${deviceId}`),
+    removeDevice: (userId: number, deviceId: number, token: string) =>
+        del<{ message: string }>(`/v1/admin/users/${userId}/devices/${deviceId}`, sessionBound(token)),
 
     resetTerminalPin: (userId: number) =>
         post<{ message: string }>(`/v1/admin/users/${userId}/terminal-pin/reset`),

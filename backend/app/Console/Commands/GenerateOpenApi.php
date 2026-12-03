@@ -411,9 +411,91 @@ class GenerateOpenApi extends Command
             'requestBody' => ['required' => true, 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/TwoFactorVerifyRequest']]]],
             'responses'   => ['200' => ['description' => 'Session', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/SessionResponse']]]]],
         ],
+        'POST /api/v1/admin/auth/2fa/setup/confirm' => [
+            'summary' => 'Confirm two-factor setup and complete staff sign-in',
+            'requestBody' => ['required' => true, 'content' => ['application/json' => ['schema' => [
+                'type' => 'object', 'required' => ['user_id', 'setup_token', 'code'], 'properties' => [
+                    'user_id' => ['type' => 'integer'], 'setup_token' => ['type' => 'string', 'maxLength' => 128],
+                    'code' => ['type' => 'string', 'minLength' => 6, 'maxLength' => 6],
+                ],
+            ]]]],
+            'responses' => ['200' => ['description' => 'Session and one-time recovery codes', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/SessionResponse']]]]],
+        ],
         'GET /api/v1/admin/auth/me' => [
             'summary'   => 'The signed-in person, their effective permissions and session policy',
-            'responses' => ['200' => ['description' => 'Me', 'content' => ['application/json' => ['schema' => ['type' => 'object', 'required' => ['user'], 'properties' => ['user' => ['$ref' => '#/components/schemas/Me']]]]]]],
+            'responses' => [
+                '200' => [
+                    'description' => 'Me',
+                    'content' => ['application/json' => ['schema' => [
+                        'type' => 'object',
+                        'required' => ['user'],
+                        'properties' => [
+                            'user' => ['$ref' => '#/components/schemas/Me'],
+                            'location_capture' => ['oneOf' => [['$ref' => '#/components/schemas/SignInLocationCapture'], ['type' => 'null']]],
+                        ],
+                    ]]],
+                ],
+            ],
+        ],
+        'POST /api/v1/admin/security/managed-device-proofs/challenge' => [
+            'description' => 'Disabled experimental proof transport. Issuance is account scoped and bounded. It does not grant session trust.',
+            'requestBody' => ['required' => true, 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/ManagedDeviceProofRequest']]]],
+            'responses' => [
+                '200' => ['description' => 'A session-bound signed BHDP challenge', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/ManagedDeviceProofChallenge']]]],
+                '404' => ['description' => 'Disabled or no eligible association'],
+                '503' => ['description' => 'Proof service temporarily unavailable'],
+            ],
+        ],
+        'POST /api/v1/admin/security/managed-device-proofs/{challengeId}/verify' => [
+            'description' => 'Consume a one-use signature proof for this session. A valid signature does not grant trust or change login.',
+            'requestBody' => ['required' => true, 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/ManagedDeviceProofAnswer']]]],
+            'responses' => [
+                '200' => ['description' => 'Signature accepted; no session trust conferred', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/ManagedDeviceProofResult']]]],
+                '404' => ['description' => 'Disabled, invalid, expired, replayed or unavailable'],
+                '503' => ['description' => 'Proof service temporarily unavailable'],
+            ],
+        ],
+        'PUT /api/v1/admin/profile/devices/{deviceId}/association' => [
+            'description' => 'Record this account’s device association decision. A device identifier is not proof of physical hardware and never bypasses authentication.',
+            'requestBody' => ['required' => true, 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/DeviceAssociationDecision']]]],
+            'responses' => [
+                '200' => [
+                    'description' => 'Account-scoped association saved',
+                    'content' => ['application/json' => ['schema' => [
+                        'type' => 'object',
+                        'required' => ['message', 'device'],
+                        'properties' => [
+                            'message' => ['type' => 'string'],
+                            'device' => ['$ref' => '#/components/schemas/SignInDevice'],
+                        ],
+                    ]]],
+                ],
+                '404' => ['description' => 'Device not found for this account'],
+            ],
+        ],
+        'PUT /api/v1/admin/profile/sign-in-location/{eventId}' => [
+            'description' => 'Submit this session’s one-time sign-in location decision before its capture window expires. Coordinates are device-reported and not authentication proof.',
+            'requestBody' => ['required' => true, 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/SignInLocationDecision']]]],
+            'responses' => [
+                '200' => ['description' => 'Location decision recorded', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Message']]]],
+                '404' => ['description' => 'Location request unavailable or expired'],
+                '503' => ['description' => 'Location storage temporarily unavailable'],
+            ],
+        ],
+        'GET /api/v1/admin/security/sign-in-locations/{eventId}' => [
+            'description' => 'Current super administrators may view device-reported location for an unfamiliar sign-in until it expires. Reads are audited.',
+            'responses' => [
+                '200' => [
+                    'description' => 'Sign-in location details',
+                    'content' => ['application/json' => ['schema' => [
+                        'type' => 'object',
+                        'required' => ['data'],
+                        'properties' => ['data' => ['$ref' => '#/components/schemas/SignInLocationDetails']],
+                    ]]],
+                ],
+                '403' => ['$ref' => '#/components/responses/Forbidden'],
+                '404' => ['description' => 'Location unavailable or expired'],
+            ],
         ],
         'POST /api/v1/admin/auth/renew' => [
             'summary'     => 'Renew the session (sliding, inside the role limits)',
@@ -445,6 +527,25 @@ class GenerateOpenApi extends Command
     ];
 
     private const SCHEMAS = [
+        'ManagedDeviceProofRequest' => ['type' => 'object', 'required' => ['machine_id', 'browser'], 'properties' => [
+            'machine_id' => ['type' => 'string', 'format' => 'uuid'], 'browser' => ['type' => 'string', 'enum' => ['Chrome', 'Safari']],
+        ], 'additionalProperties' => false],
+        'ManagedDeviceProofChallenge' => ['type' => 'object', 'required' => ['challenge', 'serverSignature'], 'properties' => [
+            'serverSignature' => ['type' => 'string', 'description' => 'Ed25519 signature, unpadded base64url'],
+            'challenge' => ['type' => 'object', 'required' => ['v', 'purpose', 'issuerKeyId', 'id', 'nonce', 'audience', 'account', 'session', 'device', 'association', 'browser', 'issuedAt', 'expiresAt'], 'properties' => [
+                'v' => ['type' => 'integer', 'const' => 1], 'purpose' => ['type' => 'string'], 'issuerKeyId' => ['type' => 'string'],
+                'id' => ['type' => 'string', 'format' => 'uuid'], 'nonce' => ['type' => 'string'], 'audience' => ['type' => 'string'],
+                'account' => ['type' => 'string'], 'session' => ['type' => 'string'], 'device' => ['type' => 'string'],
+                'association' => ['type' => 'string'], 'browser' => ['type' => 'string', 'enum' => ['Chrome', 'Safari']],
+                'issuedAt' => ['type' => 'integer'], 'expiresAt' => ['type' => 'integer'],
+            ]],
+        ]],
+        'ManagedDeviceProofAnswer' => ['type' => 'object', 'required' => ['proof'], 'properties' => [
+            'proof' => ['type' => 'string', 'maxLength' => 144, 'pattern' => '^[A-Za-z0-9_-]+$'],
+        ], 'additionalProperties' => false],
+        'ManagedDeviceProofResult' => ['type' => 'object', 'required' => ['proof_valid', 'session_trusted'], 'properties' => [
+            'proof_valid' => ['type' => 'boolean', 'const' => true], 'session_trusted' => ['type' => 'boolean', 'const' => false],
+        ]],
         'Message' => ['type' => 'object', 'required' => ['message'], 'properties' => ['message' => ['type' => 'string']]],
         'Error'   => ['type' => 'object', 'required' => ['message'], 'properties' => [
             'message' => ['type' => 'string'],
@@ -480,6 +581,39 @@ class GenerateOpenApi extends Command
             'message' => ['type' => 'string'],
             'user'    => ['$ref' => '#/components/schemas/Me'],
             'token'   => ['type' => 'string', 'description' => 'Bearer token; store in the platform keychain'],
+            'location_capture' => ['oneOf' => [['$ref' => '#/components/schemas/SignInLocationCapture'], ['type' => 'null']]],
+            'recovery_codes' => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => 'Shown once after two-factor setup'],
+            'recovery_codes_left' => ['type' => ['integer', 'null']],
+        ]],
+        'SignInLocationCapture' => ['type' => 'object', 'required' => ['event_id', 'expires_in_seconds'], 'properties' => [
+            'event_id' => ['type' => 'string', 'format' => 'uuid'],
+            'expires_in_seconds' => ['type' => 'integer', 'minimum' => 0],
+        ]],
+        'DeviceAssociationDecision' => ['type' => 'object', 'required' => ['decision'], 'properties' => [
+            'decision' => ['type' => 'string', 'enum' => ['accept', 'decline']],
+            'name' => ['type' => ['string', 'null'], 'minLength' => 2, 'maxLength' => 60],
+        ]],
+        'SignInDevice' => ['type' => 'object', 'required' => ['id', 'kind', 'kind_label', 'facts', 'label', 'needs_name'], 'properties' => [
+            'id' => ['type' => 'integer'], 'name' => ['type' => ['string', 'null']], 'kind' => ['type' => 'string'],
+            'kind_label' => ['type' => 'string'], 'browser' => ['type' => ['string', 'null']], 'facts' => ['type' => 'string'],
+            'label' => ['type' => 'string'], 'needs_name' => ['type' => 'boolean'],
+            'association_status' => ['type' => 'string', 'enum' => ['legacy', 'pending', 'accepted', 'declined']],
+            'association_name' => ['type' => ['string', 'null']],
+        ], 'additionalProperties' => true],
+        'SignInLocationDecision' => ['type' => 'object', 'required' => ['status'], 'properties' => [
+            'status' => ['type' => 'string', 'enum' => ['granted', 'denied', 'unavailable']],
+            'latitude' => ['type' => 'number', 'minimum' => -90, 'maximum' => 90],
+            'longitude' => ['type' => 'number', 'minimum' => -180, 'maximum' => 180],
+            'accuracy_m' => ['type' => 'number', 'minimum' => 0, 'maximum' => 40000000],
+            'captured_at' => ['type' => 'string', 'format' => 'date-time'],
+        ], 'description' => 'Granted requires coordinates, accuracy and capture time. Denied or unavailable must omit them.'],
+        'SignInLocationDetails' => ['type' => 'object', 'required' => ['event_id', 'status', 'device', 'account_name', 'account_email', 'expires_at'], 'properties' => [
+            'event_id' => ['type' => 'string', 'format' => 'uuid'], 'status' => ['type' => 'string', 'enum' => ['pending', 'granted', 'denied', 'unavailable']],
+            'latitude' => ['type' => ['number', 'null']], 'longitude' => ['type' => ['number', 'null']], 'accuracy_m' => ['type' => ['number', 'null']],
+            'captured_at' => ['type' => ['string', 'null'], 'format' => 'date-time'], 'recorded_at' => ['type' => ['string', 'null'], 'format' => 'date-time'],
+            'source' => ['type' => 'string', 'description' => 'Device-reported, not independently verified'], 'device' => ['type' => 'string'],
+            'account_name' => ['type' => 'string', 'description' => 'Current account name'], 'account_email' => ['type' => ['string', 'null'], 'description' => 'Current account email'],
+            'expires_at' => ['type' => 'string', 'format' => 'date-time'],
         ]],
         'SessionPolicy' => ['type' => 'object', 'required' => ['idle_minutes', 'absolute_minutes', 'on_idle'], 'properties' => [
             'idle_minutes'     => ['type' => 'integer'],
@@ -501,7 +635,7 @@ class GenerateOpenApi extends Command
             'two_factor_required'  => ['type' => 'boolean'],
             'two_factor_enabled'   => ['type' => 'boolean'],
             'recovery_codes_left'  => ['type' => ['integer', 'null']],
-            'current_device'       => ['type' => ['object', 'null'], 'additionalProperties' => true],
+            'current_device'       => ['oneOf' => [['$ref' => '#/components/schemas/SignInDevice'], ['type' => 'null']]],
             'discount_cap_percent' => ['type' => ['number', 'null']],
             'promotion_cap_percent'=> ['type' => ['number', 'null']],
         ], 'additionalProperties' => true],

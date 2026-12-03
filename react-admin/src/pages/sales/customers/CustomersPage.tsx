@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { clsx } from "clsx";
 import { customersApi } from "@/api/customers";
-import { get } from "@/api/client";
+import { get, publicRequest } from "@/api/client";
 import type {
     Customer,
     CustomerFormData,
@@ -26,6 +26,8 @@ const STATUS_BADGE: Record<string, string> = {
     inactive: "badge-neutral",
     suspended: "badge-danger",
 };
+
+type PublicOption = { code: string; name: string; flag?: string | null; is_default?: boolean; is_base?: boolean };
 
 function StatusBadge({ status }: { status: string }) {
     return (
@@ -90,23 +92,23 @@ function CustomerFormModal({
     // managers — do not hold.
     const { data: langsData } = useQuery({
         queryKey: ["public-languages"],
-        queryFn: () => get<{ data: any[] }>("/v1/settings/languages"),
+        queryFn: () => get<{ data: PublicOption[] }>("/v1/settings/languages", publicRequest()),
         staleTime: 5 * 60 * 1000,
     });
     const { data: cxData } = useQuery({
         queryKey: ["public-currencies"],
-        queryFn: () => get<{ data: any[] }>("/v1/settings/currencies"),
+        queryFn: () => get<{ data: PublicOption[] }>("/v1/settings/currencies", publicRequest()),
         staleTime: 5 * 60 * 1000,
     });
     const languages = langsData?.data ?? [];
     const currencies = cxData?.data ?? [];
 
     const defaultLang =
-        languages.find((l: any) => l.is_default)?.code ??
+        languages.find((l) => l.is_default)?.code ??
         languages[0]?.code ??
         "en";
     const defaultCurrency =
-        currencies.find((c: any) => c.is_base || c.is_default)?.code ??
+        currencies.find((c) => c.is_base || c.is_default)?.code ??
         currencies[0]?.code ??
         "KES";
 
@@ -254,7 +256,7 @@ function CustomerFormModal({
                             {languages.length === 0 ? (
                                 <option value="en">English</option>
                             ) : (
-                                (languages as any[]).map((l) => (
+                                languages.map((l) => (
                                     <option key={l.code} value={l.code}>
                                         {l.flag ? `${l.flag} ` : ""}
                                         {l.name}
@@ -277,7 +279,7 @@ function CustomerFormModal({
                                     KES - Kenyan Shilling
                                 </option>
                             ) : (
-                                (currencies as any[]).map((c) => (
+                                currencies.map((c) => (
                                     <option key={c.code} value={c.code}>
                                         {c.code} - {c.name}
                                         {c.is_base ? " (default)" : ""}

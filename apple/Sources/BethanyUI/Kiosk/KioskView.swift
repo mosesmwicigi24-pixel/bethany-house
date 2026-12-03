@@ -60,9 +60,10 @@ public struct KioskView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.guidedAccessStatusDidChangeNotification)) { _ in guided = UIAccessibility.isGuidedAccessEnabled }
         .alert("Leave kiosk mode?", isPresented: $leaving) {
             Button("Yes, leave", role: .destructive) {
+                guard let context = env.kioskAPI.captureContext() else { return }
                 Task {
                     if UIAccessibility.isGuidedAccessEnabled { UIAccessibility.requestGuidedAccessSession(enabled: false) { _ in } }
-                    await env.kioskAPI.leave()
+                    await env.kioskAPI.leave(context: context)
                 }
             }
             Button("No", role: .cancel) {}
@@ -172,7 +173,11 @@ public struct KioskView: View {
         return Button {
             switch k {
             case "⌫": if !pin.isEmpty { pin.removeLast() }
-            case "OK": Task { await submit(p) }
+            case "OK":
+                guard pin.count >= 4, !busy, let context = env.kioskAPI.captureContext() else { return }
+                let enteredPIN = pin
+                busy = true
+                Task { await submit(p, pin: enteredPIN, context: context) }
             default: if pin.count < 6 { pin.append(k) }
             }
         } label: {
@@ -221,19 +226,20 @@ public struct KioskView: View {
         catch { loadError = error.localizedDescription }
     }
 
-    private func submit(_ p: KioskPerson) async {
-        guard pin.count >= 4, !busy else { return }
-        busy = true
+    private func submit(_ p: KioskPerson, pin enteredPIN: String, context: SessionContext) async {
         defer { busy = false }
         do {
             let photo = await camera.capture()
-            let msg = try await env.kioskAPI.punch(userId: p.id, pin: pin, clockIn: !p.isIn, photoDataURL: photo)
+            let msg = try await env.kioskAPI.punch(userId: p.id, pin: enteredPIN, clockIn: !p.isIn, photoDataURL: photo, context: context)
+            guard await env.kioskAPI.isRequestContextCurrent(context) else { return }
             show(true, msg)
             picked = nil; pin = ""
             await refresh()
         } catch let e as APIError {
+            guard await env.kioskAPI.isRequestContextCurrent(context) else { return }
             show(false, e.message); pin = ""
         } catch {
+            guard await env.kioskAPI.isRequestContextCurrent(context) else { return }
             show(false, error.localizedDescription); pin = ""
         }
     }
