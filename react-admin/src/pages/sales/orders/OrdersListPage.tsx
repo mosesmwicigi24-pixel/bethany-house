@@ -10,6 +10,7 @@ import type { ApiError } from "@/types";
 import { groupRowsByDate } from "@/lib/dateGrouping";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { SearchAllSalesLink } from "@/components/orders/SearchAllSalesLink";
 import {
     STATUS_CONFIG,
     OrderTable,
@@ -289,7 +290,7 @@ function FiltersBar({ filters, onChange, onClear, hideChannel }: FiltersBarProps
                 </button>
             )}
           </div>
-          <p className="text-xs text-surface-500">Search by number, name, email, phone or payment reference. Results respect your access, the selected channel and order dates.</p>
+          <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-surface-500">Search by number, name, email, phone or payment reference. Results respect your access, the selected channel and order dates.</p><SearchAllSalesLink search={filters.search} /></div>
         </div>
     );
 }

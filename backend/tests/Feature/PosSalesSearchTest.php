@@ -59,14 +59,19 @@ class PosSalesSearchTest extends TestCase
 
         // The older matching order is outside page one of the unfiltered list.
         $older = $this->sale($outlet, $cashier, 'RCP-SEARCH-OLDER', $today->copy()->addHours(8));
+        $older->update(['customer_phone' => '+254 727 891 989']);
         $newer = $this->sale($outlet, $cashier, 'RCP-SEARCH-NEWER', $today->copy()->addHours(9));
-        $this->sale($outlet, $otherCashier, 'RCP-SEARCH-OTHER', $today->copy()->addHours(10));
-        $this->sale($elsewhere, $cashier, 'RCP-SEARCH-OUTLET', $today->copy()->addHours(10));
+        $otherCashierSale = $this->sale($outlet, $otherCashier, 'RCP-SEARCH-OTHER', $today->copy()->addHours(10));
+        $otherCashierSale->update(['customer_phone' => '0727 891 989']);
+        $otherOutletSale = $this->sale($elsewhere, $cashier, 'RCP-SEARCH-OUTLET', $today->copy()->addHours(10));
+        $otherOutletSale->update(['customer_phone' => '0727-891-989']);
         $yesterday = $this->sale($outlet, $cashier, 'RCP-SEARCH-PAST', $today->copy()->subDay()->addHours(9));
 
         $base = ['outlet_id' => $outlet->id, 'my_orders_only' => 1, 'date' => $today->toDateString(), 'per_page' => 1];
         $this->search($base)->assertOk()->assertJsonPath('data.0.id', $newer->id);
         $this->search($base + ['search' => 'RCP-SEARCH-OLDER'])->assertOk()
+            ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', $older->id);
+        $this->search($base + ['search' => '891 989'])->assertOk()
             ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', $older->id);
 
         $page1 = $this->search($base + ['search' => 'RCP-SEARCH', 'page' => 1])->assertOk();
@@ -92,6 +97,7 @@ class PosSalesSearchTest extends TestCase
 
         $this->search($base + ['search' => 'hidden-pos@example.test'])->assertOk()->assertJsonPath('meta.total', 0);
         $this->search($base + ['search' => '0712345678'])->assertOk()->assertJsonPath('meta.total', 0);
+        $this->search($base + ['search' => '345678'])->assertOk()->assertJsonPath('meta.total', 0);
         $this->search($base + ['search' => 'RCP-MASK-EXAMPLE'])->assertOk()->assertJsonPath('meta.total', 1);
     }
 }

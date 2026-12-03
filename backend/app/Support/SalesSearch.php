@@ -45,6 +45,13 @@ final class SalesSearch
     public static function contactsAllowed(?User $user, string $permission, string $term): bool
     {
         $real = preg_replace('/[\s%_*?]+/u', '', $term) ?? '';
+        // Punctuation in a phone-shaped query is formatting, not search
+        // content: "89-" must not qualify as three characters and probe a
+        // phone by its first two digits through the raw ILIKE branch.
+        if (preg_match('/^[+\d\s().-]+$/u', $term)
+            && strlen(preg_replace('/\D/', '', $term) ?? '') < CustomerSearch::MIN) {
+            return false;
+        }
         return mb_strlen($real) >= CustomerSearch::MIN
             && (CustomerContacts::policyFor($user, $permission)['contacts'] ?? null) === CustomerContacts::FULL;
     }
@@ -52,6 +59,20 @@ final class SalesSearch
     public static function contactsVisible(?User $user, string $permission): bool
     {
         return (CustomerContacts::policyFor($user, $permission)['contacts'] ?? null) === CustomerContacts::FULL;
+    }
+
+    /**
+     * Match a phone fragment across formatting characters in stored numbers.
+     * Call only within a branch already authorized to search full contacts.
+     * The identifier is restricted and the digit pattern is always bound.
+     */
+    public static function orWherePhoneFragment($query, string $column, string $term): void
+    {
+        if (!preg_match('/^[a-z_]+\.[a-z_]+$/', $column)) throw new \InvalidArgumentException('Expected a qualified phone column.');
+        if (!preg_match('/^[+\d\s().-]+$/u', $term)) return;
+        $digits = preg_replace('/\D/', '', $term) ?? '';
+        if (strlen($digits) < CustomerSearch::MIN) return;
+        $query->orWhereRaw("regexp_replace(COALESCE({$column}, ''), '[^0-9]', '', 'g') LIKE ?", ['%' . $digits . '%']);
     }
 
     public static function orders(Builder $query, string $term, ?User $user, bool $allowContacts = true): Builder
@@ -72,11 +93,13 @@ final class SalesSearch
             if ($contacts) {
                 $q->orWhere('orders.customer_email', 'ILIKE', $like)
                     ->orWhere('orders.customer_phone', 'ILIKE', $like);
+                self::orWherePhoneFragment($q, 'orders.customer_phone', $term);
                 if ($phone !== null) $q->orWhereRaw('normalize_phone(orders.customer_phone) = normalize_phone(?)', [$phone]);
                 if ($user?->can('customers.view') && self::contactsAllowed($user, 'customers.view', $term)) {
-                    $q->orWhereHas('customer', function (Builder $c) use ($user, $like, $phone) {
-                        $c->visibleTo($user)->where(function (Builder $w) use ($like, $phone) {
+                    $q->orWhereHas('customer', function (Builder $c) use ($user, $like, $phone, $term) {
+                        $c->visibleTo($user)->where(function (Builder $w) use ($like, $phone, $term) {
                             $w->where('customers.email', 'ILIKE', $like)->orWhere('customers.phone', 'ILIKE', $like);
+                            self::orWherePhoneFragment($w, 'customers.phone', $term);
                             if ($phone !== null) $w->orWhereRaw('normalize_phone(customers.phone) = normalize_phone(?)', [$phone]);
                         });
                     });

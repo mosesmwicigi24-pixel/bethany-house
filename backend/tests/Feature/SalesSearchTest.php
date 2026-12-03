@@ -57,9 +57,89 @@ class SalesSearchTest extends TestCase
         $this->viewer('custom_masked', ['orders.view', 'quotations.view']);
         Order::factory()->create(['order_number' => 'ORD-PRIVACY', 'customer_email' => 'hidden@example.test', 'customer_phone' => '0712345678']);
         Quotation::create(['quote_number' => 'QUO-PRIVACY', 'customer_email' => 'hidden@example.test', 'customer_phone' => '0712345678']);
-        foreach (['hidden@example.test', '0712345678'] as $term) {
+        foreach (['hidden@example.test', '0712345678', '345678', '345 678'] as $term) {
             $this->getJson('/api/v1/admin/orders?search=' . urlencode($term))->assertOk()->assertJsonCount(0, 'data');
             $this->getJson('/api/v1/admin/quotations?search=' . urlencode($term))->assertOk()->assertJsonCount(0, 'data');
+        }
+    }
+
+    public function test_partial_phone_finds_formatted_contacts_across_orders_invoices_and_quotations(): void
+    {
+        $this->viewer('super_admin', ['orders.view', 'quotations.view']);
+        $order = Order::factory()->create([
+            'order_number' => 'ORD-PHONE-PARTIAL', 'customer_phone' => '+254 727 891 989',
+        ]);
+        DB::table('sales_documents')->insert([
+            'type' => 'invoice', 'number' => 'INV-PHONE-PARTIAL', 'documentable_type' => Order::class,
+            'documentable_id' => $order->id, 'issued_at' => now(), 'status' => 'issued', 'currency_code' => 'KES',
+        ]);
+        $linked = Quotation::create(['quote_number' => 'QUO-PHONE-LINKED', 'converted_order_id' => $order->id]);
+        $standalone = Quotation::create(['quote_number' => 'QUO-PHONE-DIRECT', 'customer_phone' => '0727-891-989']);
+        Order::factory()->create(['order_number' => 'ORD-PHONE-OTHER', 'customer_phone' => '+254 700 111 222']);
+        Quotation::create(['quote_number' => 'QUO-PHONE-OTHER', 'customer_phone' => '0700 111 222']);
+
+        foreach (['891989', '891 989', '891-989'] as $term) {
+            $query = http_build_query(['search' => $term]);
+            $this->getJson('/api/v1/admin/orders?' . $query)->assertOk()
+                ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $order->id);
+            $this->getJson('/api/v1/admin/invoices?' . $query)->assertOk()
+                ->assertJsonCount(1, 'data')->assertJsonPath('data.0.order.id', $order->id);
+            $ids = collect($this->getJson('/api/v1/admin/quotations?' . $query)->assertOk()->json('data'))->pluck('id')->sort()->values()->all();
+            $expected = collect([$linked->id, $standalone->id])->sort()->values()->all();
+            $this->assertSame($expected, $ids, "Quotation matches for {$term}");
+        }
+        foreach (['891988', '89'] as $term) {
+            $query = http_build_query(['search' => $term]);
+            foreach (['orders', 'invoices', 'quotations'] as $path) {
+                $this->getJson('/api/v1/admin/' . $path . '?' . $query)->assertOk()->assertJsonCount(0, 'data');
+            }
+        }
+    }
+
+    public function test_partial_phone_matching_respects_order_owner_scope(): void
+    {
+        // pos_clerk can see contacts but remains restricted to its own orders.
+        $viewer = $this->viewer('pos_clerk', ['orders.view'], 'own');
+        $mine = Order::factory()->create(['created_by' => $viewer->id, 'customer_phone' => '+254 727 891 989']);
+        Order::factory()->create(['created_by' => User::factory()->create()->id, 'customer_phone' => '0727 891 989']);
+
+        $this->getJson('/api/v1/admin/orders?search=891989')->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $mine->id);
+    }
+
+    public function test_short_formatted_digit_queries_do_not_search_phone_fields(): void
+    {
+        $this->viewer('super_admin', ['orders.view', 'quotations.view']);
+        $order = Order::factory()->create(['order_number' => 'ORD-SHORT-PHONE', 'customer_phone' => '0727-89-1989']);
+        DB::table('sales_documents')->insert([
+            'type' => 'invoice', 'number' => 'INV-SHORT-PHONE', 'documentable_type' => Order::class,
+            'documentable_id' => $order->id, 'issued_at' => now(), 'status' => 'issued', 'currency_code' => 'KES',
+        ]);
+        Quotation::create(['quote_number' => 'QUO-SHORT-PHONE', 'customer_phone' => '0727-89-1989']);
+
+        foreach (['89', '89-'] as $term) {
+            foreach (['orders', 'invoices', 'quotations'] as $path) {
+                $this->getJson('/api/v1/admin/' . $path . '?' . http_build_query(['search' => $term]))
+                    ->assertOk()->assertJsonCount(0, 'data');
+            }
+        }
+    }
+
+    public function test_partial_phone_search_keeps_each_sales_channel_filter(): void
+    {
+        $this->viewer('super_admin', ['orders.view']);
+        foreach (['till', 'web', 'chat', 'quoted'] as $bucket) {
+            $order = Order::factory()->create(['customer_phone' => '+254 727 891 989']);
+            // Set the persisted bucket directly so the fixture describes the
+            // existing list page independent of order-creation observers.
+            DB::table('orders')->where('id', $order->id)->update(['sales_bucket' => $bucket]);
+            $expected[$bucket] = $order->id;
+        }
+
+        foreach ($expected as $bucket => $id) {
+            $query = http_build_query(['search' => '891989', 'sales_channel' => $bucket]);
+            $this->getJson('/api/v1/admin/orders?' . $query)->assertOk()
+                ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $id);
         }
     }
 

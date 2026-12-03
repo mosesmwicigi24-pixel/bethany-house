@@ -135,7 +135,7 @@ class ShipmentController extends Controller
                     $like = \App\Support\CustomerSearch::contains($term);
                     $phone = $contacts ? \App\Support\CustomerSearch::wholePhone($term) : null;
                     $orders = $maySeeOrders ? \App\Support\SalesSearch::orders(Order::query()->select('orders.id'), $term, $user, $visible) : null;
-                    $query->where(function ($q) use ($like, $contacts, $visible, $phone, $orders) {
+                    $query->where(function ($q) use ($like, $contacts, $visible, $phone, $orders, $term) {
                         \App\Support\SalesSearch::matchText($q, 's.shipment_number', $like, $visible);
                         \App\Support\SalesSearch::matchText($q, 's.tracking_number', $like, $visible, true);
                         \App\Support\SalesSearch::matchText($q, 'o.order_number', $like, $visible, true);
@@ -144,6 +144,7 @@ class ShipmentController extends Controller
                         \App\Support\SalesSearch::matchFullName($q, 'o', $like, $visible);
                         if ($contacts) {
                             $q->orWhere('o.customer_email', 'ILIKE', $like)->orWhere('o.customer_phone', 'ILIKE', $like);
+                            \App\Support\SalesSearch::orWherePhoneFragment($q, 'o.customer_phone', $term);
                             if ($phone !== null) $q->orWhereRaw('normalize_phone(o.customer_phone) = normalize_phone(?)', [$phone]);
                         }
                         if ($orders !== null) $q->orWhereIn('s.order_id', $orders);

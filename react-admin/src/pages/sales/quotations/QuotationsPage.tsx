@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "@/api/client";
 import {
@@ -62,8 +63,9 @@ export default function QuotationsPage() {
     const toast = useToastStore();
     const qc = useQueryClient();
 
+    const location = useLocation();
     const [page, setPage] = useState(1);
-    const [search, setSearch] = useState("");
+    const [search, setSearch] = useState(() => typeof location.state?.salesSearch === "string" ? location.state.salesSearch : "");
     const [statusFilter, setStatusFilter] = useState("");
     const [startDate, setStartDate] = useState("");
     const [endDate, setEndDate] = useState("");

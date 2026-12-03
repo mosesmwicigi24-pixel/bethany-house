@@ -49,6 +49,7 @@ class QuotationController extends Controller
                 \App\Support\SalesSearch::matchFullName($q, 'quotations', $like, $visible);
                 if ($contacts) {
                     $q->orWhere('quotations.customer_email', 'ILIKE', $like)->orWhere('quotations.customer_phone', 'ILIKE', $like);
+                    \App\Support\SalesSearch::orWherePhoneFragment($q, 'quotations.customer_phone', $s);
                     if ($phone !== null) $q->orWhereRaw('normalize_phone(quotations.customer_phone) = normalize_phone(?)', [$phone]);
                 }
                 if ($request->user()?->can('orders.view')) {

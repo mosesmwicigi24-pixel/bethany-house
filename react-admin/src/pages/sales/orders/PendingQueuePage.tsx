@@ -25,6 +25,7 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { Spinner } from "@/components/ui/Spinner";
 import type { ApiError } from "@/types";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { SearchAllSalesLink } from "@/components/orders/SearchAllSalesLink";
 
 const kesFmt = (n: number) =>
     `KES ${Number(n).toLocaleString("en-KE", { maximumFractionDigits: 0 })}`;
@@ -136,6 +137,7 @@ export default function PendingQueuePage() {
                     </label>
                     {hasFilters && <button type="button" className="btn-secondary" onClick={() => { setSearch(""); setStartDate(""); setEndDate(""); }}>Clear filters</button>}
                 </div>
+                <div className="mt-3"><SearchAllSalesLink search={search} /></div>
                 {invalidRange ? <p className="mt-2 text-xs text-danger" role="alert">The end date must be on or after the start date.</p>
                     : data?.matches && !isFetching && !searchPending && <p className="mt-2 text-xs text-surface-500" aria-live="polite">
                         {hasFilters ? `${data.matches.total_count} matching orders` : `${data.matches.total_count} orders in queue`}
