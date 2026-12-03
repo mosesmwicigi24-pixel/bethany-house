@@ -1,3 +1,4 @@
+import { usePermissions } from "@/hooks/usePermissions";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -46,6 +47,8 @@ const TIMEZONES = [
 ];
 
 export default function BusinessSettingsPage() {
+    const { can } = usePermissions();
+    const canEditSettings = can("settings.edit");
     const qc = useQueryClient();
     const toast = useToastStore();
     const [logoFile, setLogoFile] = useState<File | null>(null);
@@ -207,6 +210,7 @@ export default function BusinessSettingsPage() {
                             </svg>
                         )}
                     </div>
+                    {canEditSettings && (
                     <div>
                         <label className="btn-secondary btn-sm cursor-pointer">
                             {logoMutation.isPending ? (
@@ -225,6 +229,7 @@ export default function BusinessSettingsPage() {
                             PNG, JPG up to 2MB. Recommended: 200×200px
                         </p>
                     </div>
+                    )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -416,6 +421,7 @@ export default function BusinessSettingsPage() {
             </Section>
 
             {/* ── Save ──────────────────────────────────────────────────────────── */}
+            {canEditSettings && (
             <div className="flex justify-end">
                 <button
                     type="submit"
@@ -431,6 +437,7 @@ export default function BusinessSettingsPage() {
                     Save Settings
                 </button>
             </div>
+            )}
         </form>
     );
 }

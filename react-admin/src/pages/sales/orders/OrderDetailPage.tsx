@@ -3892,7 +3892,7 @@ export default function OrderDetailPage() {
 
     const refresh = () => qc.invalidateQueries({ queryKey: ["order", id] });
 
-    const { can: canDo, isSuperAdmin } = usePermissions();
+    const { can: canDo, canAny: canDoAny, isSuperAdmin } = usePermissions();
     // The owner corrects a recorded payment's details (2026-10-16).
     const [correctingPayment, setCorrectingPayment] = useState<any | null>(null);
     const [reversingPayment,  setReversingPayment]  = useState<any | null>(null);
@@ -4128,10 +4128,15 @@ export default function OrderDetailPage() {
     const callsUrl  = neemaCallsUrl(order.customer_phone);
 
     const nextStatuses   = STATUS_FLOW[order.status]?.next ?? [];
-    const canUpdateStatus = nextStatuses.length > 0;
-    const canRefund = ["completed"].includes(order.status);
+    // Each action below also needs the permission its API route demands
+    // (routes/api.php, orders group): a button the server would refuse is not shown.
+    const canEditOrder      = canDo("orders.edit");
+    const canSetDeposit     = canDo("orders.set_deposit");
+    const canSetShippingFee = canDo("orders.set_shipping_fee");
+    const canUpdateStatus = nextStatuses.length > 0 && canEditOrder;
+    const canRefund = ["completed"].includes(order.status) && canDo("orders.refund");
     // Void is admin-only: allowed before shipping/delivery, not after payment
-    const canVoid = ["pending", "processing", "confirmed"].includes(order.status);
+    const canVoid = ["pending", "processing", "confirmed"].includes(order.status) && canDo("orders.cancel");
     const cc = order.currency_code ?? "KES";
 
     // Capture-once, then locked: a walk-in / guest order can have its
@@ -4140,18 +4145,18 @@ export default function OrderDetailPage() {
     // captured they're frozen. Mirrors the server-authoritative rule in
     // OrderController::attachCustomer.
     const customerCaptured = !!(order.customer_name?.trim() || order.user_id || order.customer_phone?.trim());
-    const canAttachCustomer = !customerCaptured;
+    const canAttachCustomer = !customerCaptured && canDoAny("orders.edit", "orders.create");
 
     // Country/currency can only be changed while no payment has been started
     const canChangeCurrency = order.payment_status === "pending" &&
-        !["cancelled", "voided", "refunded"].includes(order.status);
+        !["cancelled", "voided", "refunded"].includes(order.status) && canEditOrder;
 
     // Payment summary
     const totalPaid = order.payments
         ?.filter((p: any) => p.status === "paid")
         .reduce((s: number, p: any) => s + countedNet(p), 0) ?? 0;
     const outstanding = Math.max(0, order.total_amount - totalPaid);
-    const canAddPayment = outstanding > 0 && !["cancelled", "voided", "refunded"].includes(order.status);
+    const canAddPayment = outstanding > 0 && !["cancelled", "voided", "refunded"].includes(order.status) && canDo("payments.record");
 
     // Owner, 2026-10-26: a dead order takes no payment — no link, nothing
     // recorded. The API refuses as well (Order::isPayable); this says why
@@ -4371,7 +4376,7 @@ export default function OrderDetailPage() {
                             { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>, label: pdfLoading ? "Generating…" : "Download Order PDF", onClick: () => downloadPdf("orders", order.id), disabled: pdfLoading },
                             { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" /></svg>, label: pdfLoading ? "Generating…" : "Download Invoice PDF", onClick: () => downloadPdf("orders", order.id, "invoice"), disabled: pdfLoading },
                             { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25zM6.75 12h.008v.008H6.75V12zm0 3h.008v.008H6.75V15zm0 3h.008v.008H6.75V18z"/></svg>, label: showAuditLog ? "Hide Audit Log" : "Audit Log", onClick: () => setShowAuditLog(v => !v) },
-                            order.order_type !== "pos" && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75" /></svg>, label: "Resend Confirmation", onClick: () => resendMutation.mutate(), disabled: resendMutation.isPending },
+                            order.order_type !== "pos" && canEditOrder && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75" /></svg>, label: "Resend Confirmation", onClick: () => resendMutation.mutate(), disabled: resendMutation.isPending },
                             canRefund && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3"/></svg>, label: "Refund", onClick: () => setShowRefundModal(true) },
                             canVoid && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>, label: "Void Order", onClick: () => setShowVoidModal(true), danger: true },
                         ].filter(Boolean) as MoreActionItem[]} />
@@ -4966,7 +4971,7 @@ export default function OrderDetailPage() {
                                             {/* Shipping can be attached even after the receipt is paid —
                                                 made-to-order freight is only known after production. It
                                                 re-opens a balance without touching the goods or payments. */}
-                                            {!["cancelled", "voided", "refunded"].includes(order.status) && (
+                                            {canSetShippingFee && !["cancelled", "voided", "refunded"].includes(order.status) && (
                                                 <button onClick={() => setShowShippingModal(true)} className="text-brand-500 hover:underline text-2xs">{order.shipping_amount > 0 ? "edit" : "+ add"}</button>
                                             )}
                                         </span>
@@ -5008,7 +5013,7 @@ export default function OrderDetailPage() {
                                     {outstanding > 0 && <div className="flex justify-between text-danger font-bold text-sm pt-1 border-t border-danger/20"><span>Balance Due</span><span className="tabular-nums">{fmt(outstanding, cc)}</span></div>}
                                     {order.deposit_amount && (
                                         <div className="flex justify-between text-surface-400 text-2xs pt-1">
-                                            <span className="flex items-center gap-1.5">Min. Deposit {order.payment_status !== "paid" && <button onClick={() => setShowDepositModal(true)} className="text-brand-500 hover:underline">edit</button>}</span>
+                                            <span className="flex items-center gap-1.5">Min. Deposit {canSetDeposit && order.payment_status !== "paid" && <button onClick={() => setShowDepositModal(true)} className="text-brand-500 hover:underline">edit</button>}</span>
                                             <span className="tabular-nums">{fmt(order.deposit_amount, cc)}</span>
                                         </div>
                                     )}
@@ -5233,7 +5238,7 @@ export default function OrderDetailPage() {
                                     }}
                                 />
                             )}
-                            {outstanding > 0 && !order.deposit_amount && order.payment_status === "pending" && (
+                            {canSetDeposit && outstanding > 0 && !order.deposit_amount && order.payment_status === "pending" && (
                                 <div className="mt-3 flex justify-end">
                                     <button onClick={() => setShowDepositModal(true)}
                                         className="text-2xs border border-brand-200 text-brand-600 bg-brand-50 hover:bg-brand-100 rounded-lg px-3 py-1.5 font-medium transition-colors">
@@ -5329,6 +5334,7 @@ export default function OrderDetailPage() {
                                     </div>
                                 )}
                                 {!order.notes && !order.customer_notes && <p className="text-xs text-surface-500 italic">No notes on this order.</p>}
+                                {canEditOrder && (
                                 <div className="space-y-2 pt-1 border-t border-line">
                                     <textarea value={noteText} onChange={e => setNoteText(e.target.value)}
                                         placeholder="Add a note…" rows={2} className="input resize-none text-xs w-full" />
@@ -5342,6 +5348,7 @@ export default function OrderDetailPage() {
                                         </button>
                                     </div>
                                 </div>
+                                )}
                             </div>
                         </div>
                     </div>
@@ -5428,16 +5435,18 @@ export default function OrderDetailPage() {
                                 {paymentsClosedReason && (
                                     <p className="text-2xs text-surface-500 text-center">{paymentsClosedReason}</p>
                                 )}
-                                {outstanding > 0 && !order.deposit_amount && order.payment_status === "pending" && (
+                                {canSetDeposit && outstanding > 0 && !order.deposit_amount && order.payment_status === "pending" && (
                                     <button onClick={() => setShowDepositModal(true)}
                                         className="w-full text-xs py-2 rounded-lg border border-brand-200 text-brand-600 bg-brand-50 hover:bg-brand-100 font-medium transition-colors">
                                         Set Deposit Terms
                                     </button>
                                 )}
-                                <button onClick={() => setShowShippingModal(true)}
-                                    className="w-full text-xs py-2 rounded-lg border border-surface-200 text-surface-600 hover:bg-surface-100 font-medium transition-colors">
-                                    {order.shipping_amount > 0 ? `Shipping: ${order.shipping_method ?? ""} ${fmt(order.shipping_amount, cc)} · Edit` : "Add Shipping"}
-                                </button>
+                                {canSetShippingFee && (
+                                    <button onClick={() => setShowShippingModal(true)}
+                                        className="w-full text-xs py-2 rounded-lg border border-surface-200 text-surface-600 hover:bg-surface-100 font-medium transition-colors">
+                                        {order.shipping_amount > 0 ? `Shipping: ${order.shipping_method ?? ""} ${fmt(order.shipping_amount, cc)} · Edit` : "Add Shipping"}
+                                    </button>
+                                )}
                             </div>
                         </div>
 

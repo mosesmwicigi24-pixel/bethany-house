@@ -12,6 +12,7 @@
  *  - @tanstack/react-query for data fetching & mutations
  */
 
+import { usePermissions } from "@/hooks/usePermissions";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -316,6 +317,8 @@ function MethodModal({
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function ShippingSettingsPage() {
+    const { canAny } = usePermissions();
+    const canManage = canAny("settings.edit", "setup.technical");
     const qc    = useQueryClient();
     const toast = useToastStore();
 
@@ -461,12 +464,14 @@ export default function ShippingSettingsPage() {
                         Define shipping zones by country and configure delivery methods with pricing for each zone. Methods appear in POS checkout and the customer storefront.
                     </p>
                 </div>
+                {canManage && (
                 <button onClick={openCreateZone} className="btn-primary shrink-0 gap-2 self-start sm:self-auto">
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                         <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
                     </svg>
                     Add Zone
                 </button>
+                )}
             </div>
 
             {/* ── Two-panel layout ── */}
@@ -486,7 +491,9 @@ export default function ShippingSettingsPage() {
                                 description="Add your first shipping zone to start configuring delivery options."
                                 icon={<GlobeIcon />}
                                 action={
-                                    <button onClick={openCreateZone} className="btn-primary btn-sm">Add Zone</button>
+                                    canManage
+                                        ? <button onClick={openCreateZone} className="btn-primary btn-sm">Add Zone</button>
+                                        : undefined
                                 }
                             />
                         ) : (
@@ -556,6 +563,7 @@ export default function ShippingSettingsPage() {
                                             )}
 
                                             {/* Zone actions */}
+                                            {canManage && (
                                             <div className="border-t border-line px-3 py-2 flex items-center gap-1">
                                                 <button
                                                     onClick={() => openEditZone(zone)}
@@ -570,6 +578,7 @@ export default function ShippingSettingsPage() {
                                                     <TrashIcon /> Delete
                                                 </button>
                                             </div>
+                                            )}
                                         </div>
                                     );
                                 })}
@@ -588,7 +597,7 @@ export default function ShippingSettingsPage() {
                                 : "All configured delivery methods across all zones."
                         }
                         actions={
-                            selectedZoneId != null && (
+                            canManage && selectedZoneId != null && (
                                 <button onClick={openCreateMethod} className="btn-primary btn-sm gap-1.5">
                                     <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                                         <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
@@ -610,7 +619,7 @@ export default function ShippingSettingsPage() {
                                 }
                                 icon={<TruckIcon />}
                                 action={
-                                    selectedZoneId != null
+                                    canManage && selectedZoneId != null
                                         ? <button onClick={openCreateMethod} className="btn-primary btn-sm">Add Method</button>
                                         : undefined
                                 }
@@ -673,6 +682,7 @@ export default function ShippingSettingsPage() {
                                                 </div>
 
                                                 {/* Actions */}
+                                                {canManage && (
                                                 <div className="flex items-center gap-1 shrink-0">
                                                     <button
                                                         onClick={() => toggleMethodMutation.mutate(method)}
@@ -696,6 +706,7 @@ export default function ShippingSettingsPage() {
                                                         <TrashIcon />
                                                     </button>
                                                 </div>
+                                                )}
                                             </div>
                                         </div>
                                     );
