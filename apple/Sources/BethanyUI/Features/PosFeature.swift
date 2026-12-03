@@ -202,6 +202,8 @@ struct PosProduct: Identifiable, Hashable, Sendable {
     let sku: String
     let isProducible: Bool
     let measurements: [MeasurementField]
+    let measurementProfiles: [String: [MeasurementField]]
+    let measurementProfileVersions: [String: String]
     let categoryId: Int?
     let categoryName: String?
     let imageURL: String?
@@ -212,6 +214,13 @@ struct PosProduct: Identifiable, Hashable, Sendable {
         sku = json["sku"]?.string ?? ""
         isProducible = json["is_producible"]?.bool ?? false
         measurements = (json["measurements"]?.array ?? []).compactMap(MeasurementField.init(json:))
+        var profiles: [String: [MeasurementField]] = [:]
+        var versions: [String: String] = [:]
+        for key in ["men", "ladies"] {
+            if let rows = json["measurement_profiles"]?[key]?.array { profiles[key] = rows.compactMap(MeasurementField.init(json:)) }
+            if let version = json["measurement_profile_versions"]?[key]?.string { versions[key] = version }
+        }
+        measurementProfiles = profiles; measurementProfileVersions = versions
         categoryId = json["category"]?["id"]?.int
         categoryName = json["category"]?["name"]?.string
         imageURL = json["image_url"]?.string
@@ -239,12 +248,39 @@ struct CartLine: Identifiable, Codable, Hashable, Sendable {
     var productionNotes = ""
     var measurementFields: [MeasurementField] = []
     var measurementValues: [String: String] = [:]
+    // Optional fields keep existing offline drafts decodable. A new cart line
+    // holds the original server snapshots and versions, never fresh guesses.
+    var measurementProfiles: [String: [MeasurementField]]? = nil
+    var measurementProfileVersions: [String: String]? = nil
+    var measurementProfile: String? = nil
+    var measurementValuesByProfile: [String: [String: String]]? = nil
+    var sourceOrderItemId: Int? = nil
+    var invalidRestoredProfile: Bool? = nil
     var imageURL: String?
     var taxRate: Double = 0
     var stock: Int = 0
 
     var unitMoney: Money? { Money(json: unitPrice, currency: currency) }
     var title: String { variantName.isEmpty || variantName.lowercased() == "default" ? productName : "\(productName) · \(variantName)" }
+    var requiresMeasurementProfile: Bool { !(measurementProfiles ?? [:]).isEmpty }
+    var measurementProfileIsValid: Bool {
+        guard requiresMeasurementProfile else { return true }
+        guard let key = measurementProfile, measurementProfiles?[key] != nil,
+              let version = measurementProfileVersions?[key], !version.isEmpty else { return false }
+        return true
+    }
+    var missingRequiredMeasurements: Bool {
+        isProduction && (invalidRestoredProfile == true || !measurementProfileIsValid || measurementFields.contains { $0.required && (measurementValues[$0.name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+    }
+    mutating func chooseMeasurementProfile(_ key: String) {
+        guard let fields = measurementProfiles?[key], measurementProfileVersions?[key] != nil, key != measurementProfile else { return }
+        var stored = measurementValuesByProfile ?? [:]
+        if let old = measurementProfile { stored[old] = measurementValues }
+        measurementValues = stored[key] ?? [:]
+        measurementValuesByProfile = stored
+        measurementProfile = key
+        measurementFields = fields
+    }
 
     init(product: PosProduct, variant: PosVariant, production: Bool) {
         productId = product.id
@@ -257,6 +293,11 @@ struct CartLine: Identifiable, Codable, Hashable, Sendable {
         quantity = 1
         isProduction = production
         measurementFields = product.measurements
+        if !product.measurementProfiles.isEmpty {
+            measurementProfiles = product.measurementProfiles
+            measurementProfileVersions = product.measurementProfileVersions
+            measurementFields = []
+        }
         imageURL = product.imageURL
         taxRate = variant.taxRate
         stock = variant.stock
@@ -278,6 +319,18 @@ struct CartLine: Identifiable, Codable, Hashable, Sendable {
         isProduction = i["is_production"]?.bool ?? false
         productionNotes = i["production_notes"]?.string ?? ""
         if let mv = i["measurement_values"]?.object { measurementValues = mv.compactMapValues(\.string) }
+        if let snapshot = i["measurement_profile_snapshot"], snapshot.object != nil {
+            measurementValues.removeValue(forKey: "gender")
+            sourceOrderItemId = i["id"]?.int
+            if let key = snapshot["profile"]?.string, ["men", "ladies"].contains(key),
+               let version = snapshot["version"]?.string, !version.isEmpty, let fields = snapshot["fields"]?.array {
+                let rows = fields.compactMap(MeasurementField.init(json:))
+                if rows.count == fields.count && sourceOrderItemId != nil {
+                    measurementProfiles = [key: rows]; measurementProfileVersions = [key: version]
+                    measurementProfile = key; measurementFields = rows
+                } else { invalidRestoredProfile = true }
+            } else { invalidRestoredProfile = true }
+        }
         taxRate = i["tax_rate"]?.double ?? 0
     }
 
@@ -304,6 +357,9 @@ struct CartLine: Identifiable, Codable, Hashable, Sendable {
             "unit_price": unitPrice,
             "price_currency": .string(currency),
             "production_notes": productionNotes.isEmpty ? nil : .string(productionNotes),
+            "source_order_item_id": sourceOrderItemId.map { .number(Double($0)) },
+            "measurement_profile": measurementProfile.map { .string($0) },
+            "measurement_profile_version": measurementProfile.flatMap { measurementProfileVersions?[$0] }.map { .string($0) },
             "measurement_values": measurementValues.isEmpty ? nil : .object(measurementValues.mapValues { .string($0) }),
         ])
     }
@@ -620,6 +676,9 @@ final class PosSession {
     /// Creates the pending order, or updates the one this cart already is.
     /// The reply carries the Hub's totals.
     func priceWithHub() async throws -> JSONValue {
+        guard !cart.contains(where: \.missingRequiredMeasurements) else {
+            throw APIError(status: 422, message: "Choose a measurement sheet and complete required fields for each made-to-order item.")
+        }
         let body = cartPayload()
         let reply: JSONValue
         if let id = pendingOrderId, totalsStale {

@@ -27,6 +27,8 @@ class OrderItem extends Model
         'total_price',
         'production_order_id',
         'inventory_item_id',   // the exact finished-goods row this line drew from
+        'measurement_values',
+        'measurement_profile_snapshot',
         'notes',
     ];
 
@@ -38,6 +40,7 @@ class OrderItem extends Model
         'discount_amount' => 'decimal:2',
         'tax_amount'      => 'decimal:2',
         'total_price'     => 'decimal:2',
+        'measurement_profile_snapshot' => 'array',
     ];
 
     public function order()

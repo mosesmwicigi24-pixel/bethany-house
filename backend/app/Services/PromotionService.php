@@ -128,9 +128,15 @@ class PromotionService
             if ($regular <= 0) {
                 continue;
             }
-            $base  = ($row->sale_price && $row->isOnSale()) ? (float) $row->sale_price : $regular;
+            // This includes a transient converted sale which rounded to zero;
+            // reading raw sale_price would mistake it for a legacy placeholder.
+            $base  = $row->effective_price;
             $final = $this->discountedUnit($base, $promo);
             if ($final < $regular) {
+                // A stored sale_price of zero means "no manual sale". A
+                // fully discounted promotion is different: carry its free
+                // price only in this in-memory display model.
+                if ($final === 0.0) $row->markResolvedZeroEffectivePrice();
                 $row->sale_price = $final; // in-memory overlay for display
                 // The PROMOTION's own window already decided this applies (see
                 // promotionFor). Any window still hanging off the row belongs to

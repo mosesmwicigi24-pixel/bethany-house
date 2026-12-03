@@ -132,4 +132,33 @@ class ChatOrderChannelTest extends TestCase
         $this->assertSame($order->public_token, $res->json('public_token'));
         $this->assertStringContainsString("/order/{$order->public_token}", $res->json('public_url'));
     }
+
+    public function test_checkout_replay_returns_the_original_link_only_to_the_submitting_clerk(): void
+    {
+        $this->clerk();
+        $product = $this->product();
+        $payload = [
+            'outlet_id' => $this->outlet()->id,
+            'channel' => 'whatsapp',
+            'client_request_id' => 'same-chat-checkout',
+            'items' => [['product_id' => $product->id, 'quantity' => 1, 'unit_price' => 7000]],
+        ];
+        $url = '/api/v1/admin/pos/pending-order';
+        $first = $this->postJson($url, $payload)->assertCreated();
+
+        $this->postJson($url, $payload)->assertOk()
+            ->assertJsonPath('order_id', $first->json('order_id'))
+            ->assertJsonPath('public_url', $first->json('public_url'))
+            ->assertJsonPath('public_token', $first->json('public_token'))
+            ->assertJsonPath('replay', true);
+
+        $this->clerk();
+        $this->postJson($url, $payload)->assertStatus(409)
+            ->assertJsonMissingPath('public_url')
+            ->assertJsonMissingPath('public_token');
+        $this->assertSame(1, Order::where('client_request_id', $payload['client_request_id'])->count());
+        $this->assertDatabaseHas('inventory_items', [
+            'product_id' => $product->id, 'outlet_id' => $this->outlet()->id, 'quantity_reserved' => 1,
+        ]);
+    }
 }

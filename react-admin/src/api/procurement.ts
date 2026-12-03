@@ -419,6 +419,15 @@ export const purchaseOrderApi = {
             { notes },
         ),
 
+    /** Receive everything still outstanding on several orders, into one place. */
+    receiveBulk: (data: {
+        purchase_order_ids: number[]; location_type: "warehouse" | "outlet"; outlet_id?: number;
+        date_mode: "today" | "order_date"; notes?: string;
+    }) =>
+        post<{ message: string; received: BulkReceivedRow[]; skipped: BulkSkippedRow[] }>(
+            "/v1/admin/purchase-orders/receive/bulk", data,
+        ),
+
     reject: (id: number, reason: string) =>
         post<{ message: string; purchase_order: PurchaseOrder }>(
             `/v1/admin/purchase-orders/${id}/reject`,
@@ -604,5 +613,8 @@ export interface OwedOrder {
 export interface BulkPaidRow {
     id: number; po_number: string; payment_number: string;
     amount: number; currency: string; amount_kes: number | null; paid_at: string | null;
+}
+export interface BulkReceivedRow {
+    id: number; po_number: string; receipt_number: string | null; received_date: string | null; lines: number; cost_notes: string[];
 }
 export interface BulkSkippedRow { id: number; po_number: string | null; reason: string }

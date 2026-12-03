@@ -33,7 +33,7 @@ class MissingRecordMessageTest extends TestCase
 
     public function test_a_deleted_product_says_when_and_where_to_restore_it(): void
     {
-        $this->staffWith(['products.view', 'products.edit']);
+        $this->staffWith(['products.view', 'products.edit', 'products.publish', 'products.edit_any']);
         $product = Product::factory()->create();
         $product->delete();
 

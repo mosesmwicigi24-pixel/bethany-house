@@ -41,6 +41,8 @@ export interface ProductVariant {
     weight: number | null;
     is_default: boolean;
     is_active: boolean;
+    /** A missing value is treated as inherited for older API responses. */
+    price_override_mode?: "inherit" | "custom";
     prices: ProductPrice[];
     images: ProductImage[];
 }
@@ -70,6 +72,9 @@ export interface ProductTaxRate {
 
 export interface Product {
     id: number;
+    /** What the signed-in person may do with this product (server: ProductEditGate). */
+    can_edit?: boolean;
+    can_publish?: boolean;
     uuid: string;
     category_id: number | null;
     sku: string;
@@ -391,6 +396,10 @@ export interface VariantPayload {
     weight?: number | null;
     is_default: boolean;
     is_active: boolean;
+    /** A single KES decision; the server calculates the other currencies. */
+    price_override?:
+        | { mode: "custom"; kes_price: number; clear_sale?: true }
+        | { mode: "inherit" };
     prices: {
         currency_code: string;
         regular_price: number;

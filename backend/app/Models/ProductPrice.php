@@ -9,6 +9,15 @@ class ProductPrice extends Model
 {
     use HasFactory;
 
+    // Display-only state for an authoritative resolved zero (a promotion or
+    // a converted sale rounded to zero). Never stored as a product price.
+    private bool $resolvedZeroEffectivePrice = false;
+
+    public function markResolvedZeroEffectivePrice(): void
+    {
+        $this->resolvedZeroEffectivePrice = true;
+    }
+
     protected $fillable = [
         'product_id',
         'product_variant_id',
@@ -33,6 +42,22 @@ class ProductPrice extends Model
         'sale_end_date' => 'date:Y-m-d',
     ];
 
+    /** Serialize legacy variant saves with an approved multi-currency change. */
+    public function save(array $options = [])
+    {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($options) {
+            // A shared product lock serializes even a newly inserted currency
+            // row with override approval (row locks alone miss new rows).
+            \Illuminate\Support\Facades\DB::table('products')->where('id', $this->product_id)->lockForUpdate()->first(['id']);
+            if ($this->product_variant_id === null) return parent::save($options);
+            static::where('product_id', $this->product_id)->whereNull('product_variant_id')
+                ->orderBy('id')->lockForUpdate()->get(['id']);
+            ProductVariant::whereKey($this->product_variant_id)->lockForUpdate()->first();
+            if ($this->exists) static::whereKey($this->getKey())->lockForUpdate()->first();
+            return parent::save($options);
+        });
+    }
+
     /**
      * A sale price that is not a discount is not a sale price.
      *
@@ -51,6 +76,90 @@ class ProductPrice extends Model
      */
     protected static function booted(): void
     {
+        // A product's variants are sold at the product's price (owner,
+        // 2026-11-26; App\Support\VariantPriceSync). On the MODEL for the
+        // reason given below: prices are written from a dozen places, and a
+        // rule kept at the call site is one the next door forgets.
+        //
+        //   a VARIANT row takes its product's selling price and sale window
+        //   whatever was sent (its cost stays its own);
+        //   a PRODUCT row that changes carries every variant with it.
+        static::saving(function (self $price) {
+            if ($price->product_variant_id === null) {
+                return;
+            }
+            // A custom variant's selling figures are changed only by the
+            // atomic variant-price proposal. Legacy forms may still save its
+            // cost, but must not silently overwrite the approved price.
+            $custom = ProductVariant::whereKey($price->product_variant_id)
+                ->where('product_id', $price->product_id)
+                ->where('price_override_mode', 'custom')->exists();
+            if ($custom) {
+                if (!$price->exists) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'prices' => 'Add currencies to a custom variant through its price override, not a legacy price form.',
+                    ]);
+                }
+                // A caller may have loaded the row before another transaction
+                // approved its override. Preserve the locked DB values, not
+                // that stale model's originals.
+                $stored = \Illuminate\Support\Facades\DB::table('product_prices')->where('id', $price->id)->first();
+                if (!$stored) throw \Illuminate\Validation\ValidationException::withMessages(['prices' => 'The variant price no longer exists.']);
+                foreach (['regular_price', 'sale_price', 'sale_start_date', 'sale_end_date'] as $field) {
+                    $price->setRawAttributes([$field => $stored->{$field}] + $price->getAttributes());
+                }
+                return;
+            }
+            $master = static::query()->where('product_id', $price->product_id)->whereNull('product_variant_id')
+                ->where('currency_code', $price->currency_code)->first();
+            if ($master) {
+                $price->regular_price   = $master->regular_price;
+                $price->sale_price      = $master->sale_price;
+                // As stored — the date cast would drop a time of day.
+                $price->setRawAttributes([
+                    'sale_start_date' => $master->getRawOriginal('sale_start_date'),
+                    'sale_end_date'   => $master->getRawOriginal('sale_end_date'),
+                ] + $price->getAttributes());
+            } elseif (static::where('product_id', $price->product_id)->whereNull('product_variant_id')
+                ->where('regular_price', '>', 0)->exists()) {
+                // A product with a price may not acquire an unapproved direct
+                // variant quote just because this currency has no parent row.
+                // Preserve existing legacy rows; a newly created placeholder
+                // is zero (absent to CurrencyPricing) and still holds cost.
+                $stored = $price->exists ? \Illuminate\Support\Facades\DB::table('product_prices')->where('id', $price->id)->first() : null;
+                foreach (['regular_price', 'sale_price', 'sale_start_date', 'sale_end_date'] as $field) {
+                    $value = $stored ? $stored->{$field} : ($field === 'regular_price' ? 0 : null);
+                    $price->setRawAttributes([$field => $value] + $price->getAttributes());
+                }
+            }
+        });
+
+        static::saved(function (self $price) {
+            // A variant row brought to its product's price by the rule above
+            // (somebody saved the variant — its cost, say — while it was out
+            // of step): a price change, so it goes on the trail with the old
+            // figures, like every other.
+            if ($price->product_variant_id !== null && !$price->wasRecentlyCreated
+                && $price->wasChanged(['regular_price', 'sale_price'])) {
+                \App\Services\ActivityLogService::log('variant_prices_followed_product', $price->product, [
+                    'product_id' => (int) $price->product_id,
+                    'currency'   => (string) $price->currency_code,
+                    'via'        => 'variant_row_saved',
+                    'variants'   => [[
+                        'variant_id' => (int) $price->product_variant_id,
+                        'before'     => ['regular_price' => $price->getOriginal('regular_price'), 'sale_price' => $price->getOriginal('sale_price')],
+                        'after'      => ['regular_price' => $price->regular_price, 'sale_price' => $price->sale_price],
+                    ]],
+                ], "1 variant price(s) set to the product's {$price->currency_code} price", auth()->user());
+            }
+
+            if ($price->product_variant_id === null
+                && ($price->wasRecentlyCreated || $price->wasChanged(['regular_price', 'sale_price', 'sale_start_date', 'sale_end_date']))) {
+                \App\Support\VariantPriceSync::follow($price, auth()->user(),
+                    $price->wasRecentlyCreated ? 'price_row_created' : 'price_change', createMissing: false);
+            }
+        });
+
         static::saving(function (self $price) {
             // Saved to the cent in every currency (CustomerMoney::listPrice,
             // owner 2026-11-16) — here, on the model, for the same reason as
@@ -131,6 +240,7 @@ class ProductPrice extends Model
 
     public function getEffectivePriceAttribute(): float
     {
+        if ($this->resolvedZeroEffectivePrice) return 0.0;
         $regular = (float) $this->regular_price;
         $sale    = $this->sale_price !== null ? (float) $this->sale_price : null;
 

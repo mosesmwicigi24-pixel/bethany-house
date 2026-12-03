@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import ke.co.bethanyhouse.hub.core.ApiClient
+import ke.co.bethanyhouse.hub.core.ApiError
 import ke.co.bethanyhouse.hub.core.Me
 import ke.co.bethanyhouse.hub.core.Money
 import ke.co.bethanyhouse.hub.core.OfflineStore
@@ -217,6 +218,8 @@ internal data class PosProduct(
     val sku: String,
     val isProducible: Boolean,
     val measurements: List<MeasurementField>,
+    val measurementProfiles: Map<String, List<MeasurementField>>,
+    val measurementProfileVersions: Map<String, String>,
     val categoryId: Int?,
     val categoryName: String?,
     val imageUrl: String?,
@@ -233,6 +236,13 @@ internal data class PosProduct(
                 sku = json["sku"].str ?: "",
                 isProducible = json["is_producible"].bool ?: false,
                 measurements = json["measurements"].records.mapNotNull(MeasurementField::from),
+                measurementProfiles = listOf("men", "ladies").mapNotNull { key ->
+                    val rows = json["measurement_profiles"][key] as? JsonArray
+                    rows?.let { key to it.mapNotNull(MeasurementField::from) }
+                }.toMap(),
+                measurementProfileVersions = listOf("men", "ladies").mapNotNull { key ->
+                    json["measurement_profile_versions"][key].str?.let { key to it }
+                }.toMap(),
                 categoryId = json["category"]["id"].int,
                 categoryName = json["category"]["name"].str,
                 imageUrl = json["image_url"].str,
@@ -263,12 +273,31 @@ internal data class CartLine(
     val productionNotes: String = "",
     val measurementFields: List<MeasurementField> = emptyList(),
     val measurementValues: Map<String, String> = emptyMap(),
+    val measurementProfiles: Map<String, List<MeasurementField>> = emptyMap(),
+    val measurementProfileVersions: Map<String, String> = emptyMap(),
+    val measurementProfile: String? = null,
+    val measurementValuesByProfile: Map<String, Map<String, String>> = emptyMap(),
+    val sourceOrderItemId: Int? = null,
+    val invalidRestoredProfile: Boolean = false,
     val imageUrl: String? = null,
     val taxRate: Double = 0.0,
     val stock: Int = 0,
 ) {
     val unitMoney: Money? get() = Money.from(unitPrice, currency)
     val title: String get() = if (variantName.isEmpty() || variantName.lowercase() == "default") productName else "$productName · $variantName"
+    val requiresMeasurementProfile: Boolean get() = measurementProfiles.isNotEmpty()
+    val measurementProfileIsValid: Boolean get() = !requiresMeasurementProfile ||
+        (measurementProfile != null && measurementProfiles.containsKey(measurementProfile) && !measurementProfileVersions[measurementProfile].isNullOrEmpty())
+    val missingRequiredMeasurements: Boolean get() = isProduction && (invalidRestoredProfile || !measurementProfileIsValid ||
+        measurementFields.any { it.required && (measurementValues[it.name] ?: "").isBlank() })
+
+    fun chooseMeasurementProfile(key: String): CartLine {
+        val fields = measurementProfiles[key] ?: return this
+        if (measurementProfileVersions[key].isNullOrEmpty() || key == measurementProfile) return this
+        val stored = if (measurementProfile == null) measurementValuesByProfile else measurementValuesByProfile + (measurementProfile to measurementValues)
+        return copy(measurementProfile = key, measurementFields = fields, measurementValuesByProfile = stored,
+            measurementValues = stored[key] ?: emptyMap())
+    }
 
     val payload: JsonObject
         get() = jsonOf(
@@ -292,6 +321,9 @@ internal data class CartLine(
             "unit_price" to unitPrice,
             "price_currency" to currency,
             "production_notes" to (productionNotes.ifEmpty { null } ?: Omit),
+            "source_order_item_id" to (sourceOrderItemId ?: Omit),
+            "measurement_profile" to (measurementProfile ?: Omit),
+            "measurement_profile_version" to (measurementProfile?.let { measurementProfileVersions[it] } ?: Omit),
             "measurement_values" to (if (measurementValues.isEmpty()) Omit else JsonObject(measurementValues.mapValues { JsonPrimitive(it.value) })),
         )
 
@@ -302,6 +334,11 @@ internal data class CartLine(
         "discount_value" to discountValue, "is_production" to isProduction, "production_notes" to productionNotes,
         "measurement_fields" to JsonArray(measurementFields.map { jsonOf("name" to it.name, "unit" to it.unit, "required" to it.required) }),
         "measurement_values" to JsonObject(measurementValues.mapValues { JsonPrimitive(it.value) }),
+        "measurement_profiles" to JsonObject(measurementProfiles.mapValues { (_, rows) -> JsonArray(rows.map { jsonOf("name" to it.name, "unit" to it.unit, "required" to it.required) }) }),
+        "measurement_profile_versions" to JsonObject(measurementProfileVersions.mapValues { JsonPrimitive(it.value) }),
+        "measurement_profile" to measurementProfile,
+        "measurement_values_by_profile" to JsonObject(measurementValuesByProfile.mapValues { (_, values) -> JsonObject(values.mapValues { JsonPrimitive(it.value) }) }),
+        "source_order_item_id" to sourceOrderItemId, "invalid_restored_profile" to invalidRestoredProfile,
         "image_url" to imageUrl, "tax_rate" to taxRate, "stock" to stock,
     )
 
@@ -309,12 +346,21 @@ internal data class CartLine(
         fun from(product: PosProduct, variant: PosVariant, production: Boolean) = CartLine(
             productId = product.id, variantId = variant.variantId, productName = product.name, variantName = variant.name, sku = variant.sku,
             unitPrice = variant.price ?: JsonPrimitive(0), currency = variant.currency, quantity = 1, isProduction = production,
-            measurementFields = product.measurements, imageUrl = product.imageUrl, taxRate = variant.taxRate, stock = variant.stock,
+            measurementFields = if (product.measurementProfiles.isEmpty()) product.measurements else emptyList(),
+            measurementProfiles = product.measurementProfiles, measurementProfileVersions = product.measurementProfileVersions,
+            imageUrl = product.imageUrl, taxRate = variant.taxRate, stock = variant.stock,
         )
 
         /** From a saved sale's line (transformSaleOrder) when the order is restored to the cart. */
         fun fromSaleItem(i: JsonElement, currency: String): CartLine? {
             val pid = i["product_id"].int ?: i["variant_id"].int ?: return null
+            val snapshot = i["measurement_profile_snapshot"]
+            val profile = snapshot["profile"].str
+            val version = snapshot["version"].str
+            val fields = (snapshot["fields"] as? JsonArray)?.mapNotNull(MeasurementField::from)
+            val hasSnapshot = snapshot.obj != null
+            val sourceId = i["id"].int
+            val validSnapshot = profile in listOf("men", "ladies") && !version.isNullOrEmpty() && fields != null && fields.size == (snapshot["fields"] as? JsonArray)?.size && sourceId != null
             return CartLine(
                 productId = i["product_id"].int ?: pid,
                 variantId = i["variant_id"].int,
@@ -328,7 +374,13 @@ internal data class CartLine(
                 discountValue = i["discount_value"].str ?: "0",
                 isProduction = i["is_production"].bool ?: false,
                 productionNotes = i["production_notes"].str ?: "",
-                measurementValues = i["measurement_values"].obj?.entries?.mapNotNull { (k, v) -> v.str?.let { k to it } }?.toMap() ?: emptyMap(),
+                measurementProfile = if (validSnapshot) profile else null,
+                sourceOrderItemId = if (hasSnapshot) sourceId else null,
+                invalidRestoredProfile = hasSnapshot && !validSnapshot,
+                measurementProfiles = if (validSnapshot) mapOf(profile!! to fields!!) else emptyMap(),
+                measurementProfileVersions = if (validSnapshot) mapOf(profile!! to version!!) else emptyMap(),
+                measurementFields = if (validSnapshot) fields!! else emptyList(),
+                measurementValues = i["measurement_values"].obj?.entries?.mapNotNull { (k, v) -> if (hasSnapshot && k == "gender") null else v.str?.let { k to it } }?.toMap() ?: emptyMap(),
                 taxRate = i["tax_rate"].dbl ?: 0.0,
             )
         }
@@ -343,6 +395,12 @@ internal data class CartLine(
                 isProduction = j["is_production"].bool ?: false, productionNotes = j["production_notes"].str ?: "",
                 measurementFields = j["measurement_fields"].records.mapNotNull(MeasurementField::from),
                 measurementValues = j["measurement_values"].obj?.entries?.mapNotNull { (k, v) -> v.str?.let { k to it } }?.toMap() ?: emptyMap(),
+                measurementProfiles = j["measurement_profiles"].obj?.entries?.mapNotNull { (k, v) -> (v as? JsonArray)?.let { k to it.mapNotNull(MeasurementField::from) } }?.toMap() ?: emptyMap(),
+                measurementProfileVersions = j["measurement_profile_versions"].obj?.entries?.mapNotNull { (k, v) -> v.str?.let { k to it } }?.toMap() ?: emptyMap(),
+                measurementProfile = j["measurement_profile"].str,
+                sourceOrderItemId = j["source_order_item_id"].int,
+                invalidRestoredProfile = j["invalid_restored_profile"].bool ?: false,
+                measurementValuesByProfile = j["measurement_values_by_profile"].obj?.entries?.mapNotNull { (k, v) -> v.obj?.let { inner -> k to inner.entries.mapNotNull { (name, value) -> value.str?.let { name to it } }.toMap() } }?.toMap() ?: emptyMap(),
                 imageUrl = j["image_url"].str, taxRate = j["tax_rate"].dbl ?: 0.0, stock = j["stock"].int ?: 0,
             )
         }
@@ -652,6 +710,7 @@ internal class PosSession(val api: PosApi, val offline: OfflineStore?, val me: M
      * The reply carries the Hub's totals.
      */
     suspend fun priceWithHub(): JsonElement {
+        if (cart.any { it.missingRequiredMeasurements }) throw ApiError(status = 422, message = "Choose a measurement sheet and complete required fields for each made-to-order item.")
         val body = cartPayload()
         val id = pendingOrderId
         val reply: JsonElement = when {

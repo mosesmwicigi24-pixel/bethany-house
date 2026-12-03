@@ -85,6 +85,8 @@ final class ProductCostChangeHandler extends ProposalHandler
 
     public function apply(ChangeProposal $p, array $new, ?User $by): void
     {
+        $productId = ProductPrice::whereKey($p->subject_id)->value('product_id');
+        if ($productId) \Illuminate\Support\Facades\DB::table('products')->where('id', $productId)->lockForUpdate()->first(['id']);
         $row = ProductPrice::whereKey($p->subject_id)->lockForUpdate()->firstOrFail();
         if (!array_key_exists('cost_price', $new)) {
             return;

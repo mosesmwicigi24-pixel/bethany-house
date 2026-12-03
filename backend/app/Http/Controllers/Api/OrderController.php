@@ -84,6 +84,14 @@ class OrderController extends Controller
      */
     public function pendingQueue(Request $request)
     {
+        $filters = $request->validate([
+            'search' => 'nullable|string|max:100',
+            'start_date' => 'nullable|date_format:Y-m-d',
+            'end_date' => 'nullable|date_format:Y-m-d',
+        ]);
+        if (!empty($filters['start_date']) && !empty($filters['end_date']) && $filters['start_date'] > $filters['end_date']) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['end_date' => 'The end date must be on or after the start date.']);
+        }
         $kes = \App\Support\ReportingCurrency::kes('orders.total_amount', 'orders.currency_code');
         // created_at is written Nairobi-local-naive while Postgres now() is
         // UTC — bare now() understates every age by 3 hours (the same clock
@@ -102,7 +110,26 @@ class OrderController extends Controller
             ->whereRaw("LOWER(orders.status) = 'pending'")
             ->whereRaw("LOWER(COALESCE(orders.payment_status, '')) NOT IN ('paid', 'partial', 'deposit')");
 
-        $rows = (clone $base)
+        // Compute duplicate flags on the complete outlet-scoped worklist,
+        // before search or date filtering hides another order on the same phone.
+        $duplicates = (clone $base)
+            ->whereRaw('normalize_phone(orders.customer_phone) IS NOT NULL')
+            ->selectRaw('normalize_phone(orders.customer_phone) AS phone, COUNT(*) AS order_count')
+            ->groupByRaw('normalize_phone(orders.customer_phone)');
+
+        $filtered = clone $base;
+        $term = trim($filters['search'] ?? '');
+        if ($term !== '') {
+            \App\Support\SalesSearch::orders($filtered, $term, $request->user());
+        }
+        if (!empty($filters['start_date'])) $filtered->whereDate('orders.created_at', '>=', $filters['start_date']);
+        if (!empty($filters['end_date'])) $filtered->whereDate('orders.created_at', '<=', $filters['end_date']);
+        $matchCount = (clone $filtered)->count('orders.id');
+
+        $rows = (clone $filtered)
+            ->leftJoinSub($duplicates, 'pending_phone_counts', function ($join) {
+                $join->on(DB::raw('normalize_phone(orders.customer_phone)'), '=', 'pending_phone_counts.phone');
+            })
             ->selectRaw(<<<SQL
                 orders.id, orders.order_number,
                 orders.customer_first_name, orders.customer_last_name,
@@ -113,15 +140,7 @@ class OrderController extends Controller
                 FLOOR({$ageDays}) AS days_pending,
                 ROUND(({$kes})::numeric, 2) AS kes_value,
                 (({$kes}) * sqrt({$ageDays} + 1.0)) AS priority,
-                -- Same normalize_phone the unique-customer count uses: two
-                -- pending orders from one number are usually one sale quoted
-                -- twice, and confirming both double-counts the pipeline.
-                -- Guard on the NORMALIZED value: the function returns NULL for
-                -- junk ("n/a", short strings), and PARTITION BY lumps all NULLs
-                -- into one group — junk must never flag junk as a duplicate.
-                CASE WHEN normalize_phone(orders.customer_phone) IS NULL THEN FALSE
-                     ELSE COUNT(*) OVER (PARTITION BY normalize_phone(orders.customer_phone)) > 1
-                END AS possible_duplicate
+                COALESCE(pending_phone_counts.order_count > 1, FALSE) AS possible_duplicate
                 SQL)
             ->orderByRaw('priority DESC NULLS LAST, orders.created_at ASC')
             ->limit(500)
@@ -154,6 +173,7 @@ class OrderController extends Controller
                 'stale_count' => (int) $summary->stale_count,
                 'excluded_currencies' => $excluded,
             ],
+            'matches' => ['total_count' => $matchCount, 'shown_count' => $rows->count(), 'limit' => 500],
             'rows' => $rows,
         ]);
     }
@@ -188,15 +208,8 @@ class OrderController extends Controller
             $query->whereDate('created_at', '<=', $request->end_date);
         }
 
-        if ($request->has('search')) {
-            $search = $request->search;
-            $query->where(function ($q) use ($search) {
-                $q->where('order_number', 'ILIKE', "%{$search}%")
-                  ->orWhere('customer_first_name', 'ILIKE', "%{$search}%")
-                  ->orWhere('customer_last_name',  'ILIKE', "%{$search}%")
-                  ->orWhere('customer_email',      'ILIKE', "%{$search}%")
-                  ->orWhere('customer_phone',      'ILIKE', "%{$search}%");
-            });
+        if ($request->filled('search')) {
+            \App\Support\SalesSearch::orders($query, trim((string) $request->input('search')), $request->user());
         }
 
         [$sortBy, $sortOrder] = SortResolver::resolve(
@@ -251,7 +264,10 @@ class OrderController extends Controller
             $order->unsetRelation('payments');
         });
 
-        return response()->json($orders);
+        // Each row carries its items, and each item what it cost us — not the
+        // reader's without products.view_cost (CostVisibility), same as the
+        // order detail.
+        return response()->json(\App\Support\CostVisibility::forViewer($orders->toArray(), $request->user()));
     }
 
     /**
@@ -548,7 +564,10 @@ class OrderController extends Controller
             }, $data['status_history']);
         }
 
-        return response()->json(['order' => $data]);
+        // What each line COST us rides on the items. Not the reader's without
+        // products.view_cost — the owner's rule everywhere (CostVisibility);
+        // every cashier opening an order used to be handed it.
+        return response()->json(['order' => \App\Support\CostVisibility::forViewer($data, request()->user())]);
     }
 
     /**
@@ -560,7 +579,7 @@ class OrderController extends Controller
     {
         $validated = $request->validate([
             'status'          => 'required|in:pending,processing,confirmed,shipped,delivered,completed,cancelled,refunded',
-            'tracking_number' => 'sometimes|string',
+            'tracking_number' => 'sometimes|string|max:255',
             'notes'           => 'sometimes|string',
         ]);
 
@@ -692,10 +711,25 @@ class OrderController extends Controller
 
         // The status and the stock it moves change together, or not at all.
         DB::transaction(function () use ($order, $newStatus, $validated, $request) {
-            $order->update([
-                'status'          => $newStatus,
-                'tracking_number' => $validated['tracking_number'] ?? $order->tracking_number,
-            ]);
+            if ($newStatus === 'shipped' && ($tracking = trim($validated['tracking_number'] ?? '')) !== '') {
+                // The tracking number belongs to the shipment. Save it before
+                // the order observer snapshots the shipped event.
+                Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+                $shipment = $order->shipments()->whereNotIn('status', ['cancelled', 'failed'])->latest('id')->first();
+                if ($shipment) {
+                    $shipment->update(['tracking_number' => $tracking]);
+                } else {
+                    $shipment = $order->shipments()->create([
+                        'tracking_number' => $tracking,
+                        'status' => 'order_confirmed',
+                        'shipped_at' => now(),
+                    ]);
+                    $shipment->addTrackingEvent('order_confirmed', null, 'Shipment created.',
+                        addedBy: $request->user()->id);
+                }
+            }
+
+            $order->update(['status' => $newStatus]);
 
             // (Cancelling returned above, through OrderCancellation, which
             // gives back the stock the order held.)

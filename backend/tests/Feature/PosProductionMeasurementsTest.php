@@ -6,6 +6,8 @@ use App\Models\CashRegister;
 use App\Models\Outlet;
 use App\Models\Product;
 use App\Models\User;
+use App\Models\OrderItem;
+use App\Support\MeasurementProfiles;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
@@ -81,5 +83,61 @@ class PosProductionMeasurementsTest extends TestCase
         $measurements = json_decode($po->measurements, true);
         $this->assertSame('40 in', $measurements['Chest'] ?? null);
         $this->assertSame('24 in', $measurements['Sleeve'] ?? null);
+    }
+
+    public function test_profile_is_snapshotted_and_pending_edit_preserves_workshop_link(): void
+    {
+        $user = $this->actor();
+        $outlet = Outlet::factory()->create();
+        $this->openRegister($outlet, $user);
+        $product = Product::factory()->create();
+        $fields = [['name' => 'Chest', 'unit' => 'in', 'required' => true]];
+        $product->measurement_profiles = ['men' => $fields, 'ladies' => null];
+        $product->save();
+        $version = MeasurementProfiles::version($fields);
+        $line = ['product_id' => $product->id, 'quantity' => 1, 'production_notes' => 'Purple',
+            'measurement_profile' => 'men', 'measurement_profile_version' => $version,
+            'measurement_values' => ['Chest' => '40']];
+        $created = $this->postJson('/api/v1/admin/pos/pending-order', [
+            'outlet_id' => $outlet->id, 'production_items' => [$line],
+        ])->assertSuccessful();
+        $orderId = $created->json('order_id');
+        $stored = OrderItem::where('order_id', $orderId)->firstOrFail();
+        $jobId = $stored->production_order_id;
+        $this->assertNotNull($jobId);
+        $this->assertSame(['profile' => 'men', 'version' => $version, 'fields' => $fields], $stored->measurement_profile_snapshot);
+        $this->assertSame(['Chest' => '40', 'gender' => 'men'], json_decode($stored->measurement_values, true));
+
+        // A later template edit must not invalidate an unchanged captured order.
+        $product->measurement_profiles = ['men' => [], 'ladies' => null];
+        $product->save();
+        $line['source_order_item_id'] = $stored->id;
+        $this->patchJson("/api/v1/admin/pos/pending-order/{$orderId}", ['production_items' => [$line]])->assertSuccessful();
+        $this->assertSame($jobId, $stored->fresh()->production_order_id);
+        $this->assertSame('40', json_decode(DB::table('production_orders')->where('id', $jobId)->value('measurements'), true)['Chest']);
+        $line['measurement_values']['Chest'] = '42';
+        $this->patchJson("/api/v1/admin/pos/pending-order/{$orderId}", ['production_items' => [$line]])->assertStatus(409);
+        $this->assertSame('40', json_decode($stored->fresh()->measurement_values, true)['Chest']);
+        $this->patchJson("/api/v1/admin/pos/pending-order/{$orderId}", [
+            'production_items' => [['product_id' => $product->id, 'quantity' => 1]],
+        ])->assertStatus(409);
+    }
+
+    public function test_profile_version_and_required_fields_are_enforced(): void
+    {
+        $user = $this->actor();
+        $outlet = Outlet::factory()->create();
+        $this->openRegister($outlet, $user);
+        $product = Product::factory()->create();
+        $fields = [['name' => 'Chest', 'unit' => 'in', 'required' => true]];
+        $product->measurement_profiles = ['men' => $fields, 'ladies' => null];
+        $product->save();
+        $line = ['product_id' => $product->id, 'quantity' => 1, 'measurement_profile' => 'men',
+            'measurement_profile_version' => MeasurementProfiles::version(null), 'measurement_values' => ['Chest' => '40']];
+        $this->postJson('/api/v1/admin/pos/pending-order', ['outlet_id' => $outlet->id, 'production_items' => [$line]])->assertStatus(409);
+        $line['measurement_profile_version'] = MeasurementProfiles::version($fields);
+        $line['measurement_values'] = [];
+        $this->postJson('/api/v1/admin/pos/pending-order', ['outlet_id' => $outlet->id, 'production_items' => [$line]])->assertUnprocessable();
+        $this->assertSame(0, OrderItem::count());
     }
 }

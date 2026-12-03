@@ -1,3 +1,4 @@
+import { usePermissions } from "@/hooks/usePermissions";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -94,6 +95,8 @@ const PRESETS: Partial<Record<string, FormValues>> = {
 };
 
 export default function LanguagesPage() {
+    const { canAny } = usePermissions();
+    const canManage = canAny("settings.edit", "setup.technical");
     const qc = useQueryClient();
     const toast = useToastStore();
     const [modalOpen, setModalOpen] = useState(false);
@@ -188,9 +191,11 @@ export default function LanguagesPage() {
                         support.
                     </p>
                 </div>
-                <button onClick={openCreate} className="btn-primary shrink-0 self-start sm:self-auto">
-                    + Add Language
-                </button>
+                {canManage && (
+                    <button onClick={openCreate} className="btn-primary shrink-0 self-start sm:self-auto">
+                        + Add Language
+                    </button>
+                )}
             </div>
 
             <Section title="Configured Languages">
@@ -203,12 +208,14 @@ export default function LanguagesPage() {
                         title="No languages configured"
                         description="Add English first (set as default), then French and Portuguese."
                         action={
-                            <button
-                                onClick={openCreate}
-                                className="btn-primary btn-sm"
-                            >
-                                Add Language
-                            </button>
+                            canManage ? (
+                                <button
+                                    onClick={openCreate}
+                                    className="btn-primary btn-sm"
+                                >
+                                    Add Language
+                                </button>
+                            ) : undefined
                         }
                     />
                 ) : (
@@ -241,6 +248,7 @@ export default function LanguagesPage() {
                                         )}
                                     </div>
                                 </div>
+                                {canManage && (
                                 <div className="flex items-center gap-1.5 shrink-0">
                                     {!lang.is_default && (
                                         <button
@@ -277,6 +285,7 @@ export default function LanguagesPage() {
                                         </button>
                                     )}
                                 </div>
+                                )}
                             </div>
                         ))}
                     </div>

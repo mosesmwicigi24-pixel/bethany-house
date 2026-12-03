@@ -1,3 +1,4 @@
+import { usePermissions } from "@/hooks/usePermissions";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { clsx } from "clsx";
@@ -111,6 +112,8 @@ function Runs({ onOpen }: { onOpen: (id: number) => void }) {
 }
 
 function RunModal({ id, onClose }: { id: number; onClose: () => void }) {
+    const { can } = usePermissions();
+    const mayRun = can("payroll.run");
     const qc = useQueryClient();
     const toast = useToastStore();
     const { data, isLoading } = useQuery({ queryKey: ["payroll-run", id], queryFn: () => payrollApi.show(id) });
@@ -131,7 +134,7 @@ function RunModal({ id, onClose }: { id: number; onClose: () => void }) {
     };
     const run: PayrollRun | undefined = data?.run;
     const unpaid = run?.lines?.filter(l => !l.paid_at) ?? [];
-    const canRun = !!run && (run.status === "draft" || unpaid.length > 0);
+    const canRun = mayRun && !!run && (run.status === "draft" || unpaid.length > 0);
     const targets = paying ? (paying.line ? [paying.line] : unpaid) : [];
 
     return (
@@ -159,8 +162,10 @@ function RunModal({ id, onClose }: { id: number; onClose: () => void }) {
                     {run.status === "approved" && readiness && (
                         <div className="rounded-xl border border-line bg-surface-50 px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-surface-600">
                             <span className="font-semibold text-surface-900">Payout files</span>
-                            <button onClick={() => void payoutFile("mpesa")} disabled={!readiness.mpesa.ready} className="btn-secondary btn-sm">M-Pesa bulk CSV · {readiness.mpesa.ready} · {kes(Number(readiness.mpesa.total))}</button>
-                            <button onClick={() => void payoutFile("bank")} disabled={!readiness.bank.ready} className="btn-secondary btn-sm">Bank CSV · {readiness.bank.ready} · {kes(Number(readiness.bank.total))}</button>
+                            {mayRun && <>
+                                <button onClick={() => void payoutFile("mpesa")} disabled={!readiness.mpesa.ready} className="btn-secondary btn-sm">M-Pesa bulk CSV · {readiness.mpesa.ready} · {kes(Number(readiness.mpesa.total))}</button>
+                                <button onClick={() => void payoutFile("bank")} disabled={!readiness.bank.ready} className="btn-secondary btn-sm">Bank CSV · {readiness.bank.ready} · {kes(Number(readiness.bank.total))}</button>
+                            </>}
                             {readiness.cash > 0 && <span>{readiness.cash} paid in cash</span>}
                             {(readiness.mpesa.missing.length + readiness.bank.missing.length) > 0 && <span className="text-warning">Missing details on file: {[...readiness.mpesa.missing, ...readiness.bank.missing].join(", ")}</span>}
                             {readiness.no_pay_method.length > 0 && <span className="text-warning">No pay method: {readiness.no_pay_method.join(", ")}</span>}
@@ -183,7 +188,7 @@ function RunModal({ id, onClose }: { id: number; onClose: () => void }) {
                                         <td className="px-3 py-2 text-right tabular-nums">{kes(l.shif)}</td>
                                         <td className="px-3 py-2 text-right tabular-nums">{kes(l.housing_employee)}</td>
                                         <td className="px-3 py-2 text-right tabular-nums font-semibold">{kes(l.net)}</td>
-                                        <td className="px-3 py-2 text-2xs text-surface-500">{l.paid_at ? `${l.payment_method}${l.payment_reference ? ` · ${l.payment_reference}` : ""}` : run.status === "draft" ? "" : <button onClick={() => setPaying({ line: l, method: "mpesa", reference: "", paidOn: new Date().toLocaleDateString("en-CA") })} className="text-brand-700 hover:underline">Record payment</button>}</td>
+                                        <td className="px-3 py-2 text-2xs text-surface-500">{l.paid_at ? `${l.payment_method}${l.payment_reference ? ` · ${l.payment_reference}` : ""}` : run.status === "draft" || !mayRun ? "" : <button onClick={() => setPaying({ line: l, method: "mpesa", reference: "", paidOn: new Date().toLocaleDateString("en-CA") })} className="text-brand-700 hover:underline">Record payment</button>}</td>
                                         <td className="px-3 py-2 text-right">{run.status !== "draft" && <button onClick={() => void slip(l)} className="btn-ghost btn-sm text-xs">Payslip</button>}</td>
                                     </tr>
                                 ))}
@@ -242,6 +247,8 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
 }
 
 function Rates() {
+    const { can } = usePermissions();
+    const mayRun = can("payroll.run");
     const qc = useQueryClient();
     const toast = useToastStore();
     const { data, isLoading } = useQuery({ queryKey: ["payroll-rates"], queryFn: () => payrollApi.rates() });
@@ -268,10 +275,10 @@ function Rates() {
                     <div key={code} className="card">
                         <div className="card-header flex items-center justify-between">
                             <h3 className="font-semibold text-sm text-surface-900">{RATE_LABEL[code]}</h3>
-                            <button onClick={() => startAdd(code)} className="btn-secondary btn-sm">New row from a date</button>
+                            {mayRun && <button onClick={() => startAdd(code)} className="btn-secondary btn-sm">New row from a date</button>}
                         </div>
                         <div className="card-body space-y-2">
-                            {byCode(code).map((r, i) => <RateRow key={r.id} r={r} current={i === 0} onConfirm={() => confirmRate.mutate(r.id)} />)}
+                            {byCode(code).map((r, i) => <RateRow key={r.id} r={r} current={i === 0} onConfirm={mayRun ? () => confirmRate.mutate(r.id) : undefined} />)}
                         </div>
                     </div>
                 ))}
@@ -291,7 +298,7 @@ function Rates() {
     );
 }
 
-function RateRow({ r, current, onConfirm }: { r: RateTable; current: boolean; onConfirm: () => void }) {
+function RateRow({ r, current, onConfirm }: { r: RateTable; current: boolean; onConfirm?: () => void }) {
     const pct = (v: unknown) => `${(Number(v) * 100).toFixed(2).replace(/\.?0+$/, "")}%`;
     const c = r.config as Record<string, unknown>;
     let summary: string;
@@ -309,7 +316,7 @@ function RateRow({ r, current, onConfirm }: { r: RateTable; current: boolean; on
                     <p className="text-xs text-surface-700 mt-0.5">{summary}</p>
                     <p className="text-2xs text-surface-500 mt-0.5">{r.reduces_taxable_pay ? "Reduces taxable pay" : "Does not reduce taxable pay"}{r.source ? ` · ${r.source}` : ""}</p>
                 </div>
-                {r.is_confirmed ? <span className="text-2xs font-semibold px-2 py-0.5 rounded-full bg-success-light text-success shrink-0">Confirmed</span> : <button onClick={onConfirm} className="btn-secondary btn-sm shrink-0">Confirm</button>}
+                {r.is_confirmed ? <span className="text-2xs font-semibold px-2 py-0.5 rounded-full bg-success-light text-success shrink-0">Confirmed</span> : onConfirm ? <button onClick={onConfirm} className="btn-secondary btn-sm shrink-0">Confirm</button> : null}
             </div>
         </div>
     );

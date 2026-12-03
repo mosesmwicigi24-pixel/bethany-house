@@ -11,6 +11,7 @@ import { clsx } from "clsx";
 import { QrCode } from "@/components/security/QrCode";
 import { RecoveryCodes } from "@/components/security/RecoveryCodes";
 import type { ApiError, LoginResponse } from "@/types";
+import { readReturningUser, forgetReturningUser } from "@/lib/returningUser";
 
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
@@ -149,11 +150,14 @@ export default function LoginPage() {
     const [setupCode,     setSetupCode]     = useState("");
     const [setupError,    setSetupError]    = useState<string | null>(null);
     const [pendingSession, setPendingSession] = useState<LoginResponse | null>(null);
+    // The last person signed in on this device, when their session ended on
+    // its own: greeted by name and asked for the password only.
+    const [returning, setReturning] = useState(() => readReturningUser());
 
     // ── All hooks unconditional ───────────────────────────────────────────────
     const credForm = useForm<LoginForm>({
         resolver: zodResolver(loginSchema),
-        defaultValues: { email: "", password: "", remember_me: false },
+        defaultValues: { email: readReturningUser()?.email ?? "", password: "", remember_me: false },
     });
     const tfaForm = useForm<TfaForm>({
         resolver: zodResolver(tfaSchema),
@@ -332,23 +336,48 @@ export default function LoginPage() {
                         {step === "credentials" && (
                             <>
                                 <div className="mb-7">
-                                    <h1 className="font-display text-2xl font-bold text-surface-900">Welcome back</h1>
-                                    <p className="mt-1 text-sm text-surface-500">Sign in to the admin dashboard</p>
+                                    <h1 className="font-display text-2xl font-bold text-surface-900">
+                                        {returning?.name ? `Welcome back, ${returning.name}` : "Welcome back"}
+                                    </h1>
+                                    <p className="mt-1 text-sm text-surface-500">
+                                        {returning ? "Enter your password to carry on." : "Sign in to the admin dashboard"}
+                                    </p>
                                 </div>
 
                                 <form onSubmit={credForm.handleSubmit(onLoginSubmit)} noValidate className="space-y-5">
-                                    <div>
-                                        <label className="label" htmlFor="email">Email address</label>
-                                        <input
-                                            id="email" type="email" autoComplete="email" autoFocus
-                                            className={clsx("input", credForm.formState.errors.email && "input-error")}
-                                            placeholder="you@example.com"
-                                            {...credForm.register("email")}
-                                        />
-                                        {credForm.formState.errors.email && (
-                                            <p className="field-error">{credForm.formState.errors.email.message}</p>
-                                        )}
-                                    </div>
+                                    {returning ? (
+                                        <div className="min-w-0 space-y-1 rounded-xl border border-surface-200 bg-surface-50 px-3 py-2.5">
+                                            <p className="break-all text-sm text-surface-700">{returning.email}</p>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    forgetReturningUser();
+                                                    setReturning(null);
+                                                    credForm.reset({ email: "", password: "", remember_me: false });
+                                                }}
+                                                className="text-sm text-brand-600 hover:text-brand-700 transition-colors"
+                                            >
+                                                Not you? Use another account
+                                            </button>
+                                            {/* The server reports a refused sign-in against the email. */}
+                                            {credForm.formState.errors.email && (
+                                                <p className="field-error">{credForm.formState.errors.email.message}</p>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <div>
+                                            <label className="label" htmlFor="email">Email address</label>
+                                            <input
+                                                id="email" type="email" autoComplete="email" autoFocus
+                                                className={clsx("input", credForm.formState.errors.email && "input-error")}
+                                                placeholder="you@example.com"
+                                                {...credForm.register("email")}
+                                            />
+                                            {credForm.formState.errors.email && (
+                                                <p className="field-error">{credForm.formState.errors.email.message}</p>
+                                            )}
+                                        </div>
+                                    )}
 
                                     <div>
                                         <label className="label" htmlFor="password">Password</label>
@@ -357,6 +386,7 @@ export default function LoginPage() {
                                                 id="password"
                                                 type={showPassword ? "text" : "password"}
                                                 autoComplete="current-password"
+                                                autoFocus={!!returning}
                                                 className={clsx("input pr-10", credForm.formState.errors.password && "input-error")}
                                                 placeholder="••••••••"
                                                 {...credForm.register("password")}

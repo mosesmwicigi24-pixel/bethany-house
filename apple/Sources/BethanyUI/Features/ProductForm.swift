@@ -9,7 +9,7 @@ import BethanyKit
 @Observable
 final class ProductFormModel {
     struct PriceRow: Identifiable { let id = UUID(); var rowId: Int?; var currency: String; var regular = ""; var sale = ""; var cost = ""; var saleStart = ""; var saleEnd = "" }
-    struct Measurement: Identifiable { let id = UUID(); var name = ""; var unit = ""; var required = true }
+    struct Measurement: Identifiable, Equatable { let id = UUID(); var name = ""; var unit = ""; var required = true }
     struct Feature: Identifiable { let id = UUID(); var icon = ""; var text = "" }
 
     var product: JSONValue?
@@ -29,6 +29,18 @@ final class ProductFormModel {
     var prices: [PriceRow] = [PriceRow(rowId: nil, currency: "KES")]
     var metaTitle = ""; var metaDescription = ""; var metaKeywords = ""; var canonical = ""; var ogTitle = ""; var ogDescription = ""
     var measurements: [Measurement] = []
+    // Profile drafts are separate from the old shared list. Unsaved changes
+    // to one profile must never be sent when saving the other.
+    var menMeasurements: [Measurement] = []
+    var ladiesMeasurements: [Measurement] = []
+    var menBaseline: [Measurement] = []
+    var ladiesBaseline: [Measurement] = []
+    var menConfigured = false
+    var ladiesConfigured = false
+    var profileVersions: [String: String] = [:]
+    static let menFields = ["Neck", "Shoulders", "Sleeves", "Wrist", "Arm Hole", "Upper Arm", "Chest", "Stomach", "Shirt Length", "Full Length"]
+    static let ladiesFields = ["Neck", "Shoulders", "Sleeves", "Wrist", "Arm Hole", "Upper Arm", "Bodice", "Waist", "Hips", "Blouse Length", "Full Length"]
+    var hasProfileDraftChanges: Bool { menMeasurements != menBaseline || ladiesMeasurements != ladiesBaseline }
     var features: [Feature] = []
     var stageIds: Set<Int> = []
     var taxRateIds: Set<Int> = []
@@ -57,6 +69,17 @@ final class ProductFormModel {
         metaTitle = seo?["meta_title"]?.string ?? ""; metaDescription = seo?["meta_description"]?.string ?? ""; metaKeywords = seo?["meta_keywords"]?.string ?? ""
         canonical = seo?["canonical_url"]?.string ?? ""; ogTitle = seo?["og_title"]?.string ?? ""; ogDescription = seo?["og_description"]?.string ?? ""
         measurements = (p["measurements"]?.array ?? []).map { Measurement(name: $0["name"]?.string ?? "", unit: $0["unit"]?.string ?? "", required: $0["required"]?.bool ?? true) }
+        func profile(_ key: String, defaults: [String]) -> (Bool, [Measurement]) {
+            guard let rows = p["measurement_profiles"]?[key]?.array else {
+                return (false, defaults.map { Measurement(name: $0, unit: "Inches") })
+            }
+            return (true, rows.map { Measurement(name: $0["name"]?.string ?? "", unit: $0["unit"]?.string ?? "", required: $0["required"]?.bool ?? true) })
+        }
+        (menConfigured, menMeasurements) = profile("men", defaults: Self.menFields)
+        (ladiesConfigured, ladiesMeasurements) = profile("ladies", defaults: Self.ladiesFields)
+        menBaseline = menMeasurements; ladiesBaseline = ladiesMeasurements
+        profileVersions = [:]
+        for key in ["men", "ladies"] { if let version = p["measurement_profile_versions"]?[key]?.string { profileVersions[key] = version } }
         features = (p["features"]?.array ?? []).map { Feature(icon: $0["icon"]?.string ?? "", text: $0["text"]?.string ?? "") }
         stageIds = Set((p["production_stage_ids"]?.array ?? []).compactMap(\.int))
         taxRateIds = Set((p["tax_rate_ids"]?.array ?? []).compactMap(\.int))
@@ -114,6 +137,9 @@ struct ProductFormView: View {
     @State private var taxRates: [JRow] = []
     @State private var saving = false
     @State private var error: APIError?
+    @State private var measurementProfile = "men"
+    @State private var savingProfile = false
+    @State private var profileMessage: String?
 
     private var isEditing: Bool { id != nil }
     private var canSave: Bool { isEditing ? env.session.can("products.edit") : env.session.can("products.create") }
@@ -157,7 +183,7 @@ struct ProductFormView: View {
             }
             if canSave {
                 Button { Task { await save() } } label: { if saving { ProgressView().controlSize(.small) } else { Text(isEditing ? "Save" : "Create product") } }
-                    .buttonStyle(.borderedProminent).tint(Theme.Palette.brand).disabled(saving || model.name.isEmpty || model.sku.isEmpty)
+                    .buttonStyle(.borderedProminent).tint(Theme.Palette.brand).disabled(saving || savingProfile || model.name.isEmpty || model.sku.isEmpty || model.hasProfileDraftChanges)
             } else if canEditCost {
                 Text("You hold cost only: propose a KES cost on the Pricing tab.").font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
             }
@@ -268,12 +294,80 @@ struct ProductFormView: View {
 
     private var measurementsTab: some View {
         @Bindable var m = model
-        return SectionCard("Measurements taken for a made-to-order piece") {
+        return VStack(alignment: .leading, spacing: Theme.Space.m) {
+          if id != nil, !model.profileVersions.isEmpty {
+            SectionCard("Measurement sheets") {
+                Text("Keep separate sheets for each garment pattern. Save each sheet on its own.")
+                    .font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
+                Picker("Measurement sheet", selection: $measurementProfile) {
+                    Text("Men").tag("men"); Text("Ladies").tag("ladies")
+                }.pickerStyle(.segmented).disabled(savingProfile)
+                let configured = measurementProfile == "men" ? m.menConfigured : m.ladiesConfigured
+                Text(configured ? "Saved sheet" : "Suggested fields · not saved yet")
+                    .font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
+                if measurementProfile == "men" { measurementRows($m.menMeasurements) }
+                else { measurementRows($m.ladiesMeasurements) }
+                if let profileMessage { Text(profileMessage).font(Theme.Font.caption).foregroundStyle(Theme.Palette.danger) }
+                if canSave {
+                    Button { Task { await saveMeasurementProfile() } } label: {
+                        if savingProfile { ProgressView().controlSize(.small) }
+                        else { Label("Save \(measurementProfile == "men" ? "Men" : "Ladies") sheet", systemImage: "checkmark.circle") }
+                    }.buttonStyle(.borderedProminent).tint(Theme.Palette.brand).disabled(savingProfile || saving)
+                }
+                if model.hasProfileDraftChanges {
+                    Text("Save your sheet changes before saving the product.").font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
+                }
+            }
+          }
+          SectionCard("Existing shared measurements") {
+            Text("Used by existing sales flows until a measurement sheet is selected.")
+                .font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
             ForEach($m.measurements) { $mm in
                 HStack { TextField("Name (e.g. Chest)", text: $mm.name).textFieldStyle(.roundedBorder); TextField("Unit", text: $mm.unit).textFieldStyle(.roundedBorder).frame(width: 80); Toggle("Required", isOn: $mm.required).font(Theme.Font.caption); Button { m.measurements.removeAll { $0.id == mm.id } } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain).foregroundStyle(Theme.Palette.danger) }
             }
             Button { m.measurements.append(.init()) } label: { Label("Add measurement", systemImage: "plus") }.font(Theme.Font.secondary)
+          }
         }
+    }
+
+    private func measurementRows(_ rows: Binding<[ProductFormModel.Measurement]>) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            ForEach(rows) { $row in
+                HStack {
+                    TextField("Measurement", text: $row.name).textFieldStyle(.roundedBorder)
+                    TextField("Unit", text: $row.unit).textFieldStyle(.roundedBorder).frame(width: 80)
+                    Toggle("Required", isOn: $row.required).font(Theme.Font.caption)
+                    Button { rows.wrappedValue.removeAll { $0.id == row.id } } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.plain).foregroundStyle(Theme.Palette.danger).accessibilityLabel("Remove \(row.name)")
+                }
+            }
+            Button { rows.wrappedValue.append(.init(unit: "Inches")) } label: { Label("Add measurement", systemImage: "plus") }
+        }.disabled(savingProfile || !canSave)
+    }
+
+    private func saveMeasurementProfile() async {
+        guard let id, let version = model.profileVersions[measurementProfile], canSave else { return }
+        let profile = measurementProfile
+        let rows = profile == "men" ? model.menMeasurements : model.ladiesMeasurements
+        let payload: JSONValue = .object([
+            "expected_version": .string(version),
+            "fields": .array(rows.map { .object(["name": .string($0.name), "unit": $0.unit.isEmpty ? .null : .string($0.unit), "required": .bool($0.required)]) }),
+        ])
+        savingProfile = true; profileMessage = nil
+        defer { savingProfile = false }
+        do {
+            let response = try await env.session.client.put("/v1/admin/products/\(id)/measurement-profiles/\(profile)", json: payload)
+            guard let newVersion = response.json?["version"]?.string, let fields = response.json?["fields"]?.array else {
+                profileMessage = "The server did not confirm the save. Reload before trying again."; return
+            }
+            let saved = fields.map { ProductFormModel.Measurement(name: $0["name"]?.string ?? "", unit: $0["unit"]?.string ?? "", required: $0["required"]?.bool ?? false) }
+            model.profileVersions[profile] = newVersion
+            if profile == "men" { model.menMeasurements = saved; model.menBaseline = saved; model.menConfigured = true }
+            else { model.ladiesMeasurements = saved; model.ladiesBaseline = saved; model.ladiesConfigured = true }
+            env.toasts.show("\(profile == "men" ? "Men" : "Ladies") sheet saved", tone: .success)
+        } catch let e as APIError {
+            profileMessage = e.status == 409 ? "This sheet changed elsewhere. Reload to review before saving." : (e.firstFieldError ?? e.message)
+        } catch { profileMessage = "Could not confirm the save. Reload to check before trying again." }
     }
 
     private var stagesTab: some View {

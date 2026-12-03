@@ -10,6 +10,7 @@ use App\Services\NotificationService;
 use App\Services\ActivityLogService;
 use App\Services\ReceiptService;
 use Illuminate\Http\Request;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -1305,31 +1306,89 @@ class PaymentController extends Controller
     // Transaction list (admin)
     // =========================================================================
 
+    /** Keep the ledger and its CSV on the same filters and scoped order search. */
+    private function filterTransactions(Builder $query, Request $request): void
+    {
+        if ($request->filled('status'))            $query->where('payments.status', $request->input('status'));
+        if ($request->filled('payment_method'))    $query->where('payments.payment_method', $request->input('payment_method'));
+        if ($request->filled('currency_code'))     $query->where('payments.currency_code', $request->input('currency_code'));
+        if ($request->filled('requires_approval')) $query->where('payments.requires_approval', $request->boolean('requires_approval'));
+        if ($request->filled('start_date'))        $query->whereDate('payments.created_at', '>=', $request->input('start_date'));
+        if ($request->filled('end_date'))          $query->whereDate('payments.created_at', '<=', $request->input('end_date'));
+        if ($request->filled('min_amount'))        $query->where('payments.amount', '>=', $request->input('min_amount'));
+        if ($request->filled('max_amount'))        $query->where('payments.amount', '<=', $request->input('max_amount'));
+
+        $term = trim((string) $request->input('search', ''));
+        if ($term === '') return;
+
+        $match = \App\Support\CustomerSearch::contains($term);
+        $contacts = \App\Support\SalesSearch::contactsAllowed($request->user(), 'payments.view', $term)
+            && \App\Support\CustomerContacts::isFull(\App\Support\CustomerContacts::policyFor($request->user(), 'payments.view'));
+        $contactTerm = \App\Support\SalesSearch::isContactTerm($term);
+        if ($contactTerm && !$contacts) {
+            // A payment number or name may itself contain a contact; matching
+            // it would reveal a hidden contact by whether any row exists.
+            $query->whereRaw('1 = 0');
+            return;
+        }
+        $viewOrders = $request->user()?->can('orders.view') ?? false;
+        $orderContacts = $viewOrders && $contacts
+            && \App\Support\CustomerContacts::isFull(\App\Support\CustomerContacts::policyFor($request->user(), 'orders.view'));
+        $viewQuotations = $viewOrders && ($request->user()?->can('quotations.view') ?? false);
+        $quoteContacts = $orderContacts && \App\Support\SalesSearch::contactsAllowed($request->user(), 'quotations.view', $term);
+        // Separate roles can allow payment contacts but mask order contacts.
+        // Do not probe order names/numbers with a contact-shaped search then.
+        $searchOrders = $viewOrders && (!$contactTerm || $orderContacts);
+        $phone = $contacts ? \App\Support\CustomerSearch::wholePhone($term) : null;
+
+        $query->where(function ($q) use ($match, $term, $contacts, $searchOrders, $orderContacts, $viewQuotations, $quoteContacts, $phone) {
+            \App\Support\SalesSearch::matchText($q, 'payments.payment_number', $match, $contacts);
+            if ($contacts) {
+                // Provider references sometimes contain a phone or email; a
+                // masked viewer must not infer those contacts by matching.
+                $q->orWhere('payments.provider_reference', 'ILIKE', $match)
+                    ->orWhere('payments.provider_transaction_id', 'ILIKE', $match)
+                    ->orWhere('payments.phone_number', 'ILIKE', $match);
+                \App\Support\SalesSearch::orWherePhoneFragment($q, 'payments.phone_number', $term);
+                if ($phone !== null) $q->orWhereRaw('normalize_phone(payments.phone_number) = normalize_phone(?)', [$term]);
+            }
+            // A ledger grant alone must not reveal order matches. whereHas
+            // retains Order's ViewerScope once the separate capability exists.
+            if ($searchOrders) $q->orWhereHas('order', function ($orders) use ($match, $term, $orderContacts, $viewQuotations, $quoteContacts, $phone) {
+                $orders->where(function ($order) use ($match, $term, $orderContacts, $viewQuotations, $quoteContacts, $phone) {
+                    \App\Support\SalesSearch::matchText($order, 'orders.order_number', $match, $orderContacts);
+                    \App\Support\SalesSearch::matchText($order, 'orders.customer_first_name', $match, $orderContacts, true);
+                    \App\Support\SalesSearch::matchText($order, 'orders.customer_last_name', $match, $orderContacts, true);
+                    if ($orderContacts) {
+                        $order->orWhere('orders.customer_email', 'ILIKE', $match)
+                            ->orWhere('orders.customer_phone', 'ILIKE', $match);
+                        \App\Support\SalesSearch::orWherePhoneFragment($order, 'orders.customer_phone', $term);
+                        if ($phone !== null) $order->orWhereRaw('normalize_phone(orders.customer_phone) = normalize_phone(?)', [$term]);
+                    }
+                    $order->orWhereExists(function ($documents) use ($match, $orderContacts) {
+                        $documents->selectRaw('1')->from('sales_documents')
+                            ->whereColumn('sales_documents.documentable_id', 'orders.id')
+                            ->where('sales_documents.documentable_type', Order::class)
+                            ->whereIn('sales_documents.type', ['invoice', 'receipt']);
+                        \App\Support\SalesSearch::matchText($documents, 'sales_documents.number', $match, $orderContacts);
+                    });
+                    if ($viewQuotations) {
+                        $quotes = \App\Models\Quotation::query()->selectRaw('1')
+                            ->whereColumn('quotations.converted_order_id', 'orders.id');
+                        \App\Support\SalesSearch::matchText($quotes, 'quotations.quote_number', $match, $quoteContacts);
+                        $order->orWhereExists($quotes->toBase());
+                    }
+                });
+            });
+        });
+    }
+
     public function allTransactions(Request $request)
     {
         $query = Payment::with(['order:id,order_number,customer_first_name,customer_last_name,currency_code'])
             ->orderBy('payments.created_at', 'desc');
 
-        if ($request->filled('status'))            $query->where('status', $request->status);
-        if ($request->filled('payment_method'))    $query->where('payment_method', $request->payment_method);
-        if ($request->filled('currency_code'))     $query->where('currency_code', $request->currency_code);
-        if ($request->filled('requires_approval')) $query->where('requires_approval', (bool) $request->requires_approval);
-        if ($request->filled('start_date'))        $query->whereDate('payments.created_at', '>=', $request->start_date);
-        if ($request->filled('end_date'))          $query->whereDate('payments.created_at', '<=', $request->end_date);
-        if ($request->filled('min_amount'))        $query->where('amount', '>=', $request->min_amount);
-        if ($request->filled('max_amount'))        $query->where('amount', '<=', $request->max_amount);
-
-        if ($request->filled('search')) {
-            $s = $request->search;
-            $query->where(function ($q) use ($s) {
-                $q->where('payment_number',      'ILIKE', "%{$s}%")
-                  ->orWhere('provider_reference', 'ILIKE', "%{$s}%")
-                  ->orWhereHas('order', fn ($q2) => $q2->where('order_number',        'ILIKE', "%{$s}%")
-                      ->orWhere('customer_first_name', 'ILIKE', "%{$s}%")
-                      ->orWhere('customer_last_name',  'ILIKE', "%{$s}%")
-                  );
-            });
-        }
+        $this->filterTransactions($query, $request);
 
         $perPage      = min((int) $request->get('per_page', 20), 100);
         $transactions = $query->paginate($perPage);
@@ -1433,18 +1492,7 @@ class PaymentController extends Controller
             ->orderBy('created_at', 'desc')
             ->limit(5000);
 
-        if ($request->filled('status'))         $query->where('status', $request->input('status'));
-        if ($request->filled('payment_method')) $query->where('payment_method', $request->input('payment_method'));
-        if ($request->filled('currency_code'))  $query->where('currency_code', $request->input('currency_code'));
-        if ($request->filled('start_date'))     $query->whereDate('payments.created_at', '>=', $request->input('start_date'));
-        if ($request->filled('end_date'))       $query->whereDate('payments.created_at', '<=', $request->input('end_date'));
-        if ($request->filled('min_amount'))     $query->where('amount', '>=', $request->input('min_amount'));
-        if ($request->filled('max_amount'))     $query->where('amount', '<=', $request->input('max_amount'));
-        if ($request->filled('search')) {
-            $term = $request->input('search');
-            $query->where(fn ($q) => $q->where('payment_number', 'ILIKE', "%{$term}%")
-                ->orWhereHas('order', fn ($o) => $o->where('order_number', 'ILIKE', "%{$term}%")));
-        }
+        $this->filterTransactions($query, $request);
 
         $out = fopen('php://temp', 'r+');
         fwrite($out, "\xEF\xBB\xBF");

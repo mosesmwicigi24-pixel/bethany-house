@@ -195,8 +195,10 @@ export default function PaymentMethodsPage() {
     const [deleting, setDeleting] = useState<PaymentMethodSetup | null>(null);
     // Phase 3C: whether payments wait for review (settlement) is proposed by
     // finance and signed by the super admin; the rest is the super admin's.
-    const { can } = usePermissions();
+    const { can, canAny } = usePermissions();
     const canEdit = can("settings.edit");
+    // Edit is also the proposer's on the API (the settlement proposal).
+    const canEditOrPropose = canAny("settings.edit", "settings.financial_propose");
     const [effectiveFrom, setEffectiveFrom] = useState("");
 
     const { data, isLoading } = useQuery({
@@ -391,12 +393,14 @@ export default function PaymentMethodsPage() {
                         title="No payment methods configured"
                         description="Add M-PESA as the default, then Paystack for card payments."
                         action={
-                            <button
-                                onClick={openCreate}
-                                className="btn-primary btn-sm"
-                            >
-                                Add Payment Method
-                            </button>
+                            canEdit ? (
+                                <button
+                                    onClick={openCreate}
+                                    className="btn-primary btn-sm"
+                                >
+                                    Add Payment Method
+                                </button>
+                            ) : undefined
                         }
                     />
                 ) : (
@@ -478,13 +482,13 @@ export default function PaymentMethodsPage() {
                                                 ? "Disable"
                                                 : "Enable"}
                                         </button>}
-                                        <button
+                                        {canEditOrPropose && <button
                                             onClick={() => openEdit(method)}
                                             className="btn-ghost btn-sm"
                                             aria-label="Edit"
                                         >
                                             <EditIcon />
-                                        </button>
+                                        </button>}
                                         {canEdit && <button
                                             onClick={() => setDeleting(method)}
                                             className="btn-ghost btn-sm text-danger hover:bg-danger-light"

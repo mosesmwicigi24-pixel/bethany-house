@@ -47,6 +47,16 @@ abstract class ProposalHandler extends ApprovalHandler
     /** Any one of these lets a person propose this change. */
     abstract public function makerPermissions(): array;
 
+    /**
+     * Why this maker may not propose a change to THIS subject, or null. The
+     * maker permission says "this kind of change"; this says "this record"
+     * (a product somebody else added, for a person who edits only their own).
+     */
+    public function refusalFor(User $maker, int $subjectId): ?string
+    {
+        return null;
+    }
+
     /** The live values of the guarded fields, or null when the subject does not exist. */
     abstract public function current(int $subjectId): ?array;
 
@@ -58,6 +68,17 @@ abstract class ProposalHandler extends ApprovalHandler
      * ValidationException). Returns only fields this event guards.
      */
     abstract public function normalise(array $new, int $subjectId): array;
+
+    /** Normalise with the actual maker when a rule depends on their authority. */
+    public function normaliseForMaker(array $new, int $subjectId, User $maker): array
+    {
+        return $this->normalise($new, $subjectId);
+    }
+
+    /** Reject a decision built against a different live snapshot. */
+    public function assertPreparedAgainst(array $live, array $new, int $subjectId): void
+    {
+    }
 
     /**
      * Measure a change: ['direct_basis' => ?float, 'band_basis' => ?float,

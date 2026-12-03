@@ -108,6 +108,7 @@ const EodReportSettingsPage = lazy(() => import("@/pages/pos/EodReportSettingsPa
 const OutstandingBalancesPage = lazy(() => import("@/pages/pos/OutstandingBalancesPage"));
 
 const OrdersPage = lazy(() => import("@/pages/sales/orders/OrdersListPage"));
+const SalesSearchPage = lazy(() => import("@/pages/sales/search/SalesSearchPage"));
 const PendingQueuePage = lazy(() => import("@/pages/sales/orders/PendingQueuePage"));
 const QuotationsPage = lazy(() => import("@/pages/sales/quotations/QuotationsPage"));
 const InvoicesPage = lazy(() => import("@/pages/sales/invoices/InvoicesPage"));
@@ -558,6 +559,11 @@ export default function App() {
                             }
                         />
                         {/* ── Sales / Orders ────────────────────────────────── */}
+                        <Route path="/sales/search" element={
+                            <ProtectedRoute anyOf={["orders.view", "quotations.view"]}>
+                                <Suspense fallback={<PageLoader />}><SalesSearchPage /></Suspense>
+                            </ProtectedRoute>
+                        } />
                         <Route
                             path="/sales/orders"
                             element={
@@ -1321,7 +1327,7 @@ export default function App() {
                         <Route
                             path="/catalogue/products/clips"
                             element={
-                                <ProtectedRoute permission="products.edit">
+                                <ProtectedRoute permission="products.edit_any">
                                 <Suspense fallback={<PageLoader />}>
                                     <BulkClipsPage />
                                 </Suspense>

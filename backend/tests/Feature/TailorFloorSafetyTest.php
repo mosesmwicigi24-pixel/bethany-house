@@ -536,7 +536,7 @@ class TailorFloorSafetyTest extends TestCase
             'she was removed from the thread with the task');
 
         Sanctum::actingAs($l['b']);
-        $this->getJson("/api/v1/admin/channels/{$channel->id}/messages")->assertForbidden();
+        $this->getJson("/api/v1/admin/channels/{$channel->id}/messages")->assertNotFound();
     }
 
     public function test_a_stale_membership_does_not_outlive_visibility(): void

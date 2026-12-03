@@ -1,3 +1,4 @@
+import { usePermissions } from "@/hooks/usePermissions";
 import { useState, useCallback } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -274,6 +275,8 @@ function CountryFields({ form, activeCurrencies }: CountryFieldsProps) {
 // ── Component ──────────────────────────────────────────────────────────────────
 
 export default function CountriesPage() {
+    const { canAny } = usePermissions();
+    const canManage = canAny("settings.edit", "setup.technical");
     const qc = useQueryClient();
     const toast = useToastStore();
     const table = useTableState({ defaultSortBy: "name", defaultPerPage: 50 });
@@ -420,12 +423,14 @@ export default function CountriesPage() {
                         </p>
                         <p className="text-2xs text-surface-500">Shipping</p>
                     </div>
-                    <button
-                        onClick={openCreate}
-                        className="btn-primary shrink-0"
-                    >
-                        + Add Country
-                    </button>
+                    {canManage && (
+                        <button
+                            onClick={openCreate}
+                            className="btn-primary shrink-0"
+                        >
+                            + Add Country
+                        </button>
+                    )}
                 </div>
             </div>
 
@@ -578,6 +583,7 @@ export default function CountriesPage() {
                             render: (row) => {
                                 const c = row as unknown as Country;
                                 const isKenya = c.code === "KE";
+                                if (!canManage) return null;
                                 return (
                                     <div className="flex items-center gap-1">
                                         <button

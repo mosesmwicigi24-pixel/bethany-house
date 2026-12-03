@@ -283,9 +283,9 @@ export interface PendingQueueSummary {
 
 export const ordersApi = {
     /** The unconfirmed-order worklist, sorted by value x age. */
-    pendingQueue: () =>
-        get<{ summary: PendingQueueSummary; rows: PendingQueueRow[] }>(
-            "/v1/admin/orders/pending-queue"),
+    pendingQueue: (params?: { search?: string; start_date?: string; end_date?: string }) =>
+        get<{ summary: PendingQueueSummary; matches: { total_count: number; shown_count: number; limit: number }; rows: PendingQueueRow[] }>(
+            "/v1/admin/orders/pending-queue", { params }),
 
     // The endpoint returns Laravel's paginator as-is: total / current_page /
     // last_page / per_page sit at the TOP level, beside `data`, not under a

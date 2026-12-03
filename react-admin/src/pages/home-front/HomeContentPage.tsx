@@ -1,3 +1,4 @@
+import { usePermissions } from "@/hooks/usePermissions";
 import { useState, type ChangeEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -74,6 +75,8 @@ const DEFAULTS: FormValues = {
 };
 
 export default function HomeContentPage() {
+    const { can } = usePermissions();
+    const canManage = can("marketing.manage");
     const qc = useQueryClient();
     const toast = useToastStore();
     const [modalOpen, setModalOpen] = useState(false);
@@ -210,9 +213,11 @@ export default function HomeContentPage() {
                                 title={slot.label}
                                 description={slot.hint}
                                 actions={
-                                    <button className="btn-secondary btn-sm" onClick={() => openCreate(slot)}>
-                                        + Add
-                                    </button>
+                                    canManage ? (
+                                        <button className="btn-secondary btn-sm" onClick={() => openCreate(slot)}>
+                                            + Add
+                                        </button>
+                                    ) : undefined
                                 }
                             >
                                 {rows.length === 0 ? (
@@ -241,8 +246,12 @@ export default function HomeContentPage() {
                                                         <div className="text-xs text-surface-500">{"★".repeat(Number(b.styles?.rating))} · {String(b.styles?.eyebrow ?? "")}</div>
                                                     ) : null}
                                                 </div>
-                                                <button className="btn-ghost btn-sm" onClick={() => openEdit(b)}>Edit</button>
-                                                <button className="btn-ghost btn-sm" onClick={() => setDeleting(b)}>Delete</button>
+                                                {canManage && (
+                                                    <>
+                                                        <button className="btn-ghost btn-sm" onClick={() => openEdit(b)}>Edit</button>
+                                                        <button className="btn-ghost btn-sm" onClick={() => setDeleting(b)}>Delete</button>
+                                                    </>
+                                                )}
                                             </div>
                                         ))}
                                     </div>

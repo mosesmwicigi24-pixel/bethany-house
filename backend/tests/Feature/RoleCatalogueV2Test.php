@@ -188,6 +188,9 @@ class RoleCatalogueV2Test extends TestCase
         'admin' => [
             // 3C (2026_10_03_530001): cost edits and the customer pricing rate are proposals.
             'products.edit_cost', 'settings.pricing_rate_propose',
+            // Uploader gate (2026_12_02_100000): split out of products.edit, so the
+            // catalogue's own editor keeps publishing and reaching every product.
+            'products.publish', 'products.edit_any',
             // 4B part 1 (2026_10_03_440002): every till, read-only.
             'pos.tills_view_all',
             // 4D (2026_10_03_480001): works across every outlet — the grant
@@ -245,6 +248,12 @@ class RoleCatalogueV2Test extends TestCase
         'procurement_manager' => [
             // 3C (2026_10_03_530001): proposes cost changes.
             'products.edit_cost',
+        ],
+        // Read-only, for the chat agent's service account beside its working
+        // role (owner's ask, 2026-11-24): what a customer has ordered, across
+        // every channel. Nothing that writes; no bundle, so no @self grants.
+        'customer_history_reader' => [
+            'customers.insights', 'customers.view',
         ],
         // A role added after v2 (owner's ask, 2026-10-15) — created by sync,
         // so its whole shape lives here. products.view arrives as

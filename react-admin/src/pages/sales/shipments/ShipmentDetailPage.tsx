@@ -512,8 +512,9 @@ export default function ShipmentDetailPage() {
 
     const isDelivered  = s.status === "delivered";
     const isCancelled  = s.status === "cancelled";
-    const canDeliver   = !isDelivered && !isCancelled;
-    const canCancel    = !isDelivered && !isCancelled;
+    const canTrack     = can("shipment.manage_tracking");
+    const canDeliver   = canTrack && !isDelivered && !isCancelled;
+    const canCancel    = canTrack && !isDelivered && !isCancelled;
     const canEdit      = can("shipment.edit") && !isDelivered && !isCancelled;
     const customerName = [s.customer_first_name, s.customer_last_name].filter(Boolean).join(" ") || null;
 
@@ -568,10 +569,12 @@ export default function ShipmentDetailPage() {
 
                 {/* Action bar */}
                 <div className="px-5 py-3 bg-surface-50 border-b border-line flex flex-wrap items-center gap-2 sm:px-8">
-                    <button onClick={() => setShowAddTracking(true)}
-                        className="btn-sm bg-brand-600 text-white rounded-xl px-3 py-1.5 text-xs font-semibold hover:bg-brand-700">
-                        + Add Tracking Event
-                    </button>
+                    {canTrack && (
+                        <button onClick={() => setShowAddTracking(true)}
+                            className="btn-sm bg-brand-600 text-white rounded-xl px-3 py-1.5 text-xs font-semibold hover:bg-brand-700">
+                            + Add Tracking Event
+                        </button>
+                    )}
                     {canEdit && (
                         <button onClick={() => setShowEditShipment(true)}
                             className="btn-sm bg-white border border-surface-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-surface-700 hover:border-surface-300">

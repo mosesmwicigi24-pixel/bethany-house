@@ -97,8 +97,10 @@ export default function TaxRatesPage() {
     const [deleting, setDeleting] = useState<TaxRate | null>(null);
     // Phase 3C: what a rate charges is proposed (finance) and signed by the
     // super admin; the rest of a tax rate is the super admin's to edit.
-    const { can } = usePermissions();
+    const { can, canAny } = usePermissions();
     const canEdit = can("settings.edit");
+    // Enable/Disable and Edit are also the proposer's on the API.
+    const canEditOrPropose = canAny("settings.edit", "settings.financial_propose");
     const [effectiveFrom, setEffectiveFrom] = useState("");
 
     const { data, isLoading } = useQuery({
@@ -206,12 +208,14 @@ export default function TaxRatesPage() {
                         title="No tax rates configured"
                         description="Add VAT 16% for Kenya to get started. Required for correct pricing on POS and checkout."
                         action={
-                            <button
-                                onClick={openCreate}
-                                className="btn-primary btn-sm"
-                            >
-                                Add Tax Rate
-                            </button>
+                            canEdit ? (
+                                <button
+                                    onClick={openCreate}
+                                    className="btn-primary btn-sm"
+                                >
+                                    Add Tax Rate
+                                </button>
+                            ) : undefined
                         }
                     />
                 ) : (
@@ -263,21 +267,25 @@ export default function TaxRatesPage() {
                                     </p>
                                 </div>
                                 <div className="flex items-center gap-1.5 shrink-0">
-                                    <button
-                                        onClick={() =>
-                                            toggleMutation.mutate(tax.id)
-                                        }
-                                        className="btn-ghost btn-sm text-xs"
-                                    >
-                                        {tax.is_active ? "Disable" : "Enable"}
-                                    </button>
-                                    <button
-                                        onClick={() => openEdit(tax)}
-                                        className="btn-ghost btn-sm"
-                                        aria-label="Edit"
-                                    >
-                                        <EditIcon />
-                                    </button>
+                                    {canEditOrPropose && (
+                                        <>
+                                            <button
+                                                onClick={() =>
+                                                    toggleMutation.mutate(tax.id)
+                                                }
+                                                className="btn-ghost btn-sm text-xs"
+                                            >
+                                                {tax.is_active ? "Disable" : "Enable"}
+                                            </button>
+                                            <button
+                                                onClick={() => openEdit(tax)}
+                                                className="btn-ghost btn-sm"
+                                                aria-label="Edit"
+                                            >
+                                                <EditIcon />
+                                            </button>
+                                        </>
+                                    )}
                                     {canEdit && !tax.is_default && (
                                         <button
                                             onClick={() => setDeleting(tax)}

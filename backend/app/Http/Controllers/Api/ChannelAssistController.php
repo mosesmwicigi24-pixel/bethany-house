@@ -22,10 +22,11 @@ class ChannelAssistController extends Controller
     public function run(Request $request, int $id)
     {
         $user    = $request->user();
-        $channel = Channel::findOrFail($id);
-        $isMember = DB::table('channel_members')->where('channel_id', $channel->id)->where('user_id', $user->id)->exists();
+        // Not yours reads exactly as not there (ChannelController::NOT_FOUND).
+        $channel  = Channel::find($id);
+        $isMember = $channel && DB::table('channel_members')->where('channel_id', $channel->id)->where('user_id', $user->id)->exists();
         if (!$isMember) {
-            abort(403, 'You are not a member of this channel.');
+            abort(404, ChannelController::NOT_FOUND);
         }
 
         $v = $request->validate([
