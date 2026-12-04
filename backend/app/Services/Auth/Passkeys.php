@@ -193,7 +193,14 @@ class Passkeys
         foreach ((array) config('security.passkeys.android_certificates', []) as $fingerprint) {
             $hex = str_replace(':', '', (string) $fingerprint);
             if (!preg_match('/\A[0-9a-fA-F]{64}\z/', $hex)) {
-                throw new \InvalidArgumentException('Invalid Android passkey certificate fingerprint.');
+                // A mistyped entry is left out and reported, never thrown: an
+                // exception here failed EVERY passkey check, the web's included,
+                // and charged each attempt to the person's step-up limiter. The
+                // app signed with that certificate stays refused (fails closed).
+                \Illuminate\Support\Facades\Log::error('passkeys: PASSKEY_ANDROID_CERTIFICATES holds an entry that is not a SHA-256 fingerprint; it is ignored', [
+                    'length' => strlen($hex),
+                ]);
+                continue;
             }
             $origins[] = 'android:apk-key-hash:' . self::b64url(hex2bin($hex));
         }

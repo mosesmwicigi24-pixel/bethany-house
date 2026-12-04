@@ -171,6 +171,32 @@ class PasskeysTest extends TestCase
         $this->postJson('/api/v1/admin/auth/step-up/passkey', ['credential' => $this->assertionResponse($options, $user)])->assertOk();
     }
 
+    public function test_a_mistyped_android_fingerprint_is_ignored_and_breaks_nothing_else(): void
+    {
+        // One bad entry beside a good one: the web origin and the good Android
+        // certificate still verify; the bad entry trusts nobody.
+        $good   = str_repeat('12', 32);
+        $origin = 'android:apk-key-hash:' . self::b64url(str_repeat("\x12", 32));
+        config(['security.passkeys.android_certificates' => ['not-a-fingerprint', str_repeat('ab', 31), $good]]);
+        \Illuminate\Support\Facades\Log::spy();
+
+        $user = $this->user();
+        Sanctum::actingAs($user);
+        $this->enrol($user);
+
+        $options = $this->postJson('/api/v1/admin/auth/step-up/passkey/options')->assertOk()->json('options');
+        $this->postJson('/api/v1/admin/auth/step-up/passkey', ['credential' => $this->assertionResponse($options, $user)])->assertOk();
+
+        $options = $this->postJson('/api/v1/admin/auth/step-up/passkey/options')->assertOk()->json('options');
+        $this->postJson('/api/v1/admin/auth/step-up/passkey', ['credential' => $this->assertionResponse($options, $user, origin: $origin)])->assertOk();
+
+        // The short entry's bytes are not an origin anyone can present.
+        $options = $this->postJson('/api/v1/admin/auth/step-up/passkey/options')->assertOk()->json('options');
+        $this->postJson('/api/v1/admin/auth/step-up/passkey', ['credential' => $this->assertionResponse($options, $user, origin: 'android:apk-key-hash:' . self::b64url(str_repeat("\xab", 31)))])->assertStatus(422);
+
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('error')->atLeast()->times(2);
+    }
+
     public function test_adding_a_passkey_needs_a_fresh_confirmation_first(): void
     {
         Sanctum::actingAs($this->user());

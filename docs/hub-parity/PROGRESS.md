@@ -510,3 +510,13 @@ Not verified on a device.
 - **Fix:** `android/app/src/test/resources/robolectric.properties` with `sdk=35`. The shipped apps still target 36; only the simulated test device is 35.
 - **Verified here:** `ShellRenderTest`, `KioskRenderTest`, `TailorsTextSizeTest` (13 tests) pass locally with the file; they failed at start-up without it. The full suite is left to CI on the PR.
 - **Left open:** moving Robolectric up to a version that simulates API 36 (it needs a newer JDK than the build's 17), then dropping the pin.
+
+## Two review findings on the passkey server code, fixed — 4 December 2026, Claude (done; nothing claimed)
+
+Independent review of PR #595 (owner's rule 7) found no blocker and two things to fix; the owner asked for both.
+
+- **Tailors package name.** The Android flavour ships as `com.tailorshub.com` (the owner's Play Console package), but the server's `ANDROID_TAILORS_PACKAGE` default was still `ke.co.bethanyhouse.tailors`, so `assetlinks.json` would have delegated sign-in to an app nobody ships and Credential Manager would refuse every passkey in Tailors Hub. Default, test and `docs/TAILORS_HUB.md` now say `com.tailorshub.com`; a test reads the name from `android/app/build.gradle.kts` so a rename on one side only fails CI.
+- **One mistyped fingerprint broke every passkey.** A malformed entry in `PASSKEY_ANDROID_CERTIFICATES` threw inside the ceremony set-up: every passkey check failed, the web's included, and each attempt counted against the person's step-up limiter. A bad entry is now left out and logged (its length only); that certificate's app stays refused. Test added.
+- `backend/.env.example` lists the three new keys.
+- **Verified here:** `PasskeysTest` + `WellKnownAppLinksTest`, 17 tests, pass on PostgreSQL. Full suite left to CI.
+- **Still open, not this change:** passkeys on a real Android phone against the server; production must serve `/.well-known/assetlinks.json` from Laravel (it redirected to `/admin/` when last checked); the live fingerprint values were not readable from here.
