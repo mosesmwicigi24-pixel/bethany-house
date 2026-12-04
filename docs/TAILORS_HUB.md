@@ -60,7 +60,7 @@ all read it. Change both files and both tests together.
 |---|---|---|
 | iPhone/iPad | scheme `HubMobile`, `ke.co.bethanyhouse.hub` | scheme `TailorsMobile`, `ke.co.bethanyhouse.tailors` |
 | Free Apple ID (`apple/scripts/personal-device.sh`) | `…hub.test` | `…tailors.test` |
-| Android | flavour `hub`, `ke.co.bethanyhouse.hub` | flavour `tailors`, `ke.co.bethanyhouse.tailors` |
+| Android | flavour `hub`, `ke.co.bethanyhouse.hub` | flavour `tailors`, `com.tailorshub.com` (the Play Console package; the server's `ANDROID_TAILORS_PACKAGE` default matches) |
 | Link scheme | `bethanyhub://`, Hub web links | `tailorshub://` only |
 
 Android: `./gradlew :app:assembleTailorsDebug` →

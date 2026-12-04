@@ -21,6 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material3.Icon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -47,12 +50,14 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ke.co.bethanyhouse.hub.LocalEnv
+import ke.co.bethanyhouse.hub.core.AppFlavor
 import ke.co.bethanyhouse.hub.core.ApiError
 import ke.co.bethanyhouse.hub.core.AuthService
 import ke.co.bethanyhouse.hub.core.SessionStore
 import ke.co.bethanyhouse.hub.ui.Palette
 import ke.co.bethanyhouse.hub.ui.Space
 import ke.co.bethanyhouse.hub.ui.components.ErrorState
+import ke.co.bethanyhouse.hub.core.ReturningUser
 import ke.co.bethanyhouse.hub.ui.components.FieldError
 import ke.co.bethanyhouse.hub.ui.hub
 import kotlinx.coroutines.launch
@@ -72,7 +77,7 @@ fun SignInScreen() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(Space.xl),
         ) {
-            Brand()
+            Brand(env.flavor == AppFlavor.TAILORS)
             val kioskEnded by env.kiosk.ended.collectAsStateWithLifecycle()
             kioskEnded?.let { reason ->
                 Surface(shape = MaterialTheme.shapes.medium, color = Palette.warningSoft, modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth()) {
@@ -93,31 +98,34 @@ fun SignInScreen() {
                     when (val s = snapshot.state) {
                         is SessionStore.State.TwoFactor -> TwoFactorStep()
                         is SessionStore.State.TwoFactorSetup -> TwoFactorSetupStep()
-                        else -> CredentialsStep(signingIn = s == SessionStore.State.SigningIn, startupError = snapshot.startupError)
+                        else -> CredentialsStep(signingIn = s == SessionStore.State.SigningIn, startupError = snapshot.startupError, returning = snapshot.returning)
                     }
                 }
             }
-            Text("Bethany House Hub · ${env.config.hubUrl.removePrefix("https://")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.hub.textTertiary)
+            Text("${if (env.flavor == AppFlavor.TAILORS) "Tailors Hub" else "Bethany House Hub"} · ${env.config.hubUrl.removePrefix("https://")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.hub.textTertiary)
         }
     }
 }
 
 @Composable
-private fun Brand() {
+private fun Brand(tailors: Boolean) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.s)) {
         Box(Modifier.size(56.dp).background(Palette.brand, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
-            Text("BH", style = MaterialTheme.typography.titleLarge, color = androidx.compose.ui.graphics.Color.White)
+            if (tailors) Icon(Icons.Default.ContentCut, contentDescription = null, tint = androidx.compose.ui.graphics.Color.White)
+            else Text("BH", style = MaterialTheme.typography.titleLarge, color = androidx.compose.ui.graphics.Color.White)
         }
-        Text("Bethany House", style = MaterialTheme.typography.headlineSmall)
-        Text("Sign in to the Hub", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.hub.textSecondary)
+        Text(if (tailors) "Tailors Hub" else "Bethany House", style = MaterialTheme.typography.headlineSmall)
+        Text(if (tailors) "Staff sign-in" else "Sign in to the Hub", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.hub.textSecondary)
     }
 }
 
 @Composable
-private fun CredentialsStep(signingIn: Boolean, startupError: ApiError?) {
+private fun CredentialsStep(signingIn: Boolean, startupError: ApiError?, returning: ReturningUser?) {
     val env = LocalEnv.current
     val scope = rememberCoroutineScope()
-    var email by remember { mutableStateOf("") }
+    // The last person on this device is asked for the password only
+    // (core/ReturningUser); "Not you?" gives the ordinary sign-in.
+    var email by remember(returning?.email) { mutableStateOf(returning?.email ?: "") }
     var password by remember { mutableStateOf("") }
     var remember by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<ApiError?>(null) }
@@ -134,11 +142,22 @@ private fun CredentialsStep(signingIn: Boolean, startupError: ApiError?) {
     if (startupError != null && startupError.isOffline) {
         Text("Can't reach Bethany House. Check the connection; anything you opened before will still be here when you sign in.", style = MaterialTheme.typography.bodySmall, color = Palette.warning)
     }
-    OutlinedTextField(
-        value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
-        isError = error?.field("email") != null,
-    )
+    if (returning != null) {
+        Text(
+            if (returning.name.isBlank()) "Welcome back" else "Welcome back, ${returning.name}",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text("Enter your password to carry on.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.hub.textSecondary)
+        Text(returning.email, style = MaterialTheme.typography.bodyMedium)
+        TextButton(onClick = { password = ""; error = null; env.session.forgetReturningUser() }) { Text("Not you? Use another account") }
+    } else {
+        OutlinedTextField(
+            value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+            isError = error?.field("email") != null,
+        )
+    }
+    // The server reports a refused sign-in against the email, shown either way.
     FieldError(error?.field("email"))
     OutlinedTextField(
         value = password, onValueChange = { password = it }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),

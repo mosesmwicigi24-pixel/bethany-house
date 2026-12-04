@@ -109,7 +109,7 @@ class KioskTest {
 }
 
 /** An in-memory SharedPreferences for JVM tests. */
-private class MemoryPrefs : SharedPreferences {
+internal class MemoryPrefs : SharedPreferences {
     private val map = mutableMapOf<String, Any?>()
     override fun getAll(): MutableMap<String, *> = map
     override fun getString(key: String?, defValue: String?): String? = map[key] as String? ?: defValue
