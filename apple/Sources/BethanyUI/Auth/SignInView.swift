@@ -78,18 +78,36 @@ struct SignInForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.l) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Email").font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
-                TextField("you@bethanyhouse.co.ke", text: $email)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("signin.email")
-                    .textContentType(.username)
-                    .focused($focus, equals: .email)
-                    .onSubmit { focus = .password }
-                    #if os(iOS)
-                    .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    #endif
-                FieldError(error?.errors["email"]?.first)
+            // The last person on this device is asked for the password only
+            // (BethanyKit/ReturningUser); "Not you?" gives the ordinary sign-in.
+            if let returning = session.returning {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(returning.name.isEmpty ? "Welcome back" : "Welcome back, \(returning.name)").font(.headline)
+                    Text("Enter your password to carry on.").font(Theme.Font.secondary).foregroundStyle(Theme.textSecondary)
+                    Text(returning.email).font(Theme.Font.secondary)
+                    Button("Not you? Use another account") {
+                        password = ""
+                        error = nil
+                        session.forgetReturningUser()
+                    }
+                    .buttonStyle(.plain).font(Theme.Font.secondary).foregroundStyle(Theme.Palette.brandDeep)
+                    // The server reports a refused sign-in against the email.
+                    FieldError(error?.errors["email"]?.first)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Email").font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
+                    TextField("you@bethanyhouse.co.ke", text: $email)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("signin.email")
+                        .textContentType(.username)
+                        .focused($focus, equals: .email)
+                        .onSubmit { focus = .password }
+                        #if os(iOS)
+                        .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        #endif
+                    FieldError(error?.errors["email"]?.first)
+                }
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Password").font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
@@ -111,13 +129,18 @@ struct SignInForm: View {
             }
             .buttonStyle(.primary)
             .accessibilityIdentifier("signin.submit")
-            .disabled(busy || email.isEmpty || password.isEmpty)
+            .disabled(busy || signInEmail.isEmpty || password.isEmpty)
             .keyboardShortcut(.defaultAction)
             Button("Forgot password?") { showReset = true }
                 .buttonStyle(.plain).font(Theme.Font.secondary).foregroundStyle(Theme.Palette.brandDeep)
         }
-        .onAppear { focus = .email }
-        .sheet(isPresented: $showReset) { ForgotPasswordView(email: email) }
+        .onAppear { focus = session.returning == nil ? .email : .password }
+        .sheet(isPresented: $showReset) { ForgotPasswordView(email: signInEmail) }
+    }
+
+    /// The remembered person's email, or the one typed.
+    private var signInEmail: String {
+        session.returning?.email ?? email.trimmingCharacters(in: .whitespaces)
     }
 
     private func submit() async {
@@ -125,7 +148,7 @@ struct SignInForm: View {
         defer { busy = false }
         error = nil
         do {
-            try await session.signIn(email: email.trimmingCharacters(in: .whitespaces), password: password, remember: remember)
+            try await session.signIn(email: signInEmail, password: password, remember: remember)
         } catch let e as APIError {
             error = e
         } catch {

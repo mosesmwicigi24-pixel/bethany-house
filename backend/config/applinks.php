@@ -32,6 +32,12 @@ return [
         // (upload key and Play App Signing key), as `keytool -list -v` prints
         // them: "AB:CD:...".
         'sha256_fingerprints' => array_values(array_filter(array_map('trim', explode(',', (string) env('ANDROID_SHA256_FINGERPRINTS', ''))))),
+        // The Play Console package the owner registered for Tailors Hub (the
+        // Android flavour's applicationId, android/app/build.gradle.kts). The two
+        // must be the same name, or the file below delegates sign-in to an app
+        // nobody ships and every passkey in Tailors Hub is refused.
+        'tailors_package' => env('ANDROID_TAILORS_PACKAGE', 'com.tailorshub.com'),
+        'tailors_sha256_fingerprints' => array_values(array_filter(array_map('trim', explode(',', (string) env('ANDROID_TAILORS_SHA256_FINGERPRINTS', ''))))),
     ],
 
     // Paths of the Hub the apps claim. Everything under /admin is the staff

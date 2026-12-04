@@ -104,6 +104,9 @@ a fine way to verify the pipeline end-to-end.)
 
 ## Verification
 
+Deployment incidents and verified recoveries are recorded in the
+[deployment ledger](DEPLOYMENT_LEDGER.md).
+
 ```bash
 # Timer is scheduled and firing
 systemctl status box-deploy.timer

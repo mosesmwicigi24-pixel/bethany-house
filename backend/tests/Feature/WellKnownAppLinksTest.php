@@ -32,7 +32,7 @@ class WellKnownAppLinksTest extends TestCase
 
     public function test_android_file_is_absent_until_a_fingerprint_is_set(): void
     {
-        config(['applinks.android.sha256_fingerprints' => []]);
+        config(['applinks.android.sha256_fingerprints' => [], 'applinks.android.tailors_sha256_fingerprints' => []]);
 
         $this->get(self::LINKS)->assertStatus(404);
     }
@@ -45,5 +45,31 @@ class WellKnownAppLinksTest extends TestCase
             ->assertJsonPath('0.target.package_name', 'ke.co.bethanyhouse.hub')
             ->assertJsonPath('0.target.sha256_cert_fingerprints', ['AA:BB', 'CC:DD'])
             ->assertJsonPath('0.relation.0', 'delegate_permission/common.handle_all_urls');
+    }
+
+    public function test_the_default_tailors_package_is_the_one_the_android_app_ships_as(): void
+    {
+        // Read from the build file, not repeated here: a rename on one side
+        // only is exactly the fault this guards (passkeys refused in the app).
+        $gradle = file_get_contents(base_path('../android/app/build.gradle.kts'));
+        $this->assertSame(1, preg_match('/create\("tailors"\)\s*\{.*?applicationId\s*=\s*"([^"]+)"/s', $gradle, $m));
+
+        $fresh = require base_path('config/applinks.php');
+        if (getenv('ANDROID_TAILORS_PACKAGE') === false) {
+            $this->assertSame($m[1], $fresh['android']['tailors_package']);
+        }
+        $this->assertSame('com.tailorshub.com', $m[1]);
+    }
+
+    public function test_android_file_keeps_hub_and_tailors_as_separate_targets(): void
+    {
+        config(['applinks.android.package' => 'ke.co.bethanyhouse.hub', 'applinks.android.sha256_fingerprints' => ['HUB'],
+            'applinks.android.tailors_package' => 'com.tailorshub.com', 'applinks.android.tailors_sha256_fingerprints' => ['TAILORS']]);
+        $this->get(self::LINKS)->assertOk()
+            ->assertJsonPath('0.target.package_name', 'ke.co.bethanyhouse.hub')
+            ->assertJsonPath('0.target.sha256_cert_fingerprints', ['HUB'])
+            ->assertJsonPath('1.target.package_name', 'com.tailorshub.com')
+            ->assertJsonPath('1.target.sha256_cert_fingerprints', ['TAILORS'])
+            ->assertJsonPath('1.relation.1', 'delegate_permission/common.get_login_creds');
     }
 }

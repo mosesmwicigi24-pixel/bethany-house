@@ -56,6 +56,8 @@ class SessionStore(
         val heldDownload: JsonElement? = null,
         val idleLockedOut: Boolean = false,
         val flavor: AppFlavor = AppFlavor.HUB,
+        /** Who last signed in on this device, shown on the sign-in screen ([ReturningUser]). */
+        val returning: ReturningUser? = null,
     ) {
         val home: Route get() = flavor.home(permissions)
         /** Signed in to an app this person may use (Tailors Hub needs production access). */
@@ -64,7 +66,7 @@ class SessionStore(
         fun allows(gate: NavGate) = gate.allows(permissions)
     }
 
-    private val _snapshot = MutableStateFlow(Snapshot(flavor = flavor))
+    private val _snapshot = MutableStateFlow(Snapshot(flavor = flavor, returning = ReturningUser.decode(store.get(RETURNING))))
     val snapshot: StateFlow<Snapshot> = _snapshot.asStateFlow()
     val current: Snapshot get() = _snapshot.value
 
@@ -156,14 +158,23 @@ class SessionStore(
     suspend fun signOut() {
         pushRegistrar?.unregister(this)
         runCatching { auth.logout() }
+        // Signing out by hand: the next person gets the ordinary sign-in.
+        store.remove(RETURNING)
         clearSession()
+    }
+
+    /** "Not you? Use another account" on the sign-in screen. */
+    fun forgetReturningUser() {
+        store.remove(RETURNING)
+        _snapshot.update { it.copy(returning = null) }
     }
 
     private suspend fun clearSession() {
         renewalJob?.cancel(); idleJob?.cancel()
         token = null
         store.remove(TOKEN); store.remove(ME_CACHE)
-        _snapshot.value = Snapshot(state = State.SignedOut, flavor = flavor)
+        // A session that ended on its own keeps the name for the sign-in screen.
+        _snapshot.value = Snapshot(state = State.SignedOut, flavor = flavor, returning = ReturningUser.decode(store.get(RETURNING)))
         waitersLock.withLock {
             pinWaiters.forEach { it.complete(false) }; pinWaiters.clear()
             stepUpWaiters.forEach { it.complete(false) }; stepUpWaiters.clear()
@@ -176,7 +187,9 @@ class SessionStore(
 
     private fun apply(me: Me) {
         store.set(ME_CACHE, me.encode())
-        _snapshot.update { it.copy(me = me, permissions = PermissionSet.of(me)) }
+        val returning = ReturningUser.of(me)
+        if (returning != null) store.set(RETURNING, returning.encode())
+        _snapshot.update { it.copy(me = me, permissions = PermissionSet.of(me), returning = returning ?: it.returning) }
     }
 
     // ── Activity, idle, renewal ──────────────────────────────────────────────
@@ -288,6 +301,7 @@ class SessionStore(
     companion object {
         private const val TOKEN = "bh_admin_token"
         private const val ME_CACHE = "bh_me_cache"
+        private const val RETURNING = "bh_returning_user"
 
         /** Seconds until the next renewal attempt. */
         fun renewalDelaySeconds(expiresAt: Instant?, now: Instant): Long {
