@@ -79,6 +79,16 @@ export interface AuditIntegrity {
     last_check: { ok: boolean; checked_at: string; details: unknown } | null;
 }
 
+export interface ConnectorState {
+    active: boolean;
+    /** The address to paste into Claude's "Add custom connector". */
+    url: string;
+    created_at: string | null;
+    last_used_at: string | null;
+    expires_at: string | null;
+    days: number;
+}
+
 export const profileApi = {
     // Get current user's profile
     get: () =>
@@ -164,6 +174,10 @@ export const profileApi = {
     // Passkeys (Touch ID / Face ID / security key) — the person's own list.
     // Adding and removing one is privileged: the server asks to confirm it's
     // you first (the client's step-up prompt handles that and resends).
+    /** The Claude connector (owner only): its state, a new token (shown once), or off. */
+    connector: () => get<{ data: ConnectorState }>("/v1/admin/profile/connector"),
+    createConnector: () => post<{ message: string; token: string; data: ConnectorState }>("/v1/admin/profile/connector"),
+    removeConnector: () => del<{ message: string; data: ConnectorState }>("/v1/admin/profile/connector"),
     passkeys: () => get<{ data: PasskeyRow[] }>("/v1/admin/profile/passkeys"),
     passkeyOptions: () => post<{ options: Record<string, any> }>("/v1/admin/profile/passkeys/options"),
     addPasskey: (name: string, credential: Record<string, unknown>) =>

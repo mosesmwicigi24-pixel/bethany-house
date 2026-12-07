@@ -75,6 +75,15 @@ Route::prefix('v1')->group(function () {
 
     // ═══ PASSWORD RECOVERY (public) ══════════════════════════════════════════
 
+    // ── Claude connector (owner, 2026-12-07) ─────────────────────────────────
+    // A small MCP server: the owner's Claude reads the Hub's reports. Only a
+    // connector token is answered (checked in the controller), it reads and
+    // never writes, and that token opens no other route
+    // (ConnectorTokensStayAtTheConnector).
+    Route::post('/mcp', [\App\Http\Controllers\Api\ConnectorController::class, 'mcp'])
+        ->middleware(['auth:sanctum', 'throttle:60,1']);
+    Route::get('/mcp', [\App\Http\Controllers\Api\ConnectorController::class, 'noStream']);
+
     Route::prefix('auth')->middleware('throttle:auth')->group(function () {
         Route::post('/forgot-password',  [AuthController::class, 'forgotPassword']);
         Route::post('/reset-password',   [AuthController::class, 'resetPassword']);
@@ -497,6 +506,11 @@ Route::prefix('v1')->group(function () {
                 Route::post('/passkeys/options',          [\App\Http\Controllers\Api\PasskeyController::class, 'registrationOptions'])->middleware('step.up');
                 Route::post('/passkeys',                  [\App\Http\Controllers\Api\PasskeyController::class, 'store'])->middleware('step.up');
                 Route::delete('/passkeys/{id}',           [\App\Http\Controllers\Api\PasskeyController::class, 'destroy'])->whereNumber('id')->middleware('step.up');
+                // The Claude connector (owner only, checked in the controller):
+                // making its token is privileged, so it sits behind step-up.
+                Route::get('/connector',                  [\App\Http\Controllers\Api\ConnectorController::class, 'show']);
+                Route::post('/connector',                 [\App\Http\Controllers\Api\ConnectorController::class, 'store'])->middleware('step.up');
+                Route::delete('/connector',               [\App\Http\Controllers\Api\ConnectorController::class, 'destroy']);
             });
 
             // A clerk's PIN is cleared by their outlet manager (shared outlet),

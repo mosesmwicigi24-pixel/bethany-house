@@ -110,6 +110,13 @@ class SessionPolicy
             return $this->admitKiosk($token, $user);
         }
 
+        // The Claude connector is not a person at a screen: no idle limit, no
+        // PIN lock. It ends on the date stamped on it (Sanctum's expires_at),
+        // and only while its holder may still hold one.
+        if (\App\Support\ConnectorToken::isConnectorOnly($token)) {
+            return \App\Support\ConnectorToken::mayHold($user);
+        }
+
         $limits = $this->limitsFor($user);
         if ($limits === null) {
             return true;

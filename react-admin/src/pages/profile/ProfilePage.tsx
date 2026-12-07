@@ -18,6 +18,8 @@ import { RecoveryCodes } from '@/components/security/RecoveryCodes'
 import { TerminalPinForm } from '@/components/security/TerminalPinForm'
 import { DeviceList } from '@/components/security/DeviceList'
 import { PasskeysCard } from '@/components/security/PasskeysCard'
+import { ConnectorCard } from '@/components/security/ConnectorCard'
+import { usePermissions } from '@/hooks/usePermissions'
 import { MyFileTab } from '@/components/people/MyFileTab'
 
 // ── Schemas ────────────────────────────────────────────────────────────────────
@@ -83,7 +85,8 @@ type Tab = 'profile' | 'employment' | 'password' | 'security' | 'sessions' | 'pr
 export default function ProfilePage() {
   const qc    = useQueryClient()
   const toast = useToastStore()
-  const { user: authUser, logout } = useAuthStore()
+  const { user: authUser } = useAuthStore()
+  const { isSuperAdmin } = usePermissions()
 
   const [activeTab, setActiveTab]       = useState<Tab>('profile')
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null)
@@ -570,6 +573,9 @@ export default function ProfilePage() {
                   )}
 
                   <PasskeysCard />
+
+                  {/* The owner's alone; the server refuses anyone else. */}
+                  {isSuperAdmin && <ConnectorCard />}
 
                   {/* Security checklist */}
                   <div className="space-y-2">

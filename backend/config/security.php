@@ -87,6 +87,18 @@ return [
     ],
 
     /*
+    | The Claude connector (owner, 2026-12-07): the owner's Claude reads the
+    | Hub's reports through POST /api/v1/mcp with a token made under their
+    | profile. CONNECTOR_ENABLED=false switches it off for everyone at once,
+    | whatever tokens exist. A token works for this many days, then the owner
+    | makes a new one.
+    */
+    'connector' => [
+        'enabled' => (bool) env('CONNECTOR_ENABLED', true),
+        'days'    => (int) env('CONNECTOR_TOKEN_DAYS', 90),
+    ],
+
+    /*
     | Step-up: re-confirming identity (TOTP code when two-step sign-in is on,
     | otherwise the password) before a privileged action. One confirmation
     | covers this many minutes on the session that made it.
