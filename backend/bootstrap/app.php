@@ -102,6 +102,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->api(append: [
             // A kiosk token (People C2) reaches /admin/kiosk/* and nothing else.
             \App\Http\Middleware\KioskTokensStayAtTheKiosk::class,
+            // The Claude connector's token reaches /mcp and nothing else.
+            \App\Http\Middleware\ConnectorTokensStayAtTheConnector::class,
             \App\Http\Middleware\AuditStaffRequests::class,
             \App\Http\Middleware\DownloadGate::class,
             // A 403 on a sensitive route → activity_log authorization_denied (4D).
