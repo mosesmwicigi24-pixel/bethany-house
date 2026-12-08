@@ -30,8 +30,29 @@ import { formatAmount, formatMoney } from "@/lib/customerMoney";
 import { ReceiptTerms } from "@/lib/customerTerms";
 import { MaterialSourcingFields, defaultChoices, hasProblem, toPayload, split as splitSource, type MaterialNeed, type SourceChoices } from "@/components/production/MaterialSourcing";
 import { exactOrderCurrencyPrice, orderItemPriceDecision, orderItemUnitPricePayload, stagedOrderItemPriceDecision } from "@/lib/orderItemPrice";
+import { orderChannel } from "@/components/orders/OrderRow";
+import { receiptPaymentMethod, paymentRowStatus, paymentRowAccessibleStatus, receiptApprovalLabel } from "@/lib/receiptPaymentMethod";
+import "./OrderDetailReceipt.css";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
+
+type ReceiptOrderPayment = OrderPayment & {
+    removed_at?: string | null;
+    removed_reason?: string | null;
+    received_after_cancel_at?: string | null;
+    order_currency_code?: string | null;
+    order_amount?: number;
+};
+
+/** A neutral icon for legacy orders whose channel cannot be resolved here. */
+function ReceiptChannelIcon({ kind }: { kind: string }) {
+    const common = { className: "w-3.5 h-3.5 text-surface-400", fill: "none", viewBox: "0 0 24 24", stroke: "currentColor", strokeWidth: 1.75, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true as const };
+    if (kind === "till") return <svg {...common}><path d="M3 9l1.5-5h15L21 9M3 9v11h18V9M3 9h18M9 20v-6h6v6"/></svg>;
+    if (["chat", "whatsapp", "messenger", "instagram"].includes(kind)) return <svg {...common}><path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/></svg>;
+    if (kind === "quoted") return <svg {...common}><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8l-5-5zM14 3v5h5M9 13h6M9 17h4"/></svg>;
+    if (kind === "unknown") return <svg {...common}><circle cx="12" cy="12" r="9"/><path d="M9.8 9.5a2.3 2.3 0 114 1.6c-.9.8-1.8 1.2-1.8 2.4M12 17h.01"/></svg>;
+    return <svg {...common}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg>;
+}
 
 const STATUS_FLOW: Record<string, { label: string; next: OrderStatus[]; color: string; description?: string }> = {
     // ── Status definitions ───────────────────────────────────────────────────
@@ -116,14 +137,6 @@ const STATUS_COLORS: Record<string, string> = {
     voided:     "bg-surface-100 text-surface-500",
 };
 
-const PAYMENT_METHODS: Record<string, { label: string; icon: string }> = {
-    cash:          { label: "Cash",          icon: "cash"     },
-    mpesa:         { label: "M-Pesa",        icon: "phone"    },
-    card:          { label: "Card",          icon: "card"     },
-    bank_transfer: { label: "Bank Transfer", icon: "bank"     },
-    other:         { label: "Other",         icon: "money"    },
-};
-
 // "KES 4,500" — cents only when there are some (lib/customerMoney).
 const fmt = (n: number | null | undefined, cc = "KES") => formatMoney(n, cc);
 
@@ -146,12 +159,12 @@ const isAwaitingSafaricom = (p: any): boolean => {
 
 const PaymentMethodIcon = ({ method, className = "w-4 h-4" }: { method?: string; className?: string }) => {
     const s = { className, fill: "none" as const, viewBox: "0 0 24 24", stroke: "currentColor", strokeWidth: 1.75, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
-    const icon = PAYMENT_METHODS[method ?? ""]?.icon ?? "money";
+    const icon = receiptPaymentMethod(method).icon;
     if (icon === "cash")  return <svg {...s}><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/></svg>;
     if (icon === "phone") return <svg {...s}><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>;
     if (icon === "card")  return <svg {...s}><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>;
-    if (icon === "bank")  return <svg {...s}><path d="M3 22v-8m6 8V10m6 12V8m6 14V4"/><path d="M2 22h20"/></svg>;
-    return <svg {...s}><circle cx="12" cy="12" r="10"/><path d="M12 8v4l3 3"/></svg>;
+    if (icon === "bank")  return <svg {...s} aria-hidden="true"><path d="M3 10l9-6 9 6M4 10h16M5 10v8m4-8v8m6-8v8m4-8v8M3 20h18"/></svg>;
+    return <svg {...s}><path d="M3 7h15a3 3 0 013 3v7a3 3 0 01-3 3H6a3 3 0 01-3-3V7z"/><path d="M3 7l2-3h11l2 3M16 13.5h.01"/></svg>;
 };
 
 // ── More Actions Dropdown ─────────────────────────────────────────────────────
@@ -2242,7 +2255,7 @@ function ReceiptModal({ order, onClose, initialMode = "order", initialPaymentId 
                         <option value="">Select a payment…</option>
                         {paidPayments.map((p: any) => (
                             <option key={p.id} value={p.id}>
-                                {PAYMENT_METHODS[p.payment_method]?.label ?? p.payment_method} - {fmt(p.amount, p.currency_code ?? cc)}
+                                {receiptPaymentMethod(p.payment_method).label} - {fmt(p.amount, p.currency_code ?? cc)}
                                 {p.paid_at ? ` (${new Date(p.paid_at).toLocaleDateString("en-KE")})` : ""}
                             </option>
                         ))}
@@ -3894,9 +3907,10 @@ export default function OrderDetailPage() {
 
     const { can: canDo, canAny: canDoAny, isSuperAdmin } = usePermissions();
     // The owner corrects a recorded payment's details (2026-10-16).
-    const [correctingPayment, setCorrectingPayment] = useState<any | null>(null);
-    const [reversingPayment,  setReversingPayment]  = useState<any | null>(null);
-    const [deletingPayment,   setDeletingPayment]   = useState<any | null>(null);
+    const [correctingPayment, setCorrectingPayment] = useState<OrderPayment | null>(null);
+    const [viewingPaymentId, setViewingPaymentId] = useState<string | number | null>(null);
+    const [reversingPayment,  setReversingPayment]  = useState<OrderPayment | null>(null);
+    const [deletingPayment,   setDeletingPayment]   = useState<OrderPayment | null>(null);
     const [showDeleted,       setShowDeleted]       = useState(false);
     // Currencies a payment may be corrected to: the order's, USD, the customer's own.
     const { data: countriesForPay } = useQuery({
@@ -4239,30 +4253,12 @@ export default function OrderDetailPage() {
             .then(() => toast.success("Order number copied")).catch(() => {});
     };
     const savingsPct = order.subtotal > 0 ? Math.round((order.discount_amount ?? 0) / order.subtotal * 100) : 0;
+    // This detail response does not contain the outlet channel needed to
+    // classify legacy NULL-bucket orders safely. Do not guess their source.
+    const sourceChannel = order.sales_bucket ? orderChannel(order) : { label: "Channel not specified", kind: "unknown" };
 
     return (
-        <div className="animate-fade-in max-w-5xl mx-auto pb-24 sm:pb-12 space-y-4">
-
-            {/* ── Sticky mobile action bar — primary actions always in thumb reach ── */}
-            <div className="sm:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom))] inset-x-0 z-30 flex items-center gap-2 px-3 py-2.5 bg-white/95 backdrop-blur border-t border-surface-200"
-                style={{ paddingBottom: "max(0.625rem, env(safe-area-inset-bottom))" }}>
-                <button onClick={shareReceipt} className="flex-1 btn-secondary btn-sm justify-center gap-1.5">
-                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M7.217 10.907a2.25 2.25 0 100 2.186m0-2.186c.18.324.283.696.283 1.093s-.103.77-.283 1.093m0-2.186l9.566-5.314m-9.566 7.5l9.566 5.314m0 0a2.25 2.25 0 103.935 2.186 2.25 2.25 0 00-3.935-2.186zm0-12.814a2.25 2.25 0 103.933-2.185 2.25 2.25 0 00-3.933 2.185z" /></svg>
-                    Share
-                </button>
-                {canUpdateStatus && (
-                    <button onClick={() => setShowStatusModal(true)} className="flex-1 btn-secondary btn-sm justify-center">Status</button>
-                )}
-                <button onClick={downloadCustomerDoc} disabled={pdfLoading}
-                    className={clsx("flex-1 btn-sm justify-center rounded-lg font-medium",
-                        canAddPayment ? "btn-secondary" : "bg-brand-600 text-white hover:bg-brand-700")}
-                    title={`Download the ${docLabel.toLowerCase()} PDF to print or save`}>
-                    {pdfLoading ? <Spinner size="xs" /> : docLabel}
-                </button>
-                {canAddPayment && (
-                    <button onClick={() => setShowPaymentModal(true)} className="flex-1 btn-sm justify-center bg-success text-white hover:bg-success/90 rounded-lg font-medium">+ Payment</button>
-                )}
-            </div>
+        <div className="receipt-redesign animate-fade-in max-w-6xl mx-auto pb-24 sm:pb-12 space-y-4">
 
             {/* ── Dispatch authorization ────────────────────────────────────── */}
             {awaitingDispatch && (
@@ -4315,7 +4311,7 @@ export default function OrderDetailPage() {
             )}
 
             {/* ── Main document shell ───────────────────────────────────────── */}
-            <div className="bg-white rounded-2xl shadow-sm border border-line overflow-hidden">
+            <div className="receipt-shell rounded-2xl shadow-sm border border-line overflow-hidden">
 
                 {/* ── Top action bar ──────────────────────────────────────────── */}
                 {/* Wraps on a phone: the tags take one line, the buttons the next and
@@ -4345,7 +4341,7 @@ export default function OrderDetailPage() {
                             </button>
                         )}
                     </div>
-                    <div className="flex items-center gap-2 max-w-full overflow-x-auto no-scrollbar -mx-1 px-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 max-w-full sm:overflow-x-auto no-scrollbar -mx-1 px-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
                         <button onClick={shareReceipt} disabled={pdfLoading} className="btn-secondary btn-sm gap-1.5" title={`Send the ${docLabel.toLowerCase()} PDF to the customer`}>
                             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M7.217 10.907a2.25 2.25 0 100 2.186m0-2.186c.18.324.283.696.283 1.093s-.103.77-.283 1.093m0-2.186l9.566-5.314m-9.566 7.5l9.566 5.314m0 0a2.25 2.25 0 103.935 2.186 2.25 2.25 0 00-3.935-2.186zm0-12.814a2.25 2.25 0 103.933-2.185 2.25 2.25 0 00-3.933 2.185z" /></svg>
                             Share
@@ -4401,8 +4397,8 @@ export default function OrderDetailPage() {
                 )}
 
                 {/* ── Hero header ───────────────────────────────────────────── */}
-                <div className="px-6 pt-6 pb-5 sm:px-8 sm:pt-8">
-                    <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+                <div className="receipt-hero px-4 py-4 sm:px-6 sm:py-5">
+                    <div className="receipt-hero-layout">
                         <div className="min-w-0">
                             <p className="text-2xs font-bold tracking-[0.18em] text-surface-400 uppercase mb-1.5">Bethany House</p>
                             {/* Lead with WHO the order is for — a name reads faster than a
@@ -4439,11 +4435,8 @@ export default function OrderDetailPage() {
                                     {STATUS_FLOW[order.status]?.label ?? order.status}
                                 </span>
                                 <span className="inline-flex items-center gap-1.5 text-xs text-surface-500 font-medium bg-surface-50 border border-line px-2.5 py-1.5 rounded-full">
-                                    {order.order_type === "pos"
-                                        ? <svg className="w-3.5 h-3.5 text-surface-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="M13.5 21v-7.5a.75.75 0 01.75-.75h3a.75.75 0 01.75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349m-16.5 11.65V9.35m0 0a3.001 3.001 0 003.75-.615A2.993 2.993 0 009.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 002.25 1.016c.896 0 1.7-.393 2.25-1.016a3.001 3.001 0 003.75.614m-16.5 0a3.004 3.004 0 01-.621-4.72L4.318 3.44A1.5 1.5 0 015.378 3h13.243a1.5 1.5 0 011.06.44l1.19 2.189a3 3 0 01-.621 4.72m-13.5 8.65h3.75a.75.75 0 00.75-.75V13.5a.75.75 0 00-.75-.75H6.75a.75.75 0 00-.75.75v3.75c0 .415.336.75.75.75z"/></svg>
-                                        : <svg className="w-3.5 h-3.5 text-surface-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 01-8 0"/></svg>
-                                    }
-                                    {order.order_type === "pos" ? "POS Sale" : "Online Order"}
+                                    <ReceiptChannelIcon kind={sourceChannel.kind} />
+                                    {sourceChannel.label}
                                     {order.outlet_name && <><span className="text-surface-500">·</span><span>{order.outlet_name}</span></>}
                                 </span>
                                 {order.production_orders && order.production_orders.length > 0 && (
@@ -4465,7 +4458,7 @@ export default function OrderDetailPage() {
                                 )}
                             </div>
                         </div>
-                        <div className="sm:text-right shrink-0">
+                        <div className="receipt-hero-total">
                             <p className="text-2xs text-surface-400 uppercase tracking-wide font-semibold mb-1">
                                 {outstanding > 0 ? "Amount Due" : "Total Charged"}
                             </p>
@@ -4481,7 +4474,9 @@ export default function OrderDetailPage() {
                                     "bg-surface-100 text-surface-500")}>
                                     {order.payment_status === "deposit" ? "Deposit paid" :
                                      order.payment_status === "partial" ? "Partially paid" :
-                                     order.payment_status === "paid"    ? "Paid in full" : "Unpaid"}
+                                     order.payment_status === "paid"    ? "Paid in full" :
+                                     order.payment_status === "pending" ? "Unpaid" :
+                                     (order.payment_status?.replace(/_/g, " ") || "Status unavailable")}
                                 </span>
                                 <span className="font-mono text-xs text-surface-400 font-bold">{cc}</span>
                             </div>
@@ -4493,13 +4488,13 @@ export default function OrderDetailPage() {
                 </div>
 
                 {/* ── Body ─────────────────────────────────────────────────── */}
-                <div className="border-t border-line grid grid-cols-1 lg:grid-cols-[1fr_272px] lg:divide-x divide-line">
+                <div className="receipt-body">
 
                     {/* ══ LEFT COLUMN ══════════════════════════════════════════ */}
-                    <div className="p-6 sm:p-8 space-y-0">
+                    <div className="receipt-main p-3 sm:p-5 space-y-3 min-w-0">
 
                         {/* Bill To / Ship To */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pb-8">
+                        <div className="receipt-card receipt-customer grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                                 <p className="text-2xs font-bold text-surface-400 uppercase tracking-widest mb-2.5 flex items-center gap-1.5">
                                     Bill To
@@ -4612,12 +4607,12 @@ export default function OrderDetailPage() {
                         </div>
 
                         {/* Items */}
-                        <div className="py-8 border-t border-line">
+                        <div className="receipt-card receipt-items">
                             <div className="flex items-center gap-2 mb-4">
                                 <div className="w-6 h-6 rounded-lg bg-surface-100 flex items-center justify-center">
-                                    <svg className="w-3.5 h-3.5 text-surface-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 010 3.75H5.625a1.875 1.875 0 010-3.75z"/></svg>
+                                    <svg className="w-3.5 h-3.5 text-brand-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M5 8h14l1 12H4L5 8zm4 0V6a3 3 0 016 0v2"/></svg>
                                 </div>
-                                <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Items</p>
+                                <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Items &amp; totals</p>
                                 {canEditItems && (
                                     <button
                                         onClick={() => { setItemsDraft(beginDraft()); setShowAddItem(true); }}
@@ -4629,8 +4624,9 @@ export default function OrderDetailPage() {
                                 )}
                             </div>
                             <div className="rounded-xl border border-line overflow-hidden">
-                                <div className="overflow-x-auto">
-                                <table className="w-full text-xs min-w-[560px]">
+                                <p className="receipt-table-hint sm:hidden">Swipe if needed to see all columns →</p>
+                                <div className="relative overflow-x-auto" tabIndex={0} role="region" aria-label="Order items; scroll horizontally for prices">
+                                <table className={clsx("receipt-items-table w-full text-xs", itemsDraft ? "receipt-items-edit min-w-[560px]" : "min-w-[320px]")}>
                                     <thead>
                                         <tr className="bg-surface-50 border-b border-line">
                                             <th className="text-left px-4 py-2.5 font-semibold text-surface-500 w-6">#</th>
@@ -4691,14 +4687,15 @@ export default function OrderDetailPage() {
                                                         </div>
                                                     </div>
                                                 </td>
-                                                <td className="px-4 py-3 text-right text-surface-600 align-top tabular-nums font-medium">{item.quantity}</td>
-                                                <td className="px-4 py-3 text-right align-top">
+                                                <td data-label="Quantity" aria-label={`Quantity: ${item.quantity}`} className="px-4 py-3 text-right text-surface-600 align-top tabular-nums font-medium">{item.quantity}</td>
+                                                <td data-label="Tax" aria-label={`Tax: ${(item.tax_rate ?? 0) > 0 ? `${item.tax_rate}%` : "none"}`} className="px-4 py-3 text-right align-top">
                                                     {(item.tax_rate ?? 0) > 0
                                                         ? <span className="text-2xs font-semibold text-surface-500 bg-surface-100 rounded-full px-2 py-0.5">{item.tax_rate}%</span>
                                                         : <span className="text-2xs text-surface-200">—</span>
                                                     }
                                                 </td>
-                                                <td className="px-4 py-3 text-right align-top">
+                                                <td data-label="Unit price" className="px-4 py-3 text-right align-top">
+                                                    <span className="sr-only">Unit price: </span>
                                                     {adjustingItemId === item.id ? (
                                                         <div className="flex items-center justify-end gap-1">
                                                             <input
@@ -4737,7 +4734,8 @@ export default function OrderDetailPage() {
                                                         </div>
                                                     )}
                                                 </td>
-                                                <td className="px-4 py-3 text-right font-bold text-surface-900 align-top tabular-nums">
+                                                <td data-label="Line total" className="px-4 py-3 text-right font-bold text-surface-900 align-top tabular-nums">
+                                                    <span className="sr-only">Line total: </span>
                                                     {fmt((item.unit_price ?? 0) * (item.quantity ?? 1) - (item.discount_amount ?? 0) + ((order.prices_include_tax ?? true) ? 0 : (item.tax_amount ?? 0)), "")}
                                                 </td>
                                                 {canEditItems && (
@@ -4925,6 +4923,7 @@ export default function OrderDetailPage() {
                                         ? "border-warning bg-warning-light text-warning-dark"
                                         : "border-success-200 bg-success-50 text-success-700",
                                 )}>
+                                    <p className="font-bold mb-1">Last item correction result</p>
                                     <p className="font-bold">
                                         {itemsResult.added} added · {itemsResult.updated} changed · {itemsResult.removed} removed
                                     </p>
@@ -4937,7 +4936,7 @@ export default function OrderDetailPage() {
                                     </p>
                                     {itemsResult.overpaid > 0 && (
                                         <p className="mt-1 font-bold">
-                                            ⚠ {fmt(itemsResult.overpaid, cc)} has been collected above the new total — a refund is due.
+                                            ⚠ At that update, {fmt(itemsResult.overpaid, cc)} was reported as collected above the new total, and a refund was reported due. Check the current order before processing a refund.
                                         </p>
                                     )}
                                     {itemsResult.discount_clamped && (
@@ -5025,336 +5024,14 @@ export default function OrderDetailPage() {
                                     )}
                                 </div>
                             </div>
+                    {/* Order, payment and status details */}
+                    <div className="receipt-sidebar receipt-metadata min-w-0">
+                        <div className="receipt-facts" aria-label="Order and payment summary">
+                            <span><b>Order</b> {order.order_number}</span><span><b>Channel</b> {sourceChannel.label}</span>
+                            <span><b>Payment</b> {receiptPaymentMethod(order.payment_method).label} · {order.payment_status === "paid" ? "Paid in full" : order.payment_status === "partial" || order.payment_status === "deposit" ? "Partially paid" : order.payment_status === "pending" ? "Pending" : (order.payment_status || "Status unavailable")}</span>
+                            <span><b>Status</b> {STATUS_FLOW[order.status]?.label ?? order.status}</span>
                         </div>
-
-                        {/* Production Orders — purple tinted band */}
-                        {order.production_orders && order.production_orders.length > 0 && (() => {
-                            const PROD_CFG: Record<string, {label:string; cls:string; dot:string}> = {
-                                draft:       {label:"Draft",       cls:"bg-surface-100 text-surface-500",    dot:"bg-surface-400"},
-                                pending:     {label:"Queued",      cls:"bg-info-50 text-info-700",           dot:"bg-info-500"},
-                                in_progress: {label:"In Progress", cls:"bg-brand-50 text-brand-700",         dot:"bg-brand-500"},
-                                qc_pending:  {label:"QC Check",    cls:"bg-accent-50 text-accent-700",       dot:"bg-accent-500"},
-                                qc_passed:   {label:"QC Passed",   cls:"bg-success-light text-success-dark", dot:"bg-success"},
-                                qc_failed:   {label:"QC Failed",   cls:"bg-danger-light text-danger",        dot:"bg-danger"},
-                                completed:   {label:"Completed",   cls:"bg-success-light text-success-dark", dot:"bg-success"},
-                                cancelled:   {label:"Cancelled",   cls:"bg-surface-100 text-surface-400",    dot:"bg-surface-300"},
-                            };
-                            return (
-                                <div className="-mx-6 sm:-mx-8 px-6 sm:px-8 py-6 bg-accent-50/40 border-y border-accent-100/60">
-                                    <div className="flex items-center gap-2 mb-4">
-                                        <div className="w-6 h-6 rounded-lg bg-accent-50 flex items-center justify-center">
-                                            <svg className="w-3.5 h-3.5 text-accent-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2V9M9 21H5a2 2 0 01-2-2V9m0 0h18"/></svg>
-                                        </div>
-                                        <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Production Orders</p>
-                                        <span className="text-2xs font-bold bg-accent-100 text-accent-700 px-1.5 py-0.5 rounded-full">{order.production_orders.length}</span>
-                                    </div>
-                                    <ProductionOrdersSection productionOrders={order.production_orders} PROD_CFG={PROD_CFG} />
-                                </div>
-                            );
-                        })()}
-
-                        {/* Payments — green tinted band */}
-                        <div className="-mx-6 sm:-mx-8 px-6 sm:px-8 py-6 bg-success-50/50 border-y border-success-100/80">
-                            <div className="flex items-center justify-between mb-4">
-                                <div className="flex items-center gap-2">
-                                    <div className="w-6 h-6 rounded-lg bg-success-light flex items-center justify-center">
-                                        <svg className="w-3.5 h-3.5 text-success" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z"/></svg>
-                                    </div>
-                                    <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Payments</p>
-                                </div>
-                                {canAddPayment && (
-                                    <button onClick={() => setShowPaymentModal(true)}
-                                        className="inline-flex items-center gap-1 text-2xs bg-success-light text-success-dark border border-success/30 hover:bg-success/20 rounded-lg px-2.5 py-1 font-semibold transition-colors">
-                                        + Record Payment
-                                    </button>
-                                )}
-                                {paymentsClosedReason && (
-                                    <p className="text-2xs text-surface-500 text-right max-w-xs">{paymentsClosedReason}</p>
-                                )}
-                            </div>
-                            {lateUnrefunded.length > 0 && (
-                                <div className="mb-4 rounded-xl border border-danger/30 bg-danger-light px-4 py-3 text-xs text-danger">
-                                    <p className="font-semibold">Paid after cancel — refund needed</p>
-                                    <p className="mt-0.5">
-                                        {fmt(lateUnrefunded.reduce((s: number, p: any) => s + countedNet(p), 0), cc)}
-                                        {" "}arrived after this order was {order.status}. The money is recorded and the order stays {order.status} — refund the customer.
-                                    </p>
-                                </div>
-                            )}
-                            {order.payments && order.payments.length > 0 ? (
-                                <div className="rounded-xl border border-line overflow-hidden">
-                                    <div className="overflow-x-auto">
-                                    {/* A phone stacks each payment (method · amount, then reference, then status);
-                                        from sm up it is the table (owner, 2026-11-05: the amount sat off-screen). */}
-                                    <table className="w-full text-xs sm:min-w-[560px]">
-                                        <thead className="hidden sm:table-header-group">
-                                            <tr className="bg-surface-50 border-b border-line">
-                                                <th className="text-left px-4 py-2.5 font-semibold text-surface-500">Method</th>
-                                                <th className="text-left px-4 py-2.5 font-semibold text-surface-500">Reference / Proof</th>
-                                                <th className="text-left px-4 py-2.5 font-semibold text-surface-500 hidden sm:table-cell">Date</th>
-                                                <th className="text-left px-4 py-2.5 font-semibold text-surface-500">Status</th>
-                                                <th className="text-right px-4 py-2.5 font-semibold text-surface-500">Amount</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-line">
-                                            {order.payments.filter((p: any) => showDeleted || !p.removed_at).map((p: any) => (
-                                                <tr key={p.id} className={clsx("grid grid-cols-[1fr_auto] gap-x-3 gap-y-2 px-4 py-3 sm:table-row sm:p-0 hover:bg-surface-50/50 transition-colors",
-                                                    p.requires_approval && p.approval_status !== "approved" && !p.removed_at && "bg-amber-50/40",
-                                                    p.removed_at && "opacity-60 line-through decoration-surface-300")}>
-                                                    <td className="order-1 sm:order-none p-0 sm:px-4 sm:py-3 align-top">
-                                                        <span className="flex items-center gap-1.5 font-medium text-surface-900">
-                                                            <span className="w-6 h-6 rounded-lg bg-surface-100 flex items-center justify-center shrink-0">
-                                                                <PaymentMethodIcon method={p.payment_method} className="w-3.5 h-3.5 text-surface-500" />
-                                                            </span>
-                                                            {PAYMENT_METHODS[p.payment_method]?.label ?? p.payment_method}
-                                                        </span>
-                                                    </td>
-                                                    <td className="order-3 col-span-2 sm:order-none sm:col-span-1 p-0 sm:px-4 sm:py-3 align-top">
-                                                        <p className="font-mono text-surface-500 text-2xs">{p.payment_number ?? "-"}</p>
-                                                        {p.provider_reference && <p className="text-surface-400 font-mono text-2xs">{p.provider_reference}</p>}
-                                                        {isSuperAdmin && !["voided", "failed", "cancelled"].includes(p.status) && (
-                                                            <button onClick={() => setCorrectingPayment(p)} className="mt-1 block text-2xs font-medium text-brand-600 hover:underline">
-                                                                Correct details (owner)
-                                                            </button>
-                                                        )}
-                                                        {p.removed_at && (
-                                                            <p className="mt-1 text-2xs font-medium text-danger no-underline" style={{ textDecoration: "none" }}>
-                                                                Deleted {new Date(p.removed_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}: {p.removed_reason}
-                                                            </p>
-                                                        )}
-                                                        {isSuperAdmin && !p.removed_at && (
-                                                            <button onClick={() => setDeletingPayment(p)} className="mt-1 block text-2xs font-medium text-danger hover:underline">
-                                                                Delete (owner)
-                                                            </button>
-                                                        )}
-                                                        {canReverse && p.status === "paid" && !p.removed_at && (!p.requires_approval || p.approval_status === "approved") && (
-                                                            <button onClick={() => setReversingPayment(p)} className="mt-1 block text-2xs font-medium text-danger hover:underline">
-                                                                {isSuperAdmin ? "Reverse — recorded by mistake (owner)" : "Request reversal — recorded by mistake"}
-                                                            </button>
-                                                        )}
-                                                        {p.requires_approval && (
-                                                            <span className={clsx("inline-flex items-center gap-1 text-2xs font-semibold px-2 py-0.5 rounded-full mt-1",
-                                                                p.approval_status === "approved" ? "bg-success-light text-success-dark" :
-                                                                p.approval_status === "rejected" ? "bg-danger-light text-danger" :
-                                                                "bg-amber-100 text-amber-700")}>
-                                                                {p.approval_status === "approved" ? "✓ Approved" : p.approval_status === "rejected" ? "✗ Rejected" : "⏳ Awaiting approval"}
-                                                            </span>
-                                                        )}
-                                                        {p.status !== "refunded" && p.approval_status !== "approved" && (
-                                                            <div className="mt-1.5"><ProofUploadButton paymentId={p.id} onDone={refresh} /></div>
-                                                        )}
-                                                    </td>
-                                                    <td className="hidden sm:table-cell px-4 py-3 align-top text-surface-500">
-                                                        {p.paid_at ? new Date(p.paid_at).toLocaleDateString("en-KE", {dateStyle:"medium"}) : "—"}
-                                                    </td>
-                                                    <td className="order-4 col-span-2 sm:order-none sm:col-span-1 p-0 sm:px-4 sm:py-3 align-top">
-                                                        <span className={clsx("inline-flex items-center text-2xs font-semibold px-2 py-0.5 rounded-full",
-                                                            p.status === "paid" && (!p.requires_approval || p.approval_status === "approved") ? "bg-success-light text-success-dark" :
-                                                            p.requires_approval ? "bg-amber-100 text-amber-700" :
-                                                            "bg-surface-100 text-surface-500")}>
-                                                            {p.requires_approval && p.approval_status !== "approved" ? "pending approval" : p.status}
-                                                        </span>
-                                                        {p.refund_amount > 0 && <p className="text-2xs text-danger mt-0.5">-{fmt(p.refund_amount, cc)} refunded</p>}
-                                                        {p.received_after_cancel_at && (
-                                                            <span className={clsx("mt-1 inline-flex items-center text-2xs font-semibold px-2 py-0.5 rounded-full",
-                                                                isLateUnrefunded(p) ? "bg-danger-light text-danger" : "bg-surface-100 text-surface-500")}>
-                                                                {isLateUnrefunded(p) ? "Paid after cancel — refund needed" : "Paid after cancel — refunded"}
-                                                            </span>
-                                                        )}
-                                                        {p.status === "pending" && p.payment_method === "mpesa" && isAwaitingSafaricom(p) && (
-                                                            <span className="mt-1 flex items-center gap-1 text-2xs font-semibold text-amber-700">
-                                                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                                                                Waiting for Safaricom… ({mpesaVerification(p)?.receipt})
-                                                            </span>
-                                                        )}
-                                                        {p.status === "pending" && p.payment_method === "mpesa" && !isAwaitingSafaricom(p)
-                                                            && ["refused", "unmatched", "timed_out"].includes(mpesaVerification(p)?.state ?? "")
-                                                            && mpesaVerification(p)?.message && (
-                                                            <p className="mt-1 text-2xs text-danger max-w-[240px]">{mpesaVerification(p)?.message}</p>
-                                                        )}
-                                                        {p.status === "pending" && p.payment_method === "mpesa" && !isAwaitingSafaricom(p) && (
-                                                            <button onClick={() => setVerifyingPaymentId(p.id)} className="mt-1 block text-2xs text-brand-600 hover:underline font-medium">Verify with Daraja →</button>
-                                                        )}
-                                                        {p.status === "pending" && (p.payment_method === "card_paystack" || p.payment_method === "paystack") && (
-                                                            <button onClick={() => { setVerifyingPaystackPaymentId(p.id); setPaystackVerifyRef(""); }} className="mt-1 block text-2xs text-info-600 hover:underline font-medium">Verify with Paystack →</button>
-                                                        )}
-                                                    </td>
-                                                    <td className="order-2 sm:order-none p-0 sm:px-4 sm:py-3 align-top text-right font-bold text-surface-900 tabular-nums whitespace-nowrap">
-                                                        {fmt(p.amount, p.currency_code ?? cc)}
-                                                        {p.order_currency_code && (
-                                                            <div className="text-2xs font-medium text-surface-500" title="Paid in its own currency; counts its share of the order in the order's currency">
-                                                                counts {fmt(p.order_amount, p.order_currency_code)}
-                                                            </div>
-                                                        )}
-                                                    </td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                    </div>
-                                </div>
-                            ) : (
-                                <div className="py-10 text-center border-2 border-dashed border-line rounded-xl">
-                                    <div className="w-10 h-10 rounded-xl bg-surface-50 flex items-center justify-center mx-auto mb-2">
-                                        <svg className="w-5 h-5 text-surface-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z"/></svg>
-                                    </div>
-                                    <p className="text-xs text-surface-400 font-medium">No payments recorded yet</p>
-                                    {canAddPayment && <button onClick={() => setShowPaymentModal(true)} className="mt-2 text-xs text-brand-500 hover:underline font-semibold">Record first payment →</button>}
-                                </div>
-                            )}
-                            <PendingChanges subjectType="order" subjectIds={[order.id]} className="mt-3" />
-                            <OrderDocumentHistory orderId={order.id} version={order.updated_at} />
-                            {reversingPayment && (
-                                <ReversePaymentModal
-                                    order={order}
-                                    payment={reversingPayment}
-                                    immediate={isSuperAdmin}
-                                    onClose={() => setReversingPayment(null)}
-                                    onDone={() => { setReversingPayment(null); refresh(); }}
-                                />
-                            )}
-                            {(order.payments ?? []).some((p: any) => p.removed_at) && (
-                                <button type="button" onClick={() => setShowDeleted((v) => !v)} className="mt-2 text-2xs font-medium text-surface-500 hover:text-surface-800 hover:underline">
-                                    {showDeleted ? "Hide deleted payments" : `Show deleted (${(order.payments ?? []).filter((p: any) => p.removed_at).length})`}
-                                </button>
-                            )}
-                            {deletingPayment && (
-                                <DeletePaymentModal order={order} payment={deletingPayment}
-                                    onClose={() => setDeletingPayment(null)}
-                                    onDone={() => { setDeletingPayment(null); refresh(); }} />
-                            )}
-                            {correctingPayment && (
-                                <CorrectPaymentModal
-                                    orderId={order.id}
-                                    payment={correctingPayment}
-                                    currencies={Array.from(new Set([order.currency_code, "USD",
-                                        countriesForPay?.data?.find((c) => c.code === (order as any).customer_country_code)?.sale_currency ?? null,
-                                    ].filter((c): c is string => !!c)))}
-                                    onClose={() => setCorrectingPayment(null)}
-                                    onSaved={() => {
-                                        setCorrectingPayment(null);
-                                        refresh();
-                                        qc.invalidateQueries({ queryKey: ["order-document-revisions", order.id] });
-                                    }}
-                                />
-                            )}
-                            {canSetDeposit && outstanding > 0 && !order.deposit_amount && order.payment_status === "pending" && (
-                                <div className="mt-3 flex justify-end">
-                                    <button onClick={() => setShowDepositModal(true)}
-                                        className="text-2xs border border-brand-200 text-brand-600 bg-brand-50 hover:bg-brand-100 rounded-lg px-3 py-1.5 font-medium transition-colors">
-                                        Set Deposit Terms
-                                    </button>
-                                </div>
-                            )}
-                        </div>
-
-                        {/* Shipping & Tracking — blue tinted band */}
-                        <div className="-mx-6 sm:-mx-8 px-6 sm:px-8 py-6 bg-info-50/50 border-b border-info-100/80">
-                            <div className="flex items-center gap-2 mb-4">
-                                <div className="w-6 h-6 rounded-lg bg-info-50 flex items-center justify-center">
-                                    <svg className="w-3.5 h-3.5 text-info-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M8.25 18.75a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 01-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 00-3.213-9.193 2.056 2.056 0 00-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 00-10.026 0 1.106 1.106 0 00-.987 1.106v7.635m12-6.677v6.677m0 4.5v-4.5m0 0h-12"/></svg>
-                                </div>
-                                <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Shipping & Tracking</p>
-                            </div>
-                            {hasPendingApproval ? (
-                                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
-                                    <p className="font-semibold">Shipment on hold</p>
-                                    <p className="mt-0.5">Shipment cannot be created until pending payments are approved.</p>
-                                </div>
-                            ) : !SHIPPABLE_STATUSES.includes(order.status) ? (
-                                <div className="rounded-xl border border-surface-200 bg-surface-50 px-4 py-3 text-xs text-surface-500">
-                                    <p className="font-semibold text-surface-700">Shipment not yet available</p>
-                                    <p className="mt-0.5">
-                                        {["pending","pending_payment"].includes(order.status) ? "Payment must be received before a shipment can be created."
-                                        : order.status === "processing" ? "This order has a partial payment or pending approval. Once fully paid and confirmed, shipment can be created."
-                                        : ["completed","delivered"].includes(order.status) ? "This order has already been delivered or completed."
-                                        : "This order must reach Confirmed status before a shipment can be created."}
-                                    </p>
-                                </div>
-                            ) : (
-                                <ShipmentSection orderId={order.id} orderStatus={order.status} />
-                            )}
-                        </div>
-
-                        {/* Order History — subtle slate band */}
-                        {order.status_history && order.status_history.length > 0 && (
-                            <div className="-mx-6 sm:-mx-8 px-6 sm:px-8 py-6 bg-surface-50/60 border-b border-surface-100/80">
-                                <div className="flex items-center gap-2 mb-4">
-                                    <div className="w-6 h-6 rounded-lg bg-surface-100 flex items-center justify-center">
-                                        <svg className="w-3.5 h-3.5 text-surface-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                                    </div>
-                                    <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Order History</p>
-                                </div>
-                                <div className="relative pl-5">
-                                    <div className="absolute left-[9px] top-2 bottom-2 w-px bg-surface-100" />
-                                    <div className="space-y-4">
-                                        {[...order.status_history].reverse().map((h: any, i: number) => (
-                                            <div key={h.id ?? i} className="flex items-start gap-4 relative">
-                                                <div className={clsx("w-3.5 h-3.5 rounded-full border-2 shrink-0 mt-0.5 z-10 bg-white",
-                                                    i === 0 ? "border-brand-500" : "border-surface-300")} />
-                                                <div className="flex-1 min-w-0 -mt-0.5">
-                                                    <div className="flex items-center gap-2 flex-wrap">
-                                                        <span className="text-xs font-semibold text-surface-900">
-                                                            {STATUS_FLOW[h.new_status ?? h.status]?.label ?? (h.new_status ?? h.status)}
-                                                        </span>
-                                                        {(h.changed_by_name ?? h.created_by) && <span className="text-2xs text-surface-400">by {h.changed_by_name ?? h.created_by}</span>}
-                                                    </div>
-                                                    {h.notes && <p className="text-2xs text-surface-500 mt-0.5">{h.notes}</p>}
-                                                    <p className="text-2xs text-surface-500 mt-0.5">{new Date(h.created_at).toLocaleString("en-KE", {dateStyle:"medium",timeStyle:"short"})}</p>
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Notes */}
-                        <div className="pt-8">
-                            <div className="flex items-center gap-2 mb-4">
-                                <div className="w-6 h-6 rounded-lg bg-warning-light flex items-center justify-center">
-                                    <svg className="w-3.5 h-3.5 text-warning-dark" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10"/></svg>
-                                </div>
-                                <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Notes</p>
-                            </div>
-                            <div className="space-y-3">
-                                {order.notes && (
-                                    <div className="rounded-xl p-4 bg-warning-light border border-warning/20">
-                                        <p className="text-xs font-semibold text-surface-900 flex items-center gap-2 mb-1.5">
-                                            Staff Notes
-                                            <span className="text-2xs font-semibold bg-warning text-white px-2 py-0.5 rounded-full">Internal</span>
-                                        </p>
-                                        <p className="text-xs text-surface-700 whitespace-pre-wrap">{order.notes}</p>
-                                    </div>
-                                )}
-                                {order.customer_notes && (
-                                    <div className="rounded-xl p-4 bg-surface-50 border border-line">
-                                        <p className="text-xs font-semibold text-surface-900 mb-1.5">Customer Notes</p>
-                                        <p className="text-xs text-surface-700 whitespace-pre-wrap">{order.customer_notes}</p>
-                                    </div>
-                                )}
-                                {!order.notes && !order.customer_notes && <p className="text-xs text-surface-500 italic">No notes on this order.</p>}
-                                {canEditOrder && (
-                                <div className="space-y-2 pt-1 border-t border-line">
-                                    <textarea value={noteText} onChange={e => setNoteText(e.target.value)}
-                                        placeholder="Add a note…" rows={2} className="input resize-none text-xs w-full" />
-                                    <div className="flex items-center justify-between">
-                                        <label className="flex items-center gap-2 text-xs text-surface-500 cursor-pointer select-none">
-                                            <input type="checkbox" checked={noteInternal} onChange={e => setNoteInternal(e.target.checked)} className="w-3.5 h-3.5 rounded border-surface-300" />
-                                            Internal only
-                                        </label>
-                                        <button onClick={() => noteMutation.mutate()} disabled={!noteText.trim() || noteMutation.isPending} className="btn-primary btn-sm text-xs">
-                                            {noteMutation.isPending ? "Saving…" : "Add Note"}
-                                        </button>
-                                    </div>
-                                </div>
-                                )}
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* ══ RIGHT SIDEBAR ════════════════════════════════════════ */}
-                    <div className="p-5 space-y-4 bg-surface-50/40">
+                        <details className="receipt-more-details"><summary>More order and payment details</summary><div className="receipt-metadata-grid">
 
                         {/* Order Details card */}
                         <div className="bg-white rounded-xl border border-line overflow-hidden">
@@ -5369,11 +5046,8 @@ export default function OrderDetailPage() {
                                 <div className="flex justify-between gap-2">
                                     <span className="text-surface-400 shrink-0">Channel</span>
                                     <span className="text-surface-700 flex items-center gap-1">
-                                        {order.order_type === "pos"
-                                            ? <svg className="w-3.5 h-3.5 text-surface-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="M13.5 21v-7.5a.75.75 0 01.75-.75h3a.75.75 0 01.75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349m-16.5 11.65V9.35m0 0a3.001 3.001 0 003.75-.615A2.993 2.993 0 009.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 002.25 1.016c.896 0 1.7-.393 2.25-1.016a3.001 3.001 0 003.75.614m-16.5 0a3.004 3.004 0 01-.621-4.72L4.318 3.44A1.5 1.5 0 015.378 3h13.243a1.5 1.5 0 011.06.44l1.19 2.189a3 3 0 01-.621 4.72m-13.5 8.65h3.75a.75.75 0 00.75-.75V13.5a.75.75 0 00-.75-.75H6.75a.75.75 0 00-.75.75v3.75c0 .415.336.75.75.75z"/></svg>
-                                            : <svg className="w-3.5 h-3.5 text-surface-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 01-8 0"/></svg>
-                                        }
-                                        {order.order_type === "pos" ? "POS" : "Online"}
+                                        <ReceiptChannelIcon kind={sourceChannel.kind} />
+                                        {sourceChannel.label}
                                     </span>
                                 </div>
                                 {order.outlet_name && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Outlet</span><span className="text-surface-700 text-right">{order.outlet_name}</span></div>}
@@ -5394,7 +5068,7 @@ export default function OrderDetailPage() {
                                     <span className="text-surface-400 shrink-0">Method</span>
                                     <span className="flex items-center gap-1.5 text-surface-700">
                                         <PaymentMethodIcon method={order.payment_method} className="w-3.5 h-3.5 text-surface-500" />
-                                        {PAYMENT_METHODS[order.payment_method]?.label ?? order.payment_method ?? "—"}
+                                        {receiptPaymentMethod(order.payment_method).label}
                                     </span>
                                 </div>
                                 <div className="flex justify-between gap-2">
@@ -5403,7 +5077,7 @@ export default function OrderDetailPage() {
                                         order.payment_status === "paid"    ? "bg-success-light text-success-dark" :
                                         order.payment_status === "deposit" || order.payment_status === "partial" ? "bg-warning-light text-warning-dark" :
                                         "bg-surface-100 text-surface-500")}>
-                                        {order.payment_status === "deposit" ? "Deposit paid" : order.payment_status === "partial" ? "Partially paid" : order.payment_status === "paid" ? "Paid in full" : "Pending"}
+                                        {order.payment_status === "deposit" ? "Deposit paid" : order.payment_status === "partial" ? "Partially paid" : order.payment_status === "paid" ? "Paid in full" : order.payment_status === "pending" ? "Pending" : (order.payment_status?.replace(/_/g, " ") || "Status unavailable")}
                                     </span>
                                 </div>
                                 <div className="flex justify-between gap-2">
@@ -5484,7 +5158,351 @@ export default function OrderDetailPage() {
                                 Process Refund
                             </button>
                         )}
+                        </div></details>
                     </div>
+                        </div>
+
+                        {/* Production Orders — purple tinted band */}
+                        {order.production_orders && order.production_orders.length > 0 && (() => {
+                            const PROD_CFG: Record<string, {label:string; cls:string; dot:string}> = {
+                                draft:       {label:"Draft",       cls:"bg-surface-100 text-surface-500",    dot:"bg-surface-400"},
+                                pending:     {label:"Queued",      cls:"bg-info-50 text-info-700",           dot:"bg-info-500"},
+                                in_progress: {label:"In Progress", cls:"bg-brand-50 text-brand-700",         dot:"bg-brand-500"},
+                                qc_pending:  {label:"QC Check",    cls:"bg-accent-50 text-accent-700",       dot:"bg-accent-500"},
+                                qc_passed:   {label:"QC Passed",   cls:"bg-success-light text-success-dark", dot:"bg-success"},
+                                qc_failed:   {label:"QC Failed",   cls:"bg-danger-light text-danger",        dot:"bg-danger"},
+                                completed:   {label:"Completed",   cls:"bg-success-light text-success-dark", dot:"bg-success"},
+                                cancelled:   {label:"Cancelled",   cls:"bg-surface-100 text-surface-400",    dot:"bg-surface-300"},
+                            };
+                            return (
+                                <div className="receipt-card receipt-production">
+                                    <div className="flex items-center gap-2 mb-4">
+                                        <div className="w-6 h-6 rounded-lg bg-accent-50 flex items-center justify-center">
+                                            <svg className="w-3.5 h-3.5 text-accent-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2V9M9 21H5a2 2 0 01-2-2V9m0 0h18"/></svg>
+                                        </div>
+                                        <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Production Orders</p>
+                                        <span className="text-2xs font-bold bg-accent-100 text-accent-700 px-1.5 py-0.5 rounded-full">{order.production_orders.length}</span>
+                                    </div>
+                                    <ProductionOrdersSection productionOrders={order.production_orders} PROD_CFG={PROD_CFG} />
+                                </div>
+                            );
+                        })()}
+
+                        {/* Payments — green tinted band */}
+                        <div className="receipt-card receipt-payments">
+                            <div className="flex items-center justify-between mb-4">
+                                <div className="flex items-center gap-2">
+                                    <div className="w-6 h-6 rounded-lg bg-success-light flex items-center justify-center">
+                                        <svg className="w-3.5 h-3.5 text-success" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z"/></svg>
+                                    </div>
+                                    <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Payments</p>
+                                </div>
+                                {canAddPayment && (
+                                    <button onClick={() => setShowPaymentModal(true)}
+                                        className="inline-flex items-center gap-1 text-2xs bg-success-light text-success-dark border border-success/30 hover:bg-success/20 rounded-lg px-2.5 py-1 font-semibold transition-colors">
+                                        + Record Payment
+                                    </button>
+                                )}
+                                {paymentsClosedReason && (
+                                    <p className="text-2xs text-surface-500 text-right max-w-xs">{paymentsClosedReason}</p>
+                                )}
+                            </div>
+                            {lateUnrefunded.length > 0 && (
+                                <div className="mb-4 rounded-xl border border-danger/30 bg-danger-light px-4 py-3 text-xs text-danger">
+                                    <p className="font-semibold">Paid after cancel — refund needed</p>
+                                    <p className="mt-0.5">
+                                        {fmt(lateUnrefunded.reduce((s: number, p: any) => s + countedNet(p), 0), cc)}
+                                        {" "}arrived after this order was {order.status}. The money is recorded and the order stays {order.status} — refund the customer.
+                                    </p>
+                                </div>
+                            )}
+                            {order.payments && order.payments.length > 0 ? (
+                                <div className="receipt-payment-list rounded-xl border border-line overflow-visible">
+                                    {(order.payments as ReceiptOrderPayment[]).filter(p => showDeleted || !p.removed_at).map(p => (
+                                        <div key={p.id} className={clsx("receipt-payment-row", p.removed_at && "receipt-payment-row--deleted")}>
+                                            <button type="button" className="receipt-payment-detail" onClick={() => setViewingPaymentId(p.id)} aria-label={`View payment details: ${receiptPaymentMethod(p.payment_method).label}, ${p.payment_number ?? p.id}, ${paymentRowAccessibleStatus(p)}, ${(p.refund_amount ?? 0) > 0 || p.status === "refunded" ? "original payment " : ""}${fmt(p.amount, p.currency_code ?? cc)}${(p.refund_amount ?? 0) > 0 ? `, refund recorded ${fmt(p.refund_amount, p.currency_code ?? cc)}` : ""}`}>
+                                                <PaymentMethodIcon method={p.payment_method} className="w-4 h-4 text-success shrink-0" />
+                                                <span className="receipt-payment-identity"><strong>{receiptPaymentMethod(p.payment_method).label}</strong><span>{p.payment_number ?? "—"}<span className="sm:hidden"> · {paymentRowStatus(p)}</span>{(p.refund_amount ?? 0) > 0 && " · Refund recorded"}</span></span>
+                                                <span className="receipt-payment-status">{paymentRowStatus(p)}</span>
+                                                {p.removed_at && <span className="receipt-payment-deleted" aria-hidden="true">Deleted</span>}
+                                                <strong className="receipt-payment-value">{fmt(p.amount, p.currency_code ?? cc)}{((p.refund_amount ?? 0) > 0 || p.status === "refunded") && <span className="receipt-payment-original">Original payment</span>}</strong>
+                                            </button>
+                                            {((isSuperAdmin && (!p.removed_at || !["voided", "failed", "cancelled"].includes(p.status))) ||
+                                                (canReverse && p.status === "paid" && !p.removed_at && (!p.requires_approval || p.approval_status === "approved"))) && (
+                                                <details className="receipt-payment-menu">
+                                                    <summary aria-label={`Actions for payment ${p.payment_number ?? p.id}`} title="Payment actions">⋮</summary>
+                                                    <div className="receipt-payment-menu-content">
+                                                        {isSuperAdmin && !["voided", "failed", "cancelled"].includes(p.status) && <button type="button" onClick={() => setCorrectingPayment(p)}>Correct details (owner)</button>}
+                                                        {isSuperAdmin && !p.removed_at && <button type="button" onClick={() => setDeletingPayment(p)}>Delete (owner)</button>}
+                                                        {canReverse && p.status === "paid" && !p.removed_at && (!p.requires_approval || p.approval_status === "approved") && <button type="button" onClick={() => setReversingPayment(p)}>{isSuperAdmin ? "Reverse — recorded by mistake (owner)" : "Request reversal — recorded by mistake"}</button>}
+                                                    </div>
+                                                </details>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <div className="py-5 text-center border border-dashed border-line rounded-xl text-xs text-surface-500">
+                                    No payments recorded yet
+                                    {canAddPayment && <button onClick={() => setShowPaymentModal(true)} className="ml-2 text-brand-600 hover:underline font-semibold">Record first payment →</button>}
+                                </div>
+                            )}
+                            {viewingPaymentId !== null && order.payments && (
+                                <Modal open title="Payment details" onClose={() => setViewingPaymentId(null)}>
+                                    <div className="p-4">
+                                <div className="rounded-xl border border-line overflow-hidden">
+                                    <div className="overflow-x-auto">
+                                    {/* A phone stacks each payment (method · amount, then reference, then status);
+                                        from sm up it is the table (owner, 2026-11-05: the amount sat off-screen). */}
+                                    <table className="w-full text-xs sm:min-w-[560px]">
+                                        <thead className="hidden sm:table-header-group">
+                                            <tr className="bg-surface-50 border-b border-line">
+                                                <th className="text-left px-4 py-2.5 font-semibold text-surface-500">Method</th>
+                                                <th className="text-left px-4 py-2.5 font-semibold text-surface-500">Reference / Proof</th>
+                                                <th className="text-left px-4 py-2.5 font-semibold text-surface-500 hidden sm:table-cell">Date</th>
+                                                <th className="text-left px-4 py-2.5 font-semibold text-surface-500">Status</th>
+                                                <th className="text-right px-4 py-2.5 font-semibold text-surface-500">Amount</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-line">
+                                            {(order.payments as ReceiptOrderPayment[]).filter(p => p.id === viewingPaymentId && (showDeleted || !p.removed_at)).map(p => (
+                                                <tr key={p.id} className={clsx("grid grid-cols-[1fr_auto] gap-x-3 gap-y-2 px-4 py-3 sm:table-row sm:p-0 hover:bg-surface-50/50 transition-colors",
+                                                    p.requires_approval && p.approval_status !== "approved" && !p.removed_at && "bg-amber-50/40",
+                                                    p.removed_at && "opacity-60 line-through decoration-surface-300")}>
+                                                    <td className="order-1 sm:order-none min-w-0 p-0 sm:px-4 sm:py-3 align-top">
+                                                        <span className="receipt-payment-method flex items-center gap-1.5 font-medium text-surface-900">
+                                                            <span className="w-6 h-6 rounded-lg bg-surface-100 flex items-center justify-center shrink-0">
+                                                                <PaymentMethodIcon method={p.payment_method} className="w-3.5 h-3.5 text-surface-500" />
+                                                            </span>
+                                                            {receiptPaymentMethod(p.payment_method).label}
+                                                        </span>
+                                                    </td>
+                                                    <td className="order-3 col-span-2 sm:order-none sm:col-span-1 p-0 sm:px-4 sm:py-3 align-top">
+                                                        <p className="font-mono text-surface-500 text-2xs break-all">{p.payment_number ?? "-"}</p>
+                                                        {p.provider_reference && <p className="text-surface-400 font-mono text-2xs break-all">{p.provider_reference}</p>}
+                                                        {p.removed_at && (
+                                                            <p className="mt-1 text-2xs font-medium text-danger no-underline" style={{ textDecoration: "none" }}>
+                                                                Deleted {new Date(p.removed_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}: {p.removed_reason}
+                                                            </p>
+                                                        )}
+                                                        {p.requires_approval && (
+                                                            <span className={clsx("inline-flex items-center gap-1 text-2xs font-semibold px-2 py-0.5 rounded-full mt-1",
+                                                                p.approval_status === "approved" ? "bg-success-light text-success-dark" :
+                                                                p.approval_status === "rejected" ? "bg-danger-light text-danger" :
+                                                                "bg-amber-100 text-amber-700")}>
+                                                                {receiptApprovalLabel(p.approval_status)}
+                                                            </span>
+                                                        )}
+                                                        {p.status !== "refunded" && p.approval_status !== "approved" && (
+                                                            <div className="mt-1.5"><ProofUploadButton paymentId={p.id} onDone={refresh} /></div>
+                                                        )}
+                                                    </td>
+                                                    <td className="order-5 col-span-2 sm:order-none sm:col-span-1 p-0 sm:px-4 sm:py-3 align-top text-surface-500">
+                                                        <span className="sm:hidden font-medium">Date: </span>{p.paid_at ? new Date(p.paid_at).toLocaleString("en-KE", {dateStyle:"medium", timeStyle:"short"}) : "—"}
+                                                    </td>
+                                                    <td className="order-4 col-span-2 sm:order-none sm:col-span-1 p-0 sm:px-4 sm:py-3 align-top">
+                                                        <span className={clsx("inline-flex items-center text-2xs font-semibold px-2 py-0.5 rounded-full",
+                                                            p.status === "paid" && (!p.requires_approval || p.approval_status === "approved") ? "bg-success-light text-success-dark" :
+                                                            p.requires_approval ? "bg-amber-100 text-amber-700" :
+                                                            "bg-surface-100 text-surface-500")}>
+                                                            {paymentRowStatus(p)}
+                                                        </span>
+                                                        {(p.refund_amount ?? 0) > 0 && <p className="text-2xs text-danger mt-0.5">-{fmt(p.refund_amount, p.currency_code ?? cc)} refunded</p>}
+                                                        {p.received_after_cancel_at && (
+                                                            <span className={clsx("mt-1 inline-flex items-center text-2xs font-semibold px-2 py-0.5 rounded-full",
+                                                                isLateUnrefunded(p) ? "bg-danger-light text-danger" : "bg-surface-100 text-surface-500")}>
+                                                                {isLateUnrefunded(p) ? "Paid after cancel — refund needed" : "Paid after cancel — refunded"}
+                                                            </span>
+                                                        )}
+                                                        {p.status === "pending" && p.payment_method === "mpesa" && isAwaitingSafaricom(p) && (
+                                                            <span className="mt-1 flex items-center gap-1 text-2xs font-semibold text-amber-700">
+                                                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                                                                Waiting for Safaricom… ({mpesaVerification(p)?.receipt})
+                                                            </span>
+                                                        )}
+                                                        {p.status === "pending" && p.payment_method === "mpesa" && !isAwaitingSafaricom(p)
+                                                            && ["refused", "unmatched", "timed_out"].includes(mpesaVerification(p)?.state ?? "")
+                                                            && mpesaVerification(p)?.message && (
+                                                            <p className="mt-1 text-2xs text-danger max-w-[240px]">{mpesaVerification(p)?.message}</p>
+                                                        )}
+                                                        {p.status === "pending" && p.payment_method === "mpesa" && !isAwaitingSafaricom(p) && (
+                                                            <button onClick={() => { setViewingPaymentId(null); setVerifyingPaymentId(p.id); }} className="mt-1 block text-2xs text-brand-600 hover:underline font-medium">Verify with Daraja →</button>
+                                                        )}
+                                                        {p.status === "pending" && (p.payment_method === "card_paystack" || p.payment_method === "paystack") && (
+                                                            <button onClick={() => { setViewingPaymentId(null); setVerifyingPaystackPaymentId(p.id); setPaystackVerifyRef(""); }} className="mt-1 block text-2xs text-info-600 hover:underline font-medium">Verify with Paystack →</button>
+                                                        )}
+                                                    </td>
+                                                    <td className="receipt-payment-amount order-2 sm:order-none min-w-0 p-0 sm:px-4 sm:py-3 align-top text-right font-bold text-surface-900 tabular-nums sm:whitespace-nowrap">
+                                                        <span className="sr-only sm:hidden">Payment amount: </span>
+                                                        {fmt(p.amount, p.currency_code ?? cc)}
+                                                        {p.order_currency_code && (
+                                                            <div className="text-2xs font-medium text-surface-500" title="Paid in its own currency; counts its share of the order in the order's currency">
+                                                                counts {fmt(p.order_amount, p.order_currency_code)}
+                                                            </div>
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                    </div>
+                                </div>
+                                    {!(order.payments as ReceiptOrderPayment[]).some(p => p.id === viewingPaymentId && (showDeleted || !p.removed_at)) && <p className="py-3 text-sm text-surface-600">This payment is no longer available. Close this window to continue.</p>}
+                                    </div>
+                                </Modal>
+                            )}
+                            <PendingChanges subjectType="order" subjectIds={[order.id]} className="mt-3" />
+                            <OrderDocumentHistory orderId={order.id} version={order.updated_at} />
+                            {reversingPayment && (
+                                <ReversePaymentModal
+                                    order={order}
+                                    payment={reversingPayment}
+                                    immediate={isSuperAdmin}
+                                    onClose={() => setReversingPayment(null)}
+                                    onDone={() => { setReversingPayment(null); refresh(); }}
+                                />
+                            )}
+                            {(order.payments ?? []).some((p: any) => p.removed_at) && (
+                                <button type="button" onClick={() => setShowDeleted((v) => !v)} className="mt-2 text-2xs font-medium text-surface-500 hover:text-surface-800 hover:underline">
+                                    {showDeleted ? "Hide deleted payments" : `Show deleted (${(order.payments ?? []).filter((p: any) => p.removed_at).length})`}
+                                </button>
+                            )}
+                            {deletingPayment && (
+                                <DeletePaymentModal order={order} payment={deletingPayment}
+                                    onClose={() => setDeletingPayment(null)}
+                                    onDone={() => { setDeletingPayment(null); refresh(); }} />
+                            )}
+                            {correctingPayment && (
+                                <CorrectPaymentModal
+                                    orderId={order.id}
+                                    payment={correctingPayment}
+                                    currencies={Array.from(new Set([order.currency_code, "USD",
+                                        countriesForPay?.data?.find((c) => c.code === (order as any).customer_country_code)?.sale_currency ?? null,
+                                    ].filter((c): c is string => !!c)))}
+                                    onClose={() => setCorrectingPayment(null)}
+                                    onSaved={() => {
+                                        setCorrectingPayment(null);
+                                        refresh();
+                                        qc.invalidateQueries({ queryKey: ["order-document-revisions", order.id] });
+                                    }}
+                                />
+                            )}
+                            {canSetDeposit && outstanding > 0 && !order.deposit_amount && order.payment_status === "pending" && (
+                                <div className="mt-3 flex justify-end">
+                                    <button onClick={() => setShowDepositModal(true)}
+                                        className="text-2xs border border-brand-200 text-brand-600 bg-brand-50 hover:bg-brand-100 rounded-lg px-3 py-1.5 font-medium transition-colors">
+                                        Set Deposit Terms
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Shipping & Tracking — blue tinted band */}
+                        <div className="receipt-card receipt-shipping">
+                            <div className="flex items-center gap-2 mb-4">
+                                <div className="w-6 h-6 rounded-lg bg-info-50 flex items-center justify-center">
+                                    <svg className="w-3.5 h-3.5 text-info-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M8.25 18.75a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 01-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 00-3.213-9.193 2.056 2.056 0 00-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 00-10.026 0 1.106 1.106 0 00-.987 1.106v7.635m12-6.677v6.677m0 4.5v-4.5m0 0h-12"/></svg>
+                                </div>
+                                <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Shipping & Tracking</p>
+                            </div>
+                            {hasPendingApproval ? (
+                                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+                                    <p className="font-semibold">Shipment on hold</p>
+                                    <p className="mt-0.5">Shipment cannot be created until pending payments are approved.</p>
+                                </div>
+                            ) : !SHIPPABLE_STATUSES.includes(order.status) ? (
+                                <div className="rounded-xl border border-surface-200 bg-surface-50 px-4 py-3 text-xs text-surface-500">
+                                    <p className="font-semibold text-surface-700">Shipment not yet available</p>
+                                    <p className="mt-0.5">
+                                        {["pending","pending_payment"].includes(order.status) ? "Payment must be received before a shipment can be created."
+                                        : order.status === "processing" ? "This order has a partial payment or pending approval. Once fully paid and confirmed, shipment can be created."
+                                        : ["completed","delivered"].includes(order.status) ? "This order has already been delivered or completed."
+                                        : "This order must reach Confirmed status before a shipment can be created."}
+                                    </p>
+                                </div>
+                            ) : (
+                                <ShipmentSection orderId={order.id} orderStatus={order.status} />
+                            )}
+                        </div>
+
+                        {/* Order History — subtle slate band */}
+                        {order.status_history && order.status_history.length > 0 && (
+                            <div className="receipt-card receipt-history">
+                                <div className="flex items-center gap-2 mb-4">
+                                    <div className="w-6 h-6 rounded-lg bg-surface-100 flex items-center justify-center">
+                                        <svg className="w-3.5 h-3.5 text-surface-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                                    </div>
+                                    <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Order History</p>
+                                </div>
+                                <div className="relative pl-5">
+                                    <div className="absolute left-[9px] top-2 bottom-2 w-px bg-surface-100" />
+                                    <div className="space-y-4">
+                                        {[...order.status_history].reverse().map((h: any, i: number) => (
+                                            <div key={h.id ?? i} className="flex items-start gap-4 relative">
+                                                <div className={clsx("w-3.5 h-3.5 rounded-full border-2 shrink-0 mt-0.5 z-10 bg-white",
+                                                    i === 0 ? "border-brand-500" : "border-surface-300")} />
+                                                <div className="flex-1 min-w-0 -mt-0.5">
+                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                        <span className="text-xs font-semibold text-surface-900">
+                                                            {STATUS_FLOW[h.new_status ?? h.status]?.label ?? (h.new_status ?? h.status)}
+                                                        </span>
+                                                        {(h.changed_by_name ?? h.created_by) && <span className="text-2xs text-surface-400">by {h.changed_by_name ?? h.created_by}</span>}
+                                                    </div>
+                                                    {h.notes && <p className="text-2xs text-surface-500 mt-0.5">{h.notes}</p>}
+                                                    <p className="text-2xs text-surface-500 mt-0.5">{new Date(h.created_at).toLocaleString("en-KE", {dateStyle:"medium",timeStyle:"short"})}</p>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Notes */}
+                        <div className="receipt-card receipt-notes">
+                            <div className="flex items-center gap-2 mb-4">
+                                <div className="w-6 h-6 rounded-lg bg-warning-light flex items-center justify-center">
+                                    <svg className="w-3.5 h-3.5 text-warning-dark" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10"/></svg>
+                                </div>
+                                <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Notes</p>
+                            </div>
+                            <div className="space-y-3">
+                                {order.notes && (
+                                    <div className="rounded-xl p-4 bg-warning-light border border-warning/20">
+                                        <p className="text-xs font-semibold text-surface-900 flex items-center gap-2 mb-1.5">
+                                            Staff Notes
+                                            <span className="text-2xs font-semibold bg-warning text-white px-2 py-0.5 rounded-full">Internal</span>
+                                        </p>
+                                        <p className="text-xs text-surface-700 whitespace-pre-wrap">{order.notes}</p>
+                                    </div>
+                                )}
+                                {order.customer_notes && (
+                                    <div className="rounded-xl p-4 bg-surface-50 border border-line">
+                                        <p className="text-xs font-semibold text-surface-900 mb-1.5">Customer Notes</p>
+                                        <p className="text-xs text-surface-700 whitespace-pre-wrap">{order.customer_notes}</p>
+                                    </div>
+                                )}
+                                {!order.notes && !order.customer_notes && <p className="text-xs text-surface-500 italic">No notes on this order.</p>}
+                                {canEditOrder && (
+                                <div className="space-y-2 pt-1 border-t border-line">
+                                    <textarea value={noteText} onChange={e => setNoteText(e.target.value)}
+                                        placeholder="Add a note…" rows={2} className="input resize-none text-xs w-full" />
+                                    <div className="flex items-center justify-between">
+                                        <label className="flex items-center gap-2 text-xs text-surface-500 cursor-pointer select-none">
+                                            <input type="checkbox" checked={noteInternal} onChange={e => setNoteInternal(e.target.checked)} className="w-3.5 h-3.5 rounded border-surface-300" />
+                                            Internal only
+                                        </label>
+                                        <button onClick={() => noteMutation.mutate()} disabled={!noteText.trim() || noteMutation.isPending} className="btn-primary btn-sm text-xs">
+                                            {noteMutation.isPending ? "Saving…" : "Add Note"}
+                                        </button>
+                                    </div>
+                                </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+
+
                 </div>
             </div>
 

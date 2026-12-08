@@ -450,4 +450,92 @@ class OrderReceiptPdfTest extends TestCase
         $this->assertStringContainsString('PARTIALLY PAID', $html);
         $this->assertStringNotContainsString('PAID IN FULL', $html);
     }
+
+    public function test_order_receipt_style_does_not_change_receipt_content_or_payment_receipts(): void
+    {
+        $this->person('admin');
+        $this->freezeTime();
+        $document = [
+            'number' => 'ORDER-STYLE-1', 'revision' => 0, 'state' => 'partial', 'currency' => 'KES',
+            'facts' => ['Order date' => '04 Dec 2026', 'Order no.' => 'ORDER-STYLE-1'],
+            'customer' => 'A sample customer', 'contacts' => ['sample@example.test', '+254700123456'],
+            'items' => [[
+                'name' => 'A sample item', 'variant' => 'Cream', 'sku' => 'SKU-1', 'qty' => 2.0,
+                'unit' => 450.0, 'line' => 900.0,
+            ]],
+            'payments' => [[
+                'date' => '2026-12-04', 'method' => 'mpesa', 'reference' => 'REFERENCE-1',
+                'amount' => 500.0, 'currency' => 'KES', 'counted' => null, 'refunded' => 0.0,
+            ]],
+            'totals' => ['subtotal' => 1000.0, 'discount' => 100.0, 'tax' => 124.14, 'tax_inclusive' => true, 'shipping' => 100.0],
+            'order_total' => 1000.0, 'paid' => 500.0, 'balance' => 500.0, 'paid_label' => 'Amount received',
+        ];
+        $renderer = new \ReflectionMethod(\App\Services\PdfService::class, 'receiptDocument');
+        $original = $renderer->invoke(null, $document);
+        $redesigned = $renderer->invoke(null, $document, true);
+
+        // The new appearance must never change the data, payment breakdown,
+        // terms, or document structure used by the original receipt.
+        $withoutStyles = fn (string $html) => preg_replace('/<style>.*?<\/style>/s', '', $html);
+        $this->assertSame($withoutStyles($original), $withoutStyles($redesigned));
+        $this->assertStringNotContainsString('.facts{background:#f4f6f3}', $original);
+        $this->assertStringContainsString('.facts{background:#f4f6f3}', $redesigned);
+        $this->assertStringContainsString('REFERENCE-1', $redesigned);
+        $this->assertStringContainsString('Prices include tax of KES 124.14', $redesigned);
+
+        $paymentReceipt = \App\Services\PdfService::receipt([
+            'receipt_number' => 'RCT-1', 'order_number' => 'ORDER-STYLE-1', 'currency_code' => 'KES',
+            'payment' => ['method' => 'mpesa', 'reference' => 'REFERENCE-1', 'amount' => 500],
+            'invoice_total' => 1000, 'paid_to_date' => 500, 'balance_due' => 500,
+        ]);
+        $this->assertStringNotContainsString('.facts{background:#f4f6f3}', $paymentReceipt);
+    }
+
+    public function test_redesigned_receipt_pdf_keeps_items_payments_and_terms_across_pages(): void
+    {
+        $this->person('admin');
+        $order = $this->order(30_000);
+        $order->forceFill(['notes' => 'STAFF-ONLY-SECRET-NOTE'])->save();
+        $product = \App\Models\Product::factory()->create();
+        for ($i = 1; $i <= 30; $i++) {
+            OrderItem::forceCreate([
+                'order_id' => $order->id, 'product_id' => $product->id,
+                'product_name' => sprintf('SAMPLE-ITEM-%03d', $i), 'sku' => sprintf('SKU-%03d', $i),
+                'quantity' => 1, 'unit_price' => 1000, 'discount_amount' => 0, 'total_price' => 1000,
+            ]);
+        }
+        for ($i = 1; $i <= 24; $i++) {
+            Payment::factory()->create([
+                'order_id' => $order->id, 'amount' => 500, 'status' => 'paid', 'currency_code' => 'KES',
+                'payment_method' => 'mpesa', 'provider_reference' => sprintf('SAMPLE-PAY-%03d', $i), 'paid_at' => now(),
+            ]);
+        }
+
+        $pages = [];
+        $dompdf = $this->app->make('dompdf');
+        $dompdf->setCallbacks([[
+            'event' => 'end_frame',
+            'f' => function ($frame, Canvas $canvas) use (&$pages): void {
+                if ($frame instanceof Text && trim($frame->get_text()) !== '') {
+                    $pages[$canvas->get_page_number()][] = trim($frame->get_text());
+                }
+            },
+        ]]);
+        $this->app->instance('dompdf', $dompdf);
+
+        $response = $this->get("/api/v1/admin/pdf/orders/{$order->id}/receipt")->assertOk();
+        $this->assertStringStartsWith('%PDF', (string) $response->getContent());
+        $this->assertGreaterThan(1, count($pages), 'exercise real PDF page breaks');
+        $text = implode(' ', array_map(fn (array $page) => implode(' ', $page), $pages));
+        for ($i = 1; $i <= 30; $i++) {
+            $this->assertSame(1, substr_count($text, sprintf('SAMPLE-ITEM-%03d', $i)), 'each item is rendered once');
+        }
+        for ($i = 1; $i <= 24; $i++) {
+            $this->assertSame(1, substr_count($text, sprintf('SAMPLE-PAY-%03d', $i)), 'each settled payment is rendered once');
+        }
+        foreach (['KES 30,000', 'KES 12,000', 'KES 18,000', 'within 7 days', 'within 14 days'] as $expected) {
+            $this->assertStringContainsString($expected, $text);
+        }
+        $this->assertStringNotContainsString('STAFF-ONLY-SECRET-NOTE', $text);
+    }
 }

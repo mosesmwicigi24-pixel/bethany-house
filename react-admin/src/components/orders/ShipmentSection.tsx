@@ -920,17 +920,22 @@ export function ShipmentSection({
         return (
             <>
                 <div className="card p-4 space-y-3">
-                    <div className="card-header">
+                    <div className="card-header flex items-center justify-between gap-3">
                         <h3 className="font-semibold text-sm text-surface-900">Shipment</h3>
+                        {canShip && (
+                            <button
+                                type="button"
+                                onClick={() => setShowCreateModal(true)}
+                                className="btn-sm inline-flex items-center gap-1 rounded-lg border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-600 hover:bg-brand-100"
+                                aria-label="Create shipment"
+                            >
+                                <span aria-hidden="true">+</span> Add shipment
+                            </button>
+                        )}
                     </div>
                     <div className="card-body">
                         {canShip ? (
-                            <div className="text-center space-y-3 py-2">
-                                <p className="text-xs text-surface-400">No shipment created yet.</p>
-                                <button onClick={() => setShowCreateModal(true)} className="btn-primary btn-sm">
-                                    + Create Shipment
-                                </button>
-                            </div>
+                            <p className="text-xs text-surface-400">No shipment created yet.</p>
                         ) : (
                             <p className="text-xs text-surface-400">
                                 Shipping will be available once the order is Confirmed (fully paid).
@@ -970,9 +975,10 @@ export function ShipmentSection({
                             </button>
                         )}
                         {!isTerminal && (
-                            <button onClick={() => setShowTrackingModal(true)}
+                            <button type="button" onClick={() => setShowTrackingModal(true)}
+                                aria-label="Add tracking event"
                                 className="btn-sm text-xs border border-brand-200 text-brand-600 bg-brand-50 hover:bg-brand-100 rounded-lg px-2.5 py-1 font-medium">
-                                + Add Event
+                                <span aria-hidden="true">+</span> Add tracking
                             </button>
                         )}
                     </div>
