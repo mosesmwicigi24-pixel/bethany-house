@@ -34679,6 +34679,55 @@
                 }
             }
         },
+        "/api/v1/admin/products/price-currencies": {
+            "get": {
+                "operationId": "get_v1_admin_products_price_currencies",
+                "summary": "Price Currencies (Product)",
+                "tags": [
+                    "products"
+                ],
+                "security": [
+                    {
+                        "bearer": []
+                    }
+                ],
+                "x-permissions": [
+                    "products.view",
+                    "products.create",
+                    "products.edit"
+                ],
+                "x-staff-only": true,
+                "x-throttle": [
+                    "api",
+                    "admin-api"
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": true
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthenticated"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/Forbidden"
+                    },
+                    "423": {
+                        "$ref": "#/components/responses/Locked"
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/RateLimited"
+                    }
+                }
+            }
+        },
         "/api/v1/admin/products/{id}": {
             "delete": {
                 "operationId": "delete_v1_admin_products_by_id",

@@ -876,6 +876,13 @@ Route::prefix('v1')->group(function () {
             Route::middleware('permission:products.view,sanctum')->prefix('products')->group(function () {
                 Route::get('/',                               [ProductController::class, 'adminIndex']);
                 Route::get('/export-template',                [ProductController::class, 'exportTemplate']);
+                // The currencies a product is priced in, for the product form.
+                // The form used to read the Setup list (settings.view), so someone
+                // who may add products but not open Setup saw no price boxes at
+                // all (owner, 2026-12-08). Before /{id}, or "price-currencies"
+                // would be read as a product id.
+                Route::get('/price-currencies',               [ProductController::class, 'priceCurrencies'])
+                    ->middleware('permission:products.create|products.edit,sanctum');
                 Route::get('/{id}',                           [ProductController::class, 'adminShow']);
                 Route::get('/{productId}/tax-rates',          [TaxRateController::class, 'productRates']);
                 Route::prefix('/{productId}/bom')->group(function () {

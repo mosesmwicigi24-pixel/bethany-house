@@ -411,6 +411,31 @@ class ProductController extends Controller
     }
 
     /**
+     * GET /admin/products/price-currencies — the active currencies a product
+     * carries a price in, for the product form's price rows.
+     *
+     * What pricing a product needs and no more: the customer-pricing rate
+     * (currencies.exchange_rate, a commercial figure the storefront already
+     * shows through its prices) and how the figure is written. The REPORTING
+     * rate is finance's and is not sent — it stays behind Setup › Currencies.
+     */
+    public function priceCurrencies(): \Illuminate\Http\JsonResponse
+    {
+        $rows = \Illuminate\Support\Facades\DB::table('currencies')
+            ->where('is_active', true)
+            ->orderBy('is_base', 'desc')
+            ->orderBy('code')
+            ->get()
+            ->map(function ($c) {
+                unset($c->reporting_rate_to_kes);
+
+                return $c;
+            });
+
+        return response()->json(['data' => $rows]);
+    }
+
+    /**
      * GET /api/v1/admin/products/{id}  - full product detail
      *
      * Phase 2: includes tax_rate_ids and tax_rates in response.
