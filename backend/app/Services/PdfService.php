@@ -924,7 +924,7 @@ HTML;
             'paid'        => $paid,
             'balance'     => $balance,
             'paid_label'  => 'Amount received',
-        ]);
+        ], true);
     }
 
     /**
@@ -941,7 +941,7 @@ HTML;
      * total only when prices exclude it; when prices include it, it is shown
      * as "included", never as a line that seems to add.
      */
-    protected static function receiptDocument(array $r): string
+    protected static function receiptDocument(array $r, bool $orderStyle = false): string
     {
         $s        = self::settings();
         $ccy      = (string) $r['currency'];
@@ -1166,6 +1166,44 @@ td,th{vertical-align:top}
 .foot td.r{text-align:right}
 .foot .brand{color:#152441;font-weight:700}
 @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}';
+
+        // Keep the order receipt's presentation separate from the frozen,
+        // per-payment receipt. This is deliberately CSS only: the data,
+        // arithmetic, legal terms and page flow above are unchanged.
+        if ($orderStyle) {
+            $css .= '
+body{color:#263a35}
+.topband{height:3px;background:#dca05b}
+.topgold{display:none}
+.brand-name{color:#172a3e}
+.org .name,.doc .no,.cust .name{color:#172a3e}
+.doc .title{color:#af6545;letter-spacing:2px}
+.doc .no{font-family:"DejaVu Serif",serif;font-size:15px}
+.state{letter-spacing:.8px}
+.facts{background:#f4f6f3}
+.facts td{border-color:#e5eae4}
+.k{color:#7a8980}
+.v{color:#193047}
+.cust{border-left-color:#e1a85f}
+.cust .k,.section-title{color:#aa6846}
+.cust .name{font-family:"DejaVu Serif",serif}
+.items thead th{background:#f4f6f3;color:#65776d;border-bottom:1px solid #dde5dd}
+.items tbody tr.alt td{background:#fafbf9}
+.items tbody td{border-bottom-color:#e8ede8}
+.items td.c-no{color:#aa6846}
+.pays thead th{color:#65776d;border-bottom:1px solid #dde5dd}
+.pays tbody td{border-bottom-color:#e8ede8}
+.sumbox{background:#f8faf7}
+.sum .s-k{color:#667b6d}
+.sum tr.grand td{border-top:1px solid #d8e1d8;color:#193047}
+.sum tr.grand .s-k{color:#193047}
+.settle.paid{background:#168050}
+.settle.due{background:#193047}
+.thanks{background:#faf7f0}
+.thanks .t{font-family:"DejaVu Serif",serif;color:#193047}
+.foot{border-top-color:#e1a85f}
+';
+        }
 
         $items    = $itemsHtml;
         $custName = $e($r['customer']);
