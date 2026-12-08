@@ -31,7 +31,7 @@ import { ReceiptTerms } from "@/lib/customerTerms";
 import { MaterialSourcingFields, defaultChoices, hasProblem, toPayload, split as splitSource, type MaterialNeed, type SourceChoices } from "@/components/production/MaterialSourcing";
 import { exactOrderCurrencyPrice, orderItemPriceDecision, orderItemUnitPricePayload, stagedOrderItemPriceDecision } from "@/lib/orderItemPrice";
 import { orderChannel } from "@/components/orders/OrderRow";
-import { receiptPaymentMethod, paymentRowStatus, receiptApprovalLabel } from "@/lib/receiptPaymentMethod";
+import { receiptPaymentMethod, paymentRowStatus, paymentRowAccessibleStatus, receiptApprovalLabel } from "@/lib/receiptPaymentMethod";
 import "./OrderDetailReceipt.css";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -5219,11 +5219,12 @@ export default function OrderDetailPage() {
                             {order.payments && order.payments.length > 0 ? (
                                 <div className="receipt-payment-list rounded-xl border border-line overflow-visible">
                                     {(order.payments as ReceiptOrderPayment[]).filter(p => showDeleted || !p.removed_at).map(p => (
-                                        <div key={p.id} className={clsx("receipt-payment-row", p.removed_at && "opacity-60")}>
-                                            <button type="button" className="receipt-payment-detail" onClick={() => setViewingPaymentId(p.id)} aria-label={`View payment details: ${receiptPaymentMethod(p.payment_method).label}, ${p.payment_number ?? p.id}, ${paymentRowStatus(p)}, ${(p.refund_amount ?? 0) > 0 || p.status === "refunded" ? "original payment " : ""}${fmt(p.amount, p.currency_code ?? cc)}${(p.refund_amount ?? 0) > 0 ? `, refund recorded ${fmt(p.refund_amount, p.currency_code ?? cc)}` : ""}`}>
+                                        <div key={p.id} className={clsx("receipt-payment-row", p.removed_at && "receipt-payment-row--deleted")}>
+                                            <button type="button" className="receipt-payment-detail" onClick={() => setViewingPaymentId(p.id)} aria-label={`View payment details: ${receiptPaymentMethod(p.payment_method).label}, ${p.payment_number ?? p.id}, ${paymentRowAccessibleStatus(p)}, ${(p.refund_amount ?? 0) > 0 || p.status === "refunded" ? "original payment " : ""}${fmt(p.amount, p.currency_code ?? cc)}${(p.refund_amount ?? 0) > 0 ? `, refund recorded ${fmt(p.refund_amount, p.currency_code ?? cc)}` : ""}`}>
                                                 <PaymentMethodIcon method={p.payment_method} className="w-4 h-4 text-success shrink-0" />
                                                 <span className="receipt-payment-identity"><strong>{receiptPaymentMethod(p.payment_method).label}</strong><span>{p.payment_number ?? "—"}<span className="sm:hidden"> · {paymentRowStatus(p)}</span>{(p.refund_amount ?? 0) > 0 && " · Refund recorded"}</span></span>
                                                 <span className="receipt-payment-status">{paymentRowStatus(p)}</span>
+                                                {p.removed_at && <span className="receipt-payment-deleted" aria-hidden="true">Deleted</span>}
                                                 <strong className="receipt-payment-value">{fmt(p.amount, p.currency_code ?? cc)}{((p.refund_amount ?? 0) > 0 || p.status === "refunded") && <span className="receipt-payment-original">Original payment</span>}</strong>
                                             </button>
                                             {((isSuperAdmin && (!p.removed_at || !["voided", "failed", "cancelled"].includes(p.status))) ||

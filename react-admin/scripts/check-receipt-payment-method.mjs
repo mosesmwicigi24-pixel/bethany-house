@@ -39,6 +39,13 @@ for (const [payment, expected] of [
     [{ requires_approval: false, status: 'refunded' }, 'refunded'],
     [{}, 'Status unavailable'],
 ]) assert.equal(status(payment), expected, `incorrect status for ${JSON.stringify(payment)}`);
+const accessibleStatus = sandbox.exports.paymentRowAccessibleStatus;
+for (const [payment, expected] of [
+    [{ removed_at: '2026-12-08T10:00:00Z', status: 'paid' }, 'Deleted, paid'],
+    [{ removed_at: '2026-12-08T10:00:00Z', requires_approval: true, approval_status: 'rejected', status: 'paid' }, 'Deleted, Rejected'],
+    [{ removed_at: '2026-12-08T10:00:00Z', status: 'refunded' }, 'Deleted, refunded'],
+    [{ removed_at: null, status: 'paid' }, 'paid'],
+]) assert.equal(accessibleStatus(payment), expected, `incorrect accessible status for ${JSON.stringify(payment)}`);
 const approval = sandbox.exports.receiptApprovalLabel;
 for (const [value, expected] of [['approved', '✓ Approved'], ['rejected', '✗ Rejected'], ['pending_review', '⏳ Awaiting approval'], ['unknown_review', 'unknown review'], [null, 'Approval status unavailable']]) assert.equal(approval(value), expected);
 console.log('Receipt payment labels preserve known and unknown methods and states.');

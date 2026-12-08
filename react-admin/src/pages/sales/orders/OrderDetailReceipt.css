@@ -133,3 +133,7 @@
 }
 
 .receipt-payment-original { display:block; font-size:.6rem; font-weight:500; color:#68776e; text-align:right; }
+
+/* Deleted payments remain identifiable without relying on faded color. */
+.receipt-payment-row--deleted { background: #faf6f3; }
+.receipt-payment-deleted { flex: none; color: #922e1b; background: #fff0eb; border: 1px solid #f0c8bb; border-radius: .45rem; padding: .12rem .3rem; font-size: .625rem; font-weight: 700; }

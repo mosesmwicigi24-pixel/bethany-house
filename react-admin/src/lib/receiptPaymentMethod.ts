@@ -36,6 +36,13 @@ export function paymentRowStatus(p: { requires_approval?: boolean; approval_stat
 }
 
 
+/** A removed payment must remain identifiable to assistive technology. */
+export function paymentRowAccessibleStatus(p: { removed_at?: string | null; requires_approval?: boolean; approval_status?: string | null; status?: string | null }): string {
+    const status = paymentRowStatus(p);
+    return p.removed_at ? `Deleted, ${status}` : status;
+}
+
+
 /** Approval labels preserve rejected and unknown provider states. */
 export function receiptApprovalLabel(status: string | null | undefined): string {
     if (status === "approved") return "✓ Approved";
