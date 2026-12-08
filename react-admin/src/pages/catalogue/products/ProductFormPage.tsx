@@ -27,7 +27,6 @@ import { productsApi } from "@/api/products";
 import { get } from "@/api/client";
 import type { ProductImage, ProductVariant } from "@/api/products";
 import { categoriesApi } from "@/api/categories";
-import { currenciesApi } from "@/api/setup";
 import { useToastStore } from "@/store/toast.store";
 import { usePermissions } from "@/hooks/usePermissions";
 import {
@@ -2823,8 +2822,11 @@ export default function ProductFormPage() {
         queryFn: () => categoriesApi.list(),
     });
     const { data: currData } = useQuery({
-        queryKey: ["currencies"],
-        queryFn: () => currenciesApi.list(),
+        // The product form's own list, open to whoever may add or edit
+        // products. It used to read Setup's (settings.view): a product
+        // uploader then saw the Pricing tab with no price boxes in it.
+        queryKey: ["product-price-currencies"],
+        queryFn: () => productsApi.priceCurrencies(),
     });
 
     const product = productData?.product;

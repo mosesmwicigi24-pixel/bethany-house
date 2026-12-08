@@ -154,6 +154,8 @@ export interface ProductStats {
 // ── API ───────────────────────────────────────────────────────────────────────
 
 export const productsApi = {
+    /** Active currencies for the product form's price rows (products.create or products.edit). */
+    priceCurrencies: () => get<{ data: import("@/types/setup").Currency[] }>("/v1/admin/products/price-currencies"),
     // ── List & search ──────────────────────────────────────────────────────────
 
     list: (params?: Record<string, string>) =>

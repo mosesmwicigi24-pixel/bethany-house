@@ -75,6 +75,69 @@ class ProductUploaderGateTest extends TestCase
         return $product;
     }
 
+    // ── the price boxes (owner, 2026-12-08) ──────────────────────────────
+    //
+    // The product form drew its price rows from Setup's currency list, which
+    // needs settings.view. An uploader holds no Setup permission, so the
+    // Pricing tab opened with no price boxes in it.
+
+    public function test_an_uploader_gets_the_currencies_to_price_in_without_any_setup_permission(): void
+    {
+        \Illuminate\Support\Facades\DB::table('currencies')->updateOrInsert(['code' => 'KES'], ['name' => 'Kenyan Shilling', 'symbol' => 'KES', 'exchange_rate' => 1, 'is_base' => true, 'is_active' => true, 'reporting_rate_to_kes' => 1]);
+        \Illuminate\Support\Facades\DB::table('currencies')->updateOrInsert(['code' => 'USD'], ['name' => 'US Dollar', 'symbol' => '$', 'exchange_rate' => 0.01, 'is_base' => false, 'is_active' => true, 'reporting_rate_to_kes' => 128]);
+        \Illuminate\Support\Facades\DB::table('currencies')->updateOrInsert(['code' => 'XTS'], ['name' => 'Switched off', 'symbol' => 'X', 'exchange_rate' => 2, 'is_base' => false, 'is_active' => false, 'reporting_rate_to_kes' => null]);
+
+        Sanctum::actingAs($this->uploader());
+        $res = $this->getJson('/api/v1/admin/products/price-currencies')->assertOk();
+
+        $codes = array_column($res->json('data'), 'code');
+        $this->assertSame('KES', $codes[0], 'the base currency leads');
+        $this->assertContains('USD', $codes);
+        $this->assertNotContains('XTS', $codes, 'only currencies that are switched on');
+        foreach ($res->json('data') as $row) {
+            $this->assertArrayHasKey('exchange_rate', $row);
+            $this->assertArrayNotHasKey('reporting_rate_to_kes', $row, 'the reporting rate is finance\'s');
+        }
+
+        // Setup itself stays shut to them.
+        $this->getJson('/api/v1/admin/currencies-management')->assertStatus(403);
+    }
+
+    public function test_the_price_currencies_are_for_people_who_add_or_edit_products(): void
+    {
+        Sanctum::actingAs($this->userWith(['products.view']));
+        $this->getJson('/api/v1/admin/products/price-currencies')->assertStatus(403);
+
+        Sanctum::actingAs($this->userWith(['production.view', 'production.worker']));
+        $this->getJson('/api/v1/admin/products/price-currencies')->assertStatus(403);
+
+        Sanctum::actingAs($this->userWith(['products.view', 'products.edit']));
+        $this->getJson('/api/v1/admin/products/price-currencies')->assertOk();
+    }
+
+    public function test_an_uploader_prices_their_draft_and_a_later_change_waits_for_approval(): void
+    {
+        // The first price stands as typed (covered again below). A CHANGE to
+        // it is a proposal like anyone's: with no cost on the product the
+        // Hub cannot tell whether the new price is below cost, so it waits
+        // for the signatures and the saved figure stays. That is the pricing
+        // rule, unchanged by this fix; the fix is that the boxes are there.
+        $peter = $this->uploader();
+        Sanctum::actingAs($peter);
+        $id = $this->postJson('/api/v1/admin/products', $this->payload('draft'))->assertStatus(201)->json('product.id');
+        $row = ProductPrice::where('product_id', $id)->whereNull('product_variant_id')->where('currency_code', 'KES')->firstOrFail();
+        $this->assertEquals(4000.00, (float) $row->regular_price);
+
+        $payload = $this->payload('draft', ['regular_price' => 4200]);
+        $payload['sku'] = Product::findOrFail($id)->sku;
+        $res = $this->putJson("/api/v1/admin/products/{$id}", $payload)->assertOk();
+
+        $this->assertEquals(4000.00, (float) $row->fresh()->regular_price, 'the saved figure stays until it is signed');
+        $this->assertNotEmpty($res->json('proposals'), 'the person is told it is waiting');
+        $this->assertTrue(\App\Models\ChangeProposal::where('subject_id', $row->id)->where('maker_id', $peter->id)->exists());
+        $this->assertSame('draft', Product::findOrFail($id)->status);
+    }
+
     public function test_what_an_uploader_saves_is_a_draft_with_their_name_on_it_and_no_cost(): void
     {
         $peter = $this->uploader();
