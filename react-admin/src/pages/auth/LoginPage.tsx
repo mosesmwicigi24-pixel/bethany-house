@@ -12,6 +12,7 @@ import { QrCode } from "@/components/security/QrCode";
 import { RecoveryCodes } from "@/components/security/RecoveryCodes";
 import type { ApiError, LoginResponse } from "@/types";
 import { readReturningUser, forgetReturningUser } from "@/lib/returningUser";
+import "./LoginPage.css";
 
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
@@ -52,33 +53,27 @@ type Step = "credentials" | "2fa" | "2fa-setup" | "recovery-codes" | "forgot" | 
 
 function LeftPanel() {
     return (
-        <div className="hidden lg:flex w-[45%] bg-surface-900 flex-col justify-between p-12 relative overflow-hidden">
-            <div
-                className="absolute inset-0 opacity-[0.03]"
-                style={{
-                    backgroundImage: "radial-gradient(circle at 1px 1px, white 1px, transparent 0)",
-                    backgroundSize:  "32px 32px",
-                }}
-            />
-            <div className="relative">
-                <img src={`${import.meta.env.BASE_URL}images/logo-light.png`} alt="Bethany House" className="h-10 w-auto object-contain" />
+        <aside className="login-story" aria-label="Bethany House Hub">
+            <div className="login-story-brand">
+                <img src={`${import.meta.env.BASE_URL}images/logo-light.png`} alt="Bethany House" />
+                <span>THE HUB</span>
             </div>
-            <div className="relative">
-                <blockquote className="text-2xl font-display font-semibold text-white leading-snug text-balance">
-                    "Manage your business with clarity and confidence."
-                </blockquote>
-                <p className="mt-4 text-sm text-surface-400">
-                    Procurement · Sales · Production — all in one place.
-                </p>
+            <div className="login-story-content">
+                <p className="login-eyebrow"><span /> YOUR BETHANY HOUSE WORKSPACE</p>
+                <h2>Your work, <em>all in one place.</em></h2>
+                <p className="login-story-description">Stay on top of the work that matters.</p>
+                <div className="login-story-divider" />
+                <p className="login-story-caption">PROCUREMENT <span>·</span> SALES <span>·</span> PRODUCTION</p>
             </div>
-            <div className="relative flex items-center gap-4">
-                <div className="flex gap-1">
-                    {[1, 2, 3].map((i) => (
-                        <div key={i} className={`h-1 rounded-full ${i === 1 ? "w-6 bg-brand-400" : "w-2 bg-surface-600"}`} />
-                    ))}
-                </div>
+            <div className="login-story-art" aria-hidden="true">
+                <div className="login-art-arch login-art-arch-outer" />
+                <div className="login-art-arch login-art-arch-inner" />
+                <div className="login-art-line login-art-line-one" />
+                <div className="login-art-line login-art-line-two" />
+                <div className="login-art-spark">✦</div>
             </div>
-        </div>
+            <p className="login-story-footer">BETHANY HOUSE <span> / </span> YOUR WORKSPACE</p>
+        </aside>
     );
 }
 
@@ -110,7 +105,6 @@ function PasswordToggle({ shown, onToggle }: { shown: boolean; onToggle: () => v
             aria-label={label}
             aria-pressed={shown}
             title={label}
-            tabIndex={-1}
             className="absolute right-3 top-1/2 -translate-y-1/2 text-surface-400 hover:text-surface-700 transition-colors"
         >
             {shown ? (
@@ -320,27 +314,29 @@ export default function LoginPage() {
     // ── Render ────────────────────────────────────────────────────────────────
 
     return (
-        <div className="min-h-screen flex bg-surface-50">
+        <div className="login-page min-h-screen flex">
             <LeftPanel />
 
-            <div className="flex-1 flex items-center justify-center p-6">
-                <div className="w-full max-w-md">
+            <main className="login-main flex-1 flex items-center justify-center p-6">
+                <div className="login-content w-full max-w-md">
                     {/* Mobile logo */}
-                    <div className="lg:hidden mb-8 flex justify-center">
-                        <img src={`${import.meta.env.BASE_URL}images/logo.png`} alt="Bethany House" className="h-10 w-auto object-contain" />
+                    <div className="login-mobile-brand lg:hidden">
+                        <img src={`${import.meta.env.BASE_URL}images/logo.png`} alt="Bethany House" />
+                        <span>THE HUB</span>
                     </div>
 
-                    <div className="card p-8">
+                    <div className="login-card card p-8">
 
                         {/* ── credentials ──────────────────────────────── */}
                         {step === "credentials" && (
                             <>
-                                <div className="mb-7">
+                                <div className="login-heading mb-7">
+                                    <p className="login-card-eyebrow"><span /> YOUR WORKSPACE</p>
                                     <h1 className="font-display text-2xl font-bold text-surface-900">
                                         {returning?.name ? `Welcome back, ${returning.name}` : "Welcome back"}
                                     </h1>
                                     <p className="mt-1 text-sm text-surface-500">
-                                        {returning ? "Enter your password to carry on." : "Sign in to the admin dashboard"}
+                                        {returning ? "Enter your password to continue." : "Sign in to continue to Bethany Hub."}
                                     </p>
                                 </div>
 
@@ -398,7 +394,7 @@ export default function LoginPage() {
                                         )}
                                     </div>
 
-                                    <div className="flex items-center justify-between">
+                                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                                         <label className="flex items-center gap-2 cursor-pointer select-none">
                                             <input
                                                 type="checkbox"
@@ -420,7 +416,7 @@ export default function LoginPage() {
                                         </button>
                                     </div>
 
-                                    <button type="submit" disabled={isLoading} className="btn-primary w-full h-10 mt-2">
+                                    <button type="submit" disabled={isLoading} className="login-submit btn-primary w-full h-10 mt-2">
                                         {isLoading
                                             ? <Spinner size="sm" className="border-white/30 border-t-white" />
                                             : "Sign in"
@@ -430,7 +426,7 @@ export default function LoginPage() {
                                 {/* Owner decision 2026-09-21: staff are told plainly that the
                                     hub keeps an audit trail (Kenya DPA 2019 — monitoring of
                                     employees is disclosed). Individual reviews stay silent. */}
-                                <p className="mt-4 text-center text-[11px] leading-relaxed text-surface-400">
+                                <p className="login-audit-note mt-4 text-center text-[11px] leading-relaxed text-surface-400">
                                     Activity on Bethany Hub is logged and reviewed.
                                 </p>
                             </>
@@ -441,7 +437,7 @@ export default function LoginPage() {
                             <>
                                 <div className="mb-7">
                                     <BackButton onClick={() => { setStep("credentials"); tfaForm.reset(); }} label="Back" />
-                                    <h1 className="font-display text-2xl font-bold text-surface-900">Two-factor auth</h1>
+                                    <h1 className="font-display text-2xl font-bold text-surface-900">Two-step verification</h1>
                                     <p className="mt-1 text-sm text-surface-500">
                                         {useRecovery
                                             ? "Enter one of your recovery codes. Each works once."
@@ -669,7 +665,7 @@ export default function LoginPage() {
 
                     </div>
                 </div>
-            </div>
+            </main>
         </div>
     );
 }
