@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { clsx } from "clsx";
 import { ordersApi } from "@/api/orders";
 import { get, post } from "@/api/client";
-import type { Order, OrderStatus, OrderPayment, OrderShippingMethod } from "@/api/orders";
+import type { Order, OrderStatus, OrderPayment, OrderShippingMethod, OrderStatusHistory } from "@/api/orders";
 import { productsApi, type ProductListItem } from "@/api/products";
 import { paymentMethodsApi } from "@/api/setup";
 import type { PaymentMethodSetup } from "@/types/setup";
@@ -170,9 +170,11 @@ const PaymentMethodIcon = ({ method, className = "w-4 h-4" }: { method?: string;
 // ── More Actions Dropdown ─────────────────────────────────────────────────────
 
 interface MoreActionItem {
+    id: string;
     icon: React.ReactNode;
     label: string;
     onClick: () => void;
+    group: "Documents" | "Order activity" | "Order management";
     danger?: boolean;
     disabled?: boolean;
 }
@@ -186,9 +188,19 @@ function MoreActionsMenu({ items }: { items: MoreActionItem[] }) {
         const handler = (e: MouseEvent) => {
             if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
         };
+        const keyHandler = (e: KeyboardEvent) => {
+            if (e.key === "Escape" && open) {
+                setOpen(false);
+                ref.current?.querySelector("button")?.focus();
+            }
+        };
         document.addEventListener("mousedown", handler);
-        return () => document.removeEventListener("mousedown", handler);
-    }, []);
+        document.addEventListener("keydown", keyHandler);
+        return () => {
+            document.removeEventListener("mousedown", handler);
+            document.removeEventListener("keydown", keyHandler);
+        };
+    }, [open]);
 
     if (items.length === 0) return null;
 
@@ -201,6 +213,7 @@ function MoreActionsMenu({ items }: { items: MoreActionItem[] }) {
                     open && "bg-surface-100 border-surface-300"
                 )}
                 title="More actions"
+                aria-expanded={open}
             >
                 More
                 <svg className={clsx("w-3.5 h-3.5 transition-transform", open && "rotate-180")} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -209,25 +222,32 @@ function MoreActionsMenu({ items }: { items: MoreActionItem[] }) {
             </button>
 
             {open && (
-                <div className="absolute right-0 top-full mt-1.5 z-50 w-52 bg-white rounded-xl shadow-lg border border-surface-200 py-1 animate-fade-in">
-                    {items.map((item, i) => (
-                        <button
-                            key={i}
-                            disabled={item.disabled}
-                            onClick={() => { item.onClick(); setOpen(false); }}
-                            className={clsx(
-                                "w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium transition-colors text-left disabled:opacity-40",
-                                item.danger
-                                    ? "text-danger hover:bg-danger-light"
-                                    : "text-surface-700 hover:bg-surface-50"
-                            )}
-                        >
-                            <span className={clsx("shrink-0", item.danger ? "text-danger" : "text-surface-400")}>
-                                {item.icon}
-                            </span>
-                            {item.label}
-                        </button>
-                    ))}
+                <div className="absolute right-0 top-full mt-1.5 z-50 w-60 max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-lg border border-surface-200 py-1 animate-fade-in">
+                    {(["Documents", "Order activity", "Order management"] as const).map(group => {
+                        const groupItems = items.filter(item => item.group === group);
+                        if (!groupItems.length) return null;
+                        return (
+                            <div key={group} className="py-1 first:pt-0 border-t first:border-t-0 border-surface-100">
+                                <p className="px-3 pt-2 pb-1 text-2xs font-bold uppercase tracking-widest text-surface-400">{group}</p>
+                                {groupItems.map(item => (
+                                    <button
+                                        key={item.id}
+                                        disabled={item.disabled}
+                                        onClick={() => { item.onClick(); setOpen(false); }}
+                                        className={clsx(
+                                            "w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium transition-colors text-left disabled:opacity-40",
+                                            item.danger ? "text-danger hover:bg-danger-light" : "text-surface-700 hover:bg-surface-50"
+                                        )}
+                                    >
+                                        <span className={clsx("shrink-0", item.danger ? "text-danger" : "text-surface-400")}>
+                                            {item.icon}
+                                        </span>
+                                        {item.label}
+                                    </button>
+                                ))}
+                            </div>
+                        );
+                    })}
                 </div>
             )}
         </div>
@@ -3875,6 +3895,7 @@ export default function OrderDetailPage() {
     const [showDepositModal,  setShowDepositModal]   = useState(false);
     const [showCustomerModal, setShowCustomerModal]  = useState(false);
     const [showAuditLog,      setShowAuditLog]       = useState(false);
+    const [showAllOrderHistory, setShowAllOrderHistory] = useState(false);
     const [showCurrencyModal, setShowCurrencyModal]  = useState(false);
     const [noteText,          setNoteText]           = useState("");
     const [noteInternal,      setNoteInternal]       = useState(true);
@@ -4346,7 +4367,7 @@ export default function OrderDetailPage() {
                             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M7.217 10.907a2.25 2.25 0 100 2.186m0-2.186c.18.324.283.696.283 1.093s-.103.77-.283 1.093m0-2.186l9.566-5.314m-9.566 7.5l9.566 5.314m0 0a2.25 2.25 0 103.935 2.186 2.25 2.25 0 00-3.935-2.186zm0-12.814a2.25 2.25 0 103.933-2.185 2.25 2.25 0 00-3.933 2.185z" /></svg>
                             Share
                         </button>
-                        <button onClick={downloadCustomerDoc} disabled={pdfLoading} className="btn-secondary btn-sm gap-1.5"
+                        <button onClick={downloadCustomerDoc} disabled={pdfLoading} className="btn-primary btn-sm gap-1.5"
                             title={`Download the ${docLabel.toLowerCase()} PDF to print or save`}>
                             {pdfLoading ? <Spinner size="xs" /> : <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>}
                             {docLabel} PDF
@@ -4367,14 +4388,14 @@ export default function OrderDetailPage() {
                             </button>
                         )}
                         <MoreActionsMenu items={[
-                            canAttachCustomer && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z"/></svg>, label: "Add Customer Details", onClick: () => setShowCustomerModal(true) },
-                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0110.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0l.229 2.523a1.125 1.125 0 01-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0021 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 00-1.913-.247M6.34 18H5.25A2.25 2.25 0 013 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.056 48.056 0 011.913-.247m10.5 0a48.536 48.536 0 00-10.5 0" /></svg>, label: "Receipt", onClick: () => setShowReceiptModal(true) },
-                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>, label: pdfLoading ? "Generating…" : "Download Order PDF", onClick: () => downloadPdf("orders", order.id), disabled: pdfLoading },
-                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" /></svg>, label: pdfLoading ? "Generating…" : "Download Invoice PDF", onClick: () => downloadPdf("orders", order.id, "invoice"), disabled: pdfLoading },
-                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25zM6.75 12h.008v.008H6.75V12zm0 3h.008v.008H6.75V15zm0 3h.008v.008H6.75V18z"/></svg>, label: showAuditLog ? "Hide Audit Log" : "Audit Log", onClick: () => setShowAuditLog(v => !v) },
-                            order.order_type !== "pos" && canEditOrder && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75" /></svg>, label: "Resend Confirmation", onClick: () => resendMutation.mutate(), disabled: resendMutation.isPending },
-                            canRefund && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3"/></svg>, label: "Refund", onClick: () => setShowRefundModal(true) },
-                            canVoid && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>, label: "Void Order", onClick: () => setShowVoidModal(true), danger: true },
+                            canAttachCustomer && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z"/></svg>, id: "customer", label: "Add Customer Details", group: "Order management", onClick: () => setShowCustomerModal(true) },
+                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0110.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0l.229 2.523a1.125 1.125 0 01-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0021 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 00-1.913-.247M6.34 18H5.25A2.25 2.25 0 013 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.056 48.056 0 011.913-.247m10.5 0a48.536 48.536 0 00-10.5 0" /></svg>, id: "receipt", label: "View Receipt", group: "Documents", onClick: () => setShowReceiptModal(true) },
+                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>, id: "order-pdf", label: pdfLoading ? "Generating…" : "Download Order PDF", group: "Documents", onClick: () => downloadPdf("orders", order.id), disabled: pdfLoading },
+                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" /></svg>, id: "invoice-pdf", label: pdfLoading ? "Generating…" : "Download Invoice PDF", group: "Documents", onClick: () => downloadPdf("orders", order.id, "invoice"), disabled: pdfLoading },
+                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25zM6.75 12h.008v.008H6.75V12zm0 3h.008v.008H6.75V15zm0 3h.008v.008H6.75V18z"/></svg>, id: "audit", label: showAuditLog ? "Hide Audit Log" : "Audit Log", group: "Order activity", onClick: () => setShowAuditLog(v => !v) },
+                            order.order_type !== "pos" && canEditOrder && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75" /></svg>, id: "resend", label: "Resend Confirmation", group: "Order management", onClick: () => resendMutation.mutate(), disabled: resendMutation.isPending },
+                            canRefund && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3"/></svg>, id: "refund", label: "Refund", group: "Order management", onClick: () => setShowRefundModal(true) },
+                            canVoid && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>, id: "void", label: "Void Order", group: "Order management", onClick: () => setShowVoidModal(true), danger: true },
                         ].filter(Boolean) as MoreActionItem[]} />
                     </div>
                 </div>
@@ -4491,7 +4512,7 @@ export default function OrderDetailPage() {
                 <div className="receipt-body">
 
                     {/* ══ LEFT COLUMN ══════════════════════════════════════════ */}
-                    <div className="receipt-main p-3 sm:p-5 space-y-3 min-w-0">
+                    <div className={clsx("receipt-main p-3 sm:p-5 space-y-3 min-w-0", !order.status_history?.length && "receipt-main--no-history")}>
 
                         {/* Bill To / Ship To */}
                         <div className="receipt-card receipt-customer grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -5415,7 +5436,7 @@ export default function OrderDetailPage() {
                                     <p className="font-semibold text-surface-700">Shipment not yet available</p>
                                     <p className="mt-0.5">
                                         {["pending","pending_payment"].includes(order.status) ? "Payment must be received before a shipment can be created."
-                                        : order.status === "processing" ? "This order has a partial payment or pending approval. Once fully paid and confirmed, shipment can be created."
+                                        : order.status === "processing" ? "This order must reach Confirmed status before a shipment can be created."
                                         : ["completed","delivered"].includes(order.status) ? "This order has already been delivered or completed."
                                         : "This order must reach Confirmed status before a shipment can be created."}
                                     </p>
@@ -5433,11 +5454,17 @@ export default function OrderDetailPage() {
                                         <svg className="w-3.5 h-3.5 text-surface-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                                     </div>
                                     <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Order History</p>
+                                    {order.status_history.length > 3 && (
+                                        <button type="button" className="ml-auto text-2xs font-semibold text-brand-600 hover:underline"
+                                            aria-expanded={showAllOrderHistory} onClick={() => setShowAllOrderHistory(value => !value)}>
+                                            {showAllOrderHistory ? "Show less" : `View all (${order.status_history.length})`}
+                                        </button>
+                                    )}
                                 </div>
-                                <div className="relative pl-5">
+                                <div className="receipt-history-list relative pl-5" tabIndex={showAllOrderHistory ? 0 : undefined} aria-label="Order status events">
                                     <div className="absolute left-[9px] top-2 bottom-2 w-px bg-surface-100" />
                                     <div className="space-y-4">
-                                        {[...order.status_history].reverse().map((h: any, i: number) => (
+                                        {[...order.status_history].reverse().slice(0, showAllOrderHistory ? undefined : 3).map((h: OrderStatusHistory & { status?: string; created_by?: string }, i: number) => (
                                             <div key={h.id ?? i} className="flex items-start gap-4 relative">
                                                 <div className={clsx("w-3.5 h-3.5 rounded-full border-2 shrink-0 mt-0.5 z-10 bg-white",
                                                     i === 0 ? "border-brand-500" : "border-surface-300")} />
