@@ -59,9 +59,9 @@ function LeftPanel() {
                 <span>THE HUB</span>
             </div>
             <div className="login-story-content">
-                <p className="login-eyebrow"><span /> ONE PLACE FOR YOUR WORK</p>
-                <h2>Good work starts <em>together.</em></h2>
-                <p className="login-story-description">Manage your business with clarity and confidence.</p>
+                <p className="login-eyebrow"><span /> YOUR BETHANY HOUSE WORKSPACE</p>
+                <h2>Your work, <em>all in one place.</em></h2>
+                <p className="login-story-description">Stay on top of the work that matters.</p>
                 <div className="login-story-divider" />
                 <p className="login-story-caption">PROCUREMENT <span>·</span> SALES <span>·</span> PRODUCTION</p>
             </div>
@@ -336,7 +336,7 @@ export default function LoginPage() {
                                         {returning?.name ? `Welcome back, ${returning.name}` : "Welcome back"}
                                     </h1>
                                     <p className="mt-1 text-sm text-surface-500">
-                                        {returning ? "Enter your password to carry on." : "Sign in to the admin dashboard"}
+                                        {returning ? "Enter your password to continue." : "Sign in to continue to Bethany Hub."}
                                     </p>
                                 </div>
 
@@ -437,7 +437,7 @@ export default function LoginPage() {
                             <>
                                 <div className="mb-7">
                                     <BackButton onClick={() => { setStep("credentials"); tfaForm.reset(); }} label="Back" />
-                                    <h1 className="font-display text-2xl font-bold text-surface-900">Two-factor auth</h1>
+                                    <h1 className="font-display text-2xl font-bold text-surface-900">Two-step verification</h1>
                                     <p className="mt-1 text-sm text-surface-500">
                                         {useRecovery
                                             ? "Enter one of your recovery codes. Each works once."
