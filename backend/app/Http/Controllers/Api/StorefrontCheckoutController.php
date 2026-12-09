@@ -381,7 +381,18 @@ class StorefrontCheckoutController extends Controller
                 }
             }
             // ── CRM: find or create the customer record ───────────────────────
-            $customer = Customer::where('phone', $cust['phone'])->first();
+            $verifiedCustomers = collect();
+            if ($request->hasHeader('X-Storefront-Order-Session')) {
+                $proof = app(\App\Services\StorefrontOtpService::class)
+                    ->sessionContact((string) $request->header('X-Storefront-Order-Session'));
+                $contact = \App\Services\StorefrontOtpService::normalizeContact($cust['phone']);
+                if (($proof['type'] ?? null) === 'phone' && $proof === $contact) {
+                    $verifiedCustomers = Customer::whereRaw('normalize_phone(customers.phone) = normalize_phone(?)',
+                        [$cust['phone']])->limit(2)->get();
+                }
+            }
+            $verifiedCustomer = $verifiedCustomers->count() === 1 ? $verifiedCustomers->first() : null;
+            $customer = $verifiedCustomer ?? Customer::where('phone', $cust['phone'])->first();
             if (!$customer) {
                 $customer = Customer::create([
                     'first_name'         => $cust['first_name'],
@@ -392,11 +403,15 @@ class StorefrontCheckoutController extends Controller
                     'notes'              => !empty($cust['church']) ? "Church/parish: {$cust['church']}" : null,
                 ]);
             }
+            // A phone claim alone does not give the guest an existing customer link.
+            $linkedCustomerId = ($verifiedCustomer || ($customer->wasRecentlyCreated && $verifiedCustomers->isEmpty()))
+                ? $customer->id : null;
 
             $order = Order::create([
                 'order_number'             => $orderNumber,
                 'client_request_id'        => $validated['client_request_id'] ?? null,
                 'user_id'                  => null,
+                'customer_id'              => $linkedCustomerId,
                 'order_type'               => 'online',
                 'sales_bucket'             => 'web',
                 'source_channel'           => 'website',
