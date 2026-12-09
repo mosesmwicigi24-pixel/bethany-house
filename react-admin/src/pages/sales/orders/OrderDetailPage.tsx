@@ -570,12 +570,14 @@ function InfoRow({ label, value, mono }: { label: string; value: React.ReactNode
 
 // ── Status Update Modal ───────────────────────────────────────────────────────
 
-function StatusUpdateModal({ order, onClose, onUpdated }: {
-    order: Order; onClose: () => void; onUpdated: () => void;
+function StatusUpdateModal({ order, initialStatus, onClose, onUpdated }: {
+    order: Order; initialStatus?: OrderStatus; onClose: () => void; onUpdated: () => void;
 }) {
     const toast = useToastStore();
     const nextStatuses = STATUS_FLOW[order.status]?.next ?? [];
-    const [status, setStatus]   = useState<OrderStatus>(nextStatuses[0] ?? order.status as OrderStatus);
+    const [status, setStatus]   = useState<OrderStatus>(
+        initialStatus && nextStatuses.includes(initialStatus) ? initialStatus : nextStatuses[0] ?? order.status as OrderStatus
+    );
     const [tracking, setTracking] = useState(order.tracking_number ?? "");
     const [notes, setNotes]     = useState("");
 
@@ -3887,6 +3889,7 @@ export default function OrderDetailPage() {
     const qc       = useQueryClient();
 
     const [showStatusModal,   setShowStatusModal]   = useState(false);
+    const [statusTarget,      setStatusTarget]      = useState<OrderStatus | undefined>();
     const [showRefundModal,   setShowRefundModal]    = useState(false);
     const [showVoidModal,     setShowVoidModal]      = useState(false);
     const [showPaymentModal,  setShowPaymentModal]   = useState(false);
@@ -4169,6 +4172,10 @@ export default function OrderDetailPage() {
     const canSetDeposit     = canDo("orders.set_deposit");
     const canSetShippingFee = canDo("orders.set_shipping_fee");
     const canUpdateStatus = nextStatuses.length > 0 && canEditOrder;
+    const openStatusModal = (target?: OrderStatus) => {
+        setStatusTarget(target);
+        setShowStatusModal(true);
+    };
     const canRefund = ["completed"].includes(order.status) && canDo("orders.refund");
     // Void is admin-only: allowed before shipping/delivery, not after payment
     const canVoid = ["pending", "processing", "confirmed"].includes(order.status) && canDo("orders.cancel");
@@ -4373,7 +4380,7 @@ export default function OrderDetailPage() {
                             {docLabel} PDF
                         </button>
                         {canUpdateStatus && (
-                            <button onClick={() => setShowStatusModal(true)} className="btn-secondary btn-sm">Update Status</button>
+                            <button onClick={() => openStatusModal()} className="btn-secondary btn-sm">Update Status</button>
                         )}
                         {canAddPayment && (
                             <button onClick={() => setShowPaymentModal(true)}
@@ -4398,6 +4405,48 @@ export default function OrderDetailPage() {
                             canVoid && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>, id: "void", label: "Void Order", group: "Order management", onClick: () => setShowVoidModal(true), danger: true },
                         ].filter(Boolean) as MoreActionItem[]} />
                     </div>
+                </div>
+
+                {/* Quick fulfilment actions use the same guarded status dialog as Update Status. */}
+                <div className="px-4 sm:px-6 py-3 bg-white border-b border-line">
+                    <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                        <span className="w-full sm:w-auto text-2xs font-bold uppercase tracking-widest text-surface-500 sm:mr-1">Order progress</span>
+                        {(["delivered", "completed"] as const).map((target) => {
+                            const current = order.status === target;
+                            const allowed = canEditOrder && nextStatuses.includes(target);
+                            const label = STATUS_FLOW[target].label;
+                            const unavailableReason = !canEditOrder
+                                ? "You don't have permission to update this order."
+                                : current ? "This is the current status."
+                                : `Not available from ${STATUS_FLOW[order.status]?.label ?? order.status}.`;
+                            return (
+                                <button
+                                    key={target}
+                                    type="button"
+                                    onClick={() => openStatusModal(target)}
+                                    disabled={!allowed}
+                                    aria-current={current ? "step" : undefined}
+                                    title={allowed ? `Mark order as ${label}` : unavailableReason}
+                                    className={clsx(
+                                        "inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors",
+                                        current ? "border-success/30 bg-success-light text-success-dark" :
+                                        allowed ? "border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100" :
+                                        "border-surface-200 bg-surface-50 text-surface-400 cursor-not-allowed"
+                                    )}
+                                >
+                                    {current && <span aria-hidden="true">✓</span>}
+                                    {label}{current && <span className="text-2xs font-medium">· Current</span>}
+                                </button>
+                            );
+                        })}
+                    </div>
+                    {!canEditOrder && <p className="mt-2 text-2xs text-surface-500">You don't have permission to update this order.</p>}
+                    {canEditOrder && order.status === "confirmed" && (
+                        <p className="mt-2 text-2xs text-surface-500">Delivered is available after the order is shipped.</p>
+                    )}
+                    {canEditOrder && !nextStatuses.includes("delivered") && !nextStatuses.includes("completed") && order.status !== "completed" && (
+                        <p className="mt-2 text-2xs text-surface-500">These actions are not available for the current order status.</p>
+                    )}
                 </div>
 
                 {/* ── Payment link banner ───────────────────────────────────── */}
@@ -5165,7 +5214,7 @@ export default function OrderDetailPage() {
                                     {STATUS_FLOW[order.status]?.description && (
                                         <p className="text-2xs text-surface-400 mb-3">{STATUS_FLOW[order.status]?.description}</p>
                                     )}
-                                    <button onClick={() => setShowStatusModal(true)}
+                                    <button onClick={() => openStatusModal()}
                                         className="w-full text-xs py-2 rounded-lg border border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100 font-semibold transition-colors">
                                         Update Status →
                                     </button>
@@ -5534,7 +5583,7 @@ export default function OrderDetailPage() {
             </div>
 
             {/* Modals */}
-            {showStatusModal   && <StatusUpdateModal   order={order} onClose={() => setShowStatusModal(false)}   onUpdated={refresh} />}
+            {showStatusModal   && <StatusUpdateModal   order={order} initialStatus={statusTarget} onClose={() => setShowStatusModal(false)}   onUpdated={refresh} />}
             {currencyCheck && (
                 <Modal open title="Check the currency before sending" onClose={() => setCurrencyCheck(null)}>
                     <div className="space-y-4 p-5 text-sm">
