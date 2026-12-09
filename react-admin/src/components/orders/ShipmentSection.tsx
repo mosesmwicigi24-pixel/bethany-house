@@ -865,7 +865,7 @@ export function ShipmentSection({
     const [showTrackingModal, setShowTrackingModal] = useState(false);
     const [showEditModal,     setShowEditModal]     = useState(false);
 
-    const { data, isLoading } = useQuery({
+    const { data, isLoading, isError } = useQuery({
         queryKey: ["order-shipment", orderId],
         queryFn:  () =>
             shipmentsApi.list({ order_id: String(orderId) } as any).then((r) => r.data[0] ?? null),
@@ -916,13 +916,23 @@ export function ShipmentSection({
         );
     }
 
+    // A failed or forbidden shipment lookup is not proof that no shipment
+    // exists. Do not offer creation based on an unknown result.
+    if (isError) {
+        return (
+            <div className="card p-4 text-xs text-surface-500" role="status">
+                Shipment details could not be loaded. Check your access or try again.
+            </div>
+        );
+    }
+
     if (!data) {
         return (
             <>
                 <div className="card p-4 space-y-3">
                     <div className="card-header flex items-center justify-between gap-3">
                         <h3 className="font-semibold text-sm text-surface-900">Shipment</h3>
-                        {canShip && (
+                        {canShip && can("shipment.create") && (
                             <button
                                 type="button"
                                 onClick={() => setShowCreateModal(true)}
@@ -974,7 +984,7 @@ export function ShipmentSection({
                                 Edit
                             </button>
                         )}
-                        {!isTerminal && (
+                        {!isTerminal && can("shipment.manage_tracking") && (
                             <button type="button" onClick={() => setShowTrackingModal(true)}
                                 aria-label="Add tracking event"
                                 className="btn-sm text-xs border border-brand-200 text-brand-600 bg-brand-50 hover:bg-brand-100 rounded-lg px-2.5 py-1 font-medium">

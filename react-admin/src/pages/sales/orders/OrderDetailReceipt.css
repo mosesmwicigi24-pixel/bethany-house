@@ -137,3 +137,50 @@
 /* Deleted payments remain identifiable without relying on faded color. */
 .receipt-payment-row--deleted { background: #faf6f3; }
 .receipt-payment-deleted { flex: none; color: #922e1b; background: #fff0eb; border: 1px solid #f0c8bb; border-radius: .45rem; padding: .12rem .3rem; font-size: .625rem; font-weight: 700; }
+
+/* Order workspace: a quiet, legible overview with the history alongside the
+   working details on wide screens. Every section remains in document order. */
+.receipt-hero {
+  color: #172b43;
+  background: linear-gradient(115deg, #fff, #fff8f2);
+  border-bottom: 1px solid var(--receipt-border);
+}
+.receipt-hero::after { display: none; }
+.receipt-hero h1, .receipt-hero .text-surface-900 { color: #172b43; }
+.receipt-hero .text-surface-400 { color: #68776e; }
+.receipt-hero .group.text-surface-400:hover { color: #172b43; }
+.receipt-hero .text-danger { color: #b42318; }
+.receipt-hero .bg-surface-50.text-surface-500 { background: #f5f6f3; color: #526158; border-color: #e5e8e3; }
+.receipt-hero .bg-surface-50.text-surface-500 .text-surface-400 { color: #68776e; }
+.receipt-hero h1 { font-family: Georgia, serif; }
+.receipt-card { box-shadow: 0 3px 12px rgb(30 45 35 / 4%); }
+.receipt-main { display: grid; gap: .9rem; }
+.receipt-main > :not([hidden]) ~ :not([hidden]) { margin-top: 0; }
+.receipt-customer > div:first-child { display: block; }
+.receipt-customer > div:first-child > p { margin: 0 0 .6rem; }
+.receipt-history-list { max-height: 28rem; overflow-y: auto; }
+
+@media (min-width: 380px) {
+  .receipt-customer { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 380px) and (max-width: 639px) {
+  /* The avatar is decorative; removing it gives contact text enough room
+     to share a line with the delivery column without crossing into it. */
+  .receipt-customer > div:first-child > div > div:first-child { display: none; }
+  .receipt-customer > div:first-child > div > div:last-child { min-width: 0; }
+  .receipt-customer a, .receipt-customer p { max-width: 100%; overflow-wrap: anywhere; }
+  .receipt-customer a { min-width: 0; }
+}
+
+@media (min-width: 1024px) {
+  .receipt-main { grid-template-columns: minmax(0, 2fr) minmax(15rem, 1fr); align-items: start; }
+  .receipt-customer { grid-column: 1; grid-row: 1; }
+  .receipt-items { grid-column: 1; grid-row: 2; }
+  .receipt-production { grid-column: 1; grid-row: 3; }
+  .receipt-payments { grid-column: 1; grid-row: 4; }
+  .receipt-shipping { grid-column: 1; grid-row: 5; }
+  .receipt-history { grid-column: 2; grid-row: 1 / 6; }
+  .receipt-notes { grid-column: 1 / -1; grid-row: 6; }
+  .receipt-main--no-history { grid-template-columns: minmax(0, 1fr); }
+}
