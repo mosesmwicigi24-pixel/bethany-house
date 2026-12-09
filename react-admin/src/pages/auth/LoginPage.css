@@ -1,0 +1,97 @@
+.login-page {
+  background: #f8f6f2;
+  color: #162436;
+}
+
+.login-story {
+  display: none;
+  position: relative;
+  flex: 0 0 45%;
+  flex-direction: column;
+  min-height: 100vh;
+  overflow: hidden;
+  padding: clamp(2.5rem, 4.5vw, 5rem);
+  background: #11243a;
+  color: #fff;
+}
+.login-story::before {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: radial-gradient(ellipse at 80% 28%, #244357 0, transparent 52%),
+    radial-gradient(circle at 15% 1%, #293b48 0, transparent 45%);
+  pointer-events: none;
+}
+.login-story-brand, .login-story-content, .login-story-footer { position: relative; z-index: 1; }
+.login-story-brand { display: flex; align-items: center; gap: 1.1rem; }
+.login-story-brand img { width: auto; height: 2.75rem; object-fit: contain; }
+.login-story-brand > span, .login-mobile-brand > span {
+  border-left: 1px solid rgb(217 191 143 / 42%);
+  padding-left: 1rem;
+  color: #d9bf8f;
+  font-size: .64rem;
+  font-weight: 700;
+  letter-spacing: .18em;
+}
+.login-story-content { max-width: 32rem; margin: auto 0; padding: 4rem 0; }
+.login-eyebrow, .login-card-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  font-size: .67rem;
+  font-weight: 700;
+  letter-spacing: .16em;
+}
+.login-eyebrow { color: #dfc08b; }
+.login-eyebrow span, .login-card-eyebrow span { width: 1.6rem; height: 1px; background: currentColor; }
+.login-story-content h2 {
+  margin-top: 1.7rem;
+  font-family: Georgia, serif;
+  font-size: clamp(3rem, 4.6vw, 5.15rem);
+  font-weight: 400;
+  letter-spacing: -.045em;
+  line-height: 1.04;
+}
+.login-story-content h2 em { display: block; color: #e9c38a; font-weight: 400; }
+.login-story-description { max-width: 23rem; margin-top: 1.5rem; color: #d3dadd; font-size: 1rem; line-height: 1.7; }
+.login-story-divider { width: 3rem; height: 2px; margin-top: 2.2rem; background: #d8ad70; }
+.login-story-caption { margin-top: 1.2rem; color: #c0cbd0; font-size: .66rem; font-weight: 700; letter-spacing: .11em; line-height: 1.8; }
+.login-story-caption span { padding: 0 .4rem; color: #e9c38a; }
+.login-story-footer { color: #b6c3c6; font-size: .61rem; font-weight: 700; letter-spacing: .15em; }
+.login-story-footer span { padding: 0 .35rem; color: #d5ad79; }
+.login-story-art { position: absolute; right: -8rem; bottom: -7rem; width: min(35vw, 29rem); aspect-ratio: 1; opacity: .38; pointer-events: none; }
+.login-art-arch { position: absolute; inset: 0; border: 1px solid #d2aa73; border-radius: 50% 50% 0 0; transform: rotate(-35deg); }
+.login-art-arch-inner { inset: 14%; }
+.login-art-line { position: absolute; width: 115%; height: 1px; background: #d2aa73; transform: rotate(-35deg); }
+.login-art-line-one { top: 34%; left: -6%; }
+.login-art-line-two { top: 47%; left: -2%; }
+.login-art-spark { position: absolute; top: 7%; left: 24%; color: #e8c693; font-size: 1.5rem; }
+.login-main { min-width: 0; background: radial-gradient(ellipse at 88% 5%, #f3e8dd, transparent 38%), #f8f6f2; }
+.login-content { max-width: 27.5rem; }
+.login-card.card {
+  border: 1px solid #eee5dc;
+  border-radius: 1.5rem;
+  background: #fff;
+  padding: clamp(1.5rem, 3vw, 2.5rem);
+  box-shadow: 0 18px 55px rgb(63 45 28 / 7%), 0 2px 8px rgb(63 45 28 / 3%);
+}
+.login-card-eyebrow { margin-bottom: 1.2rem; color: #a45931; }
+.login-card h1, .login-card p { overflow-wrap: anywhere; }
+.login-heading h1 { letter-spacing: -.035em; line-height: 1.2; }
+.login-heading > p:not(.login-card-eyebrow) { margin-top: .55rem; line-height: 1.5; }
+.login-card .input { min-height: 3rem; border-color: #dddcd8; background: #fff; }
+.login-card .input:focus { border-color: #dc5627; }
+.login-card .label { color: #253445; }
+.login-submit.btn-primary { min-height: 3rem; border-radius: .75rem; font-weight: 700; }
+.login-card .login-audit-note { margin-top: 1.5rem; color: #536159; font-size: .75rem; }
+.login-mobile-brand { display: flex; align-items: center; justify-content: center; gap: .9rem; margin: 0 0 2rem; }
+.login-mobile-brand img { width: auto; height: 2.5rem; object-fit: contain; }
+.login-mobile-brand > span { color: #997647; border-color: #d9c6ae; }
+@media (min-width: 1024px) {
+  .login-story { display: flex; }
+  .login-mobile-brand { display: none; }
+}
+@media (max-width: 639px) {
+  .login-page .login-main { align-items: flex-start; padding: max(2rem, env(safe-area-inset-top)) 1rem 2rem; }
+  .login-card.card { border-radius: 1.25rem; padding: 1.25rem; }
+}
