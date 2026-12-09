@@ -382,9 +382,9 @@ class StorefrontCheckoutController extends Controller
             }
             // ── CRM: find or create the customer record ───────────────────────
             $verifiedCustomers = collect();
-            if ($request->hasHeader('X-Storefront-Order-Session')) {
+            if ($request->hasHeader('X-BH-Session')) {
                 $proof = app(\App\Services\StorefrontOtpService::class)
-                    ->sessionContact((string) $request->header('X-Storefront-Order-Session'));
+                    ->sessionContact((string) $request->header('X-BH-Session'));
                 $contact = \App\Services\StorefrontOtpService::normalizeContact($cust['phone']);
                 if (($proof['type'] ?? null) === 'phone' && $proof === $contact) {
                     $verifiedCustomers = Customer::whereRaw('normalize_phone(customers.phone) = normalize_phone(?)',

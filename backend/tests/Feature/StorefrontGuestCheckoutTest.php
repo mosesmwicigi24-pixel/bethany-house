@@ -185,12 +185,12 @@ class StorefrontGuestCheckoutTest extends TestCase
         $this->instance(\App\Services\StorefrontOtpService::class, $otp);
 
         $guest = $this->postJson('/api/v1/storefront/orders', $this->payload($product),
-            ['X-Storefront-Order-Session' => 'wrong-session'])->assertCreated();
+            ['X-BH-Session' => 'wrong-session'])->assertCreated();
         $this->assertNull(Order::where('order_number', $guest->json('order.order_number'))->firstOrFail()->customer_id);
         $verified = $this->postJson('/api/v1/storefront/orders', $this->payload($product, [
             'customer' => ['phone' => '0712345678'],
         ]),
-            ['X-Storefront-Order-Session' => 'right-session'])->assertCreated();
+            ['X-BH-Session' => 'right-session'])->assertCreated();
         $order = Order::where('order_number', $verified->json('order.order_number'))->firstOrFail();
         $this->assertEquals($customer->id, $order->customer_id);
         $this->assertNull($order->user_id);
