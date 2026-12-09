@@ -205,11 +205,11 @@ function MoreActionsMenu({ items }: { items: MoreActionItem[] }) {
     if (items.length === 0) return null;
 
     return (
-        <div className="relative" ref={ref}>
+        <div className="relative ml-auto" ref={ref}>
             <button
                 onClick={() => setOpen(v => !v)}
                 className={clsx(
-                    "btn-secondary btn-sm gap-1.5",
+                    "btn-secondary btn-sm gap-1.5 px-3 sm:px-5 min-h-[44px]",
                     open && "bg-surface-100 border-surface-300"
                 )}
                 title="More actions"
@@ -570,14 +570,13 @@ function InfoRow({ label, value, mono }: { label: string; value: React.ReactNode
 
 // ── Status Update Modal ───────────────────────────────────────────────────────
 
-function StatusUpdateModal({ order, initialStatus, onClose, onUpdated }: {
-    order: Order; initialStatus?: OrderStatus; onClose: () => void; onUpdated: () => void;
+function StatusUpdateModal({ order, targetStatus, onClose, onUpdated }: {
+    order: Order; targetStatus: OrderStatus; onClose: () => void; onUpdated: () => void;
 }) {
     const toast = useToastStore();
     const nextStatuses = STATUS_FLOW[order.status]?.next ?? [];
-    const [status, setStatus]   = useState<OrderStatus>(
-        initialStatus && nextStatuses.includes(initialStatus) ? initialStatus : nextStatuses[0] ?? order.status as OrderStatus
-    );
+    const status = targetStatus;
+    const validTransition = nextStatuses.includes(status);
     const [tracking, setTracking] = useState(order.tracking_number ?? "");
     const [notes, setNotes]     = useState("");
 
@@ -600,7 +599,7 @@ function StatusUpdateModal({ order, initialStatus, onClose, onUpdated }: {
     const blockedByApproval    = hasPendingApproval && progressingStatuses.includes(status);
     const blockedByProduction  = hasPendingProduction && ["completed", "shipped", "delivered"].includes(status);
     const blockedByPayment     = hasUnpaidBalance && !hasPendingApproval && ["completed", "shipped", "delivered"].includes(status);
-    const isBlocked = blockedByApproval || blockedByProduction || blockedByPayment;
+    const isBlocked = !validTransition || blockedByApproval || blockedByProduction || blockedByPayment;
 
     const mutation = useMutation({
         mutationFn: () => ordersApi.updateStatus(order.id, {
@@ -611,16 +610,25 @@ function StatusUpdateModal({ order, initialStatus, onClose, onUpdated }: {
     });
 
     return (
-        <Modal open title="Update Order Status" onClose={onClose}>
+        <Modal open title={`Mark as ${STATUS_FLOW[status]?.label ?? status}`} onClose={onClose}>
             <div className="space-y-4 p-5">
-                <div>
-                    <label className="label">New Status</label>
-                    <select value={status} onChange={(e) => setStatus(e.target.value as OrderStatus)} className="input">
-                        {nextStatuses.map((s) => (
-                            <option key={s} value={s}>{STATUS_FLOW[s]?.label ?? s}</option>
-                        ))}
-                    </select>
-                </div>
+                <p className="text-sm text-surface-700">Change this order from <strong>{STATUS_FLOW[order.status]?.label ?? order.status}</strong> to <strong>{STATUS_FLOW[status]?.label ?? status}</strong>?</p>
+
+                {!validTransition && (
+                    <div role="alert" className="rounded-xl bg-warning-light border border-warning/30 px-4 py-3 text-xs text-warning-dark">
+                        This status change is no longer available. Close this dialog and review the current order status.
+                    </div>
+                )}
+                {status === "refunded" && (
+                    <div role="alert" className="rounded-xl bg-warning-light border border-warning/30 px-4 py-3 text-xs text-warning-dark">
+                        This changes the order status but does not record a refund or send money to the customer. The order-level Record refund action will no longer be available once this order is marked Refunded. Record any required refund first.
+                    </div>
+                )}
+                {status === "cancelled" && (
+                    <div className="rounded-xl bg-warning-light border border-warning/30 px-4 py-3 text-xs text-warning-dark">
+                        Cancelling the order returns stock held for it, when applicable.
+                    </div>
+                )}
 
                 {/* Contextual warnings */}
                 {blockedByApproval && (
@@ -668,7 +676,7 @@ function StatusUpdateModal({ order, initialStatus, onClose, onUpdated }: {
                         onClick={() => mutation.mutate()}
                         disabled={mutation.isPending || isBlocked}
                         className="btn-primary flex-1 disabled:opacity-50 disabled:cursor-not-allowed">
-                        {mutation.isPending ? "Updating…" : "Update Status"}
+                        {mutation.isPending ? "Updating…" : `Mark as ${STATUS_FLOW[status]?.label ?? status}`}
                     </button>
                 </div>
             </div>
@@ -757,15 +765,16 @@ function RefundModal({ order, onClose, onDone }: {
 
     const mutation = useMutation({
         mutationFn: () => ordersApi.refund(order.id, { amount, reason, refund_shipping: refundShipping }),
-        onSuccess: () => { toast.success("Refund processed"); onDone(); onClose(); },
+        onSuccess: () => { toast.success("Refund recorded"); onDone(); onClose(); },
         onError:   (e: ApiError) => toast.error(e.message),
     });
 
     const isPartial = amount < maxRefund && amount > 0;
 
     return (
-        <Modal open title="Process Refund" onClose={onClose}>
+        <Modal open title="Record refund" onClose={onClose}>
             <div className="space-y-4 p-5">
+                <p className="text-xs text-surface-600">This records the refund in the Hub. It does not send money to the customer.</p>
                 {/* Summary */}
                 <div className="bg-surface-50 rounded-xl p-3 grid grid-cols-1 gap-3 text-center text-xs sm:grid-cols-3">
                     <div>
@@ -784,7 +793,7 @@ function RefundModal({ order, onClose, onDone }: {
 
                 {alreadyRefunded > 0 && (
                     <div className="bg-warning-light rounded-xl p-3 text-xs text-warning-dark">
-                        ⚠ A refund of {fmt(alreadyRefunded, order.currency_code)} has already been issued for this order.
+                        ⚠ A refund of {fmt(alreadyRefunded, order.currency_code)} has already been recorded for this order.
                     </div>
                 )}
 
@@ -834,9 +843,9 @@ function RefundModal({ order, onClose, onDone }: {
                     <button onClick={() => mutation.mutate()}
                         disabled={mutation.isPending || !reason.trim() || amount <= 0 || amount > maxRefund}
                         className="btn-danger flex-1">
-                        {mutation.isPending ? "Processing…" : isPartial
-                            ? `Refund ${fmt(amount, order.currency_code)}`
-                            : "Full Refund"}
+                        {mutation.isPending ? "Recording…" : isPartial
+                            ? `Record ${fmt(amount, order.currency_code)} refund`
+                            : "Record full refund"}
                     </button>
                 </div>
             </div>
@@ -4172,7 +4181,11 @@ export default function OrderDetailPage() {
     const canSetDeposit     = canDo("orders.set_deposit");
     const canSetShippingFee = canDo("orders.set_shipping_fee");
     const canUpdateStatus = nextStatuses.length > 0 && canEditOrder;
-    const openStatusModal = (target?: OrderStatus) => {
+    const progressStatuses: OrderStatus[] = [
+        ...nextStatuses.filter((status) => ["processing", "confirmed", "shipped"].includes(status)),
+        "delivered", "completed",
+    ];
+    const openStatusModal = (target: OrderStatus) => {
         setStatusTarget(target);
         setShowStatusModal(true);
     };
@@ -4369,19 +4382,16 @@ export default function OrderDetailPage() {
                             </button>
                         )}
                     </div>
-                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 max-w-full sm:overflow-x-auto no-scrollbar -mx-1 px-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-                        <button onClick={shareReceipt} disabled={pdfLoading} className="btn-secondary btn-sm gap-1.5" title={`Send the ${docLabel.toLowerCase()} PDF to the customer`}>
+                    <div className="flex w-full sm:w-auto flex-wrap items-center gap-2 max-w-full -mx-1 px-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+                        <button onClick={shareReceipt} disabled={pdfLoading} className="btn-secondary btn-sm gap-1.5 px-3 sm:px-5 min-h-[44px]" title={`Send the ${docLabel.toLowerCase()} PDF to the customer`}>
                             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M7.217 10.907a2.25 2.25 0 100 2.186m0-2.186c.18.324.283.696.283 1.093s-.103.77-.283 1.093m0-2.186l9.566-5.314m-9.566 7.5l9.566 5.314m0 0a2.25 2.25 0 103.935 2.186 2.25 2.25 0 00-3.935-2.186zm0-12.814a2.25 2.25 0 103.933-2.185 2.25 2.25 0 00-3.933 2.185z" /></svg>
                             Share
                         </button>
-                        <button onClick={downloadCustomerDoc} disabled={pdfLoading} className="btn-primary btn-sm gap-1.5"
+                        <button onClick={downloadCustomerDoc} disabled={pdfLoading} className="btn-primary btn-sm gap-1.5 px-3 sm:px-5 min-h-[44px]"
                             title={`Download the ${docLabel.toLowerCase()} PDF to print or save`}>
                             {pdfLoading ? <Spinner size="xs" /> : <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>}
                             {docLabel} PDF
                         </button>
-                        {canUpdateStatus && (
-                            <button onClick={() => openStatusModal()} className="btn-secondary btn-sm">Update Status</button>
-                        )}
                         {canAddPayment && (
                             <button onClick={() => setShowPaymentModal(true)}
                                 className="btn-sm gap-1.5 bg-success text-white hover:bg-success/90 transition-colors rounded-lg px-3 font-medium">
@@ -4401,17 +4411,19 @@ export default function OrderDetailPage() {
                             { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" /></svg>, id: "invoice-pdf", label: pdfLoading ? "Generating…" : "Download Invoice PDF", group: "Documents", onClick: () => downloadPdf("orders", order.id, "invoice"), disabled: pdfLoading },
                             { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25zM6.75 12h.008v.008H6.75V12zm0 3h.008v.008H6.75V15zm0 3h.008v.008H6.75V18z"/></svg>, id: "audit", label: showAuditLog ? "Hide Audit Log" : "Audit Log", group: "Order activity", onClick: () => setShowAuditLog(v => !v) },
                             order.order_type !== "pos" && canEditOrder && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75" /></svg>, id: "resend", label: "Resend Confirmation", group: "Order management", onClick: () => resendMutation.mutate(), disabled: resendMutation.isPending },
-                            canRefund && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3"/></svg>, id: "refund", label: "Refund", group: "Order management", onClick: () => setShowRefundModal(true) },
+                            canRefund && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3"/></svg>, id: "refund", label: "Record refund", group: "Order management", onClick: () => setShowRefundModal(true) },
+                            canEditOrder && nextStatuses.includes("refunded") && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-3-3v6m9-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>, id: "refunded-status", label: "Mark status as refunded", group: "Order management", onClick: () => openStatusModal("refunded") },
+                            canEditOrder && nextStatuses.includes("cancelled") && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>, id: "cancel-status", label: "Cancel order", group: "Order management", onClick: () => openStatusModal("cancelled"), danger: true },
                             canVoid && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>, id: "void", label: "Void Order", group: "Order management", onClick: () => setShowVoidModal(true), danger: true },
                         ].filter(Boolean) as MoreActionItem[]} />
                     </div>
                 </div>
 
-                {/* Quick fulfilment actions use the same guarded status dialog as Update Status. */}
+                {/* Direct status actions use the same guards and API as the original status control. */}
                 <div className="px-4 sm:px-6 py-3 bg-white border-b border-line">
                     <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                         <span className="w-full sm:w-auto text-2xs font-bold uppercase tracking-widest text-surface-500 sm:mr-1">Order progress</span>
-                        {(["delivered", "completed"] as const).map((target) => {
+                        {progressStatuses.map((target) => {
                             const current = order.status === target;
                             const allowed = canEditOrder && nextStatuses.includes(target);
                             const label = STATUS_FLOW[target].label;
@@ -4444,7 +4456,7 @@ export default function OrderDetailPage() {
                     {canEditOrder && order.status === "confirmed" && (
                         <p className="mt-2 text-2xs text-surface-500">Delivered is available after the order is shipped.</p>
                     )}
-                    {canEditOrder && !nextStatuses.includes("delivered") && !nextStatuses.includes("completed") && order.status !== "completed" && (
+                    {canEditOrder && !progressStatuses.some((target) => nextStatuses.includes(target)) && order.status !== "completed" && (
                         <p className="mt-2 text-2xs text-surface-500">These actions are not available for the current order status.</p>
                     )}
                 </div>
@@ -5214,20 +5226,10 @@ export default function OrderDetailPage() {
                                     {STATUS_FLOW[order.status]?.description && (
                                         <p className="text-2xs text-surface-400 mb-3">{STATUS_FLOW[order.status]?.description}</p>
                                     )}
-                                    <button onClick={() => openStatusModal()}
-                                        className="w-full text-xs py-2 rounded-lg border border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100 font-semibold transition-colors">
-                                        Update Status →
-                                    </button>
                                 </div>
                             </div>
                         )}
 
-                        {canRefund && (
-                            <button onClick={() => setShowRefundModal(true)}
-                                className="w-full text-xs py-2.5 rounded-xl border border-danger/30 text-danger hover:bg-danger-light font-medium transition-colors">
-                                Process Refund
-                            </button>
-                        )}
                         </div></details>
                     </div>
                         </div>
@@ -5583,7 +5585,7 @@ export default function OrderDetailPage() {
             </div>
 
             {/* Modals */}
-            {showStatusModal   && <StatusUpdateModal   order={order} initialStatus={statusTarget} onClose={() => setShowStatusModal(false)}   onUpdated={refresh} />}
+            {showStatusModal && statusTarget && <StatusUpdateModal order={order} targetStatus={statusTarget} onClose={() => setShowStatusModal(false)} onUpdated={refresh} />}
             {currencyCheck && (
                 <Modal open title="Check the currency before sending" onClose={() => setCurrencyCheck(null)}>
                     <div className="space-y-4 p-5 text-sm">
