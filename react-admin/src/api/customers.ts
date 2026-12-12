@@ -118,6 +118,9 @@ export const customersApi = {
     list: (params?: CustomerFilters) =>
         get<{
             data: Customer[];
+            total?: number;
+            current_page?: number;
+            last_page?: number;
             meta: { total: number; current_page: number; last_page: number };
             summary: {
                 total: number;
