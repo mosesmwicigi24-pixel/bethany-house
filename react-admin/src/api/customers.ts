@@ -29,6 +29,7 @@ export interface Customer {
     total_orders?: number;
     total_spent?: number;
     last_order_date?: string | null;
+    last_order?: { id: number; order_number: string | null; created_at: string } | null;
     created_at: string;
     // user is null for walk-in customers with no portal account
     user: {
