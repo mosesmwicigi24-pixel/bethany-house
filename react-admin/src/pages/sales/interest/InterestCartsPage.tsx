@@ -12,42 +12,13 @@
  */
 
 import { useState } from "react";
+import { useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { clsx } from "clsx";
-import { get } from "@/api/client";
+import { INTEREST_CART_STATUS_LABELS, interestCartsApi } from "@/api/interestCarts";
 import { Spinner } from "@/components/ui/Spinner";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
-
-interface InterestItem {
-    slug: string;
-    quantity: number;
-    size?: string;
-    measurements?: Record<string, string>;
-}
-
-interface InterestCartRow {
-    id: number;
-    token: string;
-    channel: string;
-    last_channel: string | null;
-    status: string;
-    name: string | null;
-    phone: string | null;
-    church: string | null;
-    items: InterestItem[];
-    subtotal: string | null;
-    currency: string | null;
-    order_ref: string | null;
-    source_path: string | null;
-    updated_at: string;
-}
-
-interface Paged {
-    data: InterestCartRow[];
-    current_page: number;
-    last_page: number;
-    total: number;
-}
+import { useAuthStore } from "@/store/auth.store";
 
 const STATUS_CHIP: Record<string, string> = {
     active_cart:      "bg-brand-50 text-brand-700 border-brand-200",
@@ -57,14 +28,6 @@ const STATUS_CHIP: Record<string, string> = {
     abandoned:        "bg-surface-100 text-surface-500 border-surface-200",
 };
 
-const STATUS_LABEL: Record<string, string> = {
-    active_cart:      "Active cart",
-    checkout_started: "Checkout started",
-    online_order:     "Ordered online",
-    whatsapp_order:   "Ordered on WhatsApp",
-    abandoned:        "Abandoned",
-};
-
 const CHANNELS = ["web", "whatsapp", "messenger", "instagram", "facebook"];
 
 function deslug(slug: string): string {
@@ -72,7 +35,10 @@ function deslug(slug: string): string {
 }
 
 export default function InterestCartsPage() {
-    const [q, setQ]           = useState("");
+    const { state } = useLocation();
+    const initialSearch = typeof state?.salesSearch === "string" ? state.salesSearch : "";
+    const [q, setQ] = useState(initialSearch);
+    const userId = useAuthStore(s => s.user?.id);
     const search = useDebouncedValue(q.trim());
     const [status, setStatus] = useState("");
     const [channel, setChannel] = useState("");
@@ -81,17 +47,15 @@ export default function InterestCartsPage() {
     const [endDate, setEndDate] = useState("");
     const invalidRange = !!(startDate && endDate && startDate > endDate);
 
-    const { data, isLoading, isFetching, isPlaceholderData, isError, refetch } = useQuery<Paged>({
-        queryKey: ["interest-carts", search, status, channel, startDate, endDate, page],
-        queryFn: () => get<Paged>("/v1/admin/interest-carts", {
-            params: {
-                q:        search || undefined,
-                status:   status || undefined,
-                channel:  channel || undefined,
-                start_date: startDate || undefined,
-                end_date: endDate || undefined,
-                page:     String(page),
-            },
+    const { data, isLoading, isFetching, isPlaceholderData, isError, refetch } = useQuery({
+        queryKey: ["interest-carts", userId, search, status, channel, startDate, endDate, page],
+        queryFn: () => interestCartsApi.list({
+            q: search || undefined,
+            status: status || undefined,
+            channel: channel || undefined,
+            start_date: startDate || undefined,
+            end_date: endDate || undefined,
+            page,
         }),
         placeholderData: prev => prev,
         enabled: !invalidRange,
@@ -128,7 +92,7 @@ export default function InterestCartsPage() {
                     <span className="mb-1 block text-xs font-semibold text-surface-600">Status</span>
                     <select value={status} onChange={e => { setStatus(e.target.value); setPage(1); }} className="input w-full">
                         <option value="">All statuses</option>
-                        {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                        {Object.entries(INTEREST_CART_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                     </select>
                 </label>
                 <label className="block min-w-[145px]">
@@ -181,7 +145,7 @@ export default function InterestCartsPage() {
                                         "text-2xs font-bold px-2 py-0.5 rounded-full border",
                                         STATUS_CHIP[r.status] ?? STATUS_CHIP.abandoned,
                                     )}>
-                                        {STATUS_LABEL[r.status] ?? r.status}
+                                        {INTEREST_CART_STATUS_LABELS[r.status] ?? r.status}
                                     </span>
                                     <span className="text-2xs font-semibold text-surface-500 capitalize bg-surface-100 border border-surface-200 rounded-full px-2 py-0.5">
                                         {r.channel}
