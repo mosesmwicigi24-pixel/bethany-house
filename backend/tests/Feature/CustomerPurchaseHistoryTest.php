@@ -52,6 +52,47 @@ class CustomerPurchaseHistoryTest extends TestCase
         ], $attributes));
     }
 
+    public function test_the_customer_list_links_only_to_the_latest_order_this_agent_can_open(): void
+    {
+        $staff = User::factory()->create();
+        foreach (['customers.view', 'customers.insights'] as $permission) {
+            $staff->givePermissionTo(Permission::findOrCreate($permission, 'sanctum'));
+        }
+        $role = \Spatie\Permission\Models\Role::findOrCreate('customer-order-link-own', 'sanctum');
+        $role->data_scope = 'own';
+        $role->save();
+        $role->givePermissionTo(Permission::findOrCreate('orders.view', 'sanctum'));
+        $staff->assignRole($role);
+
+        $web = User::factory()->create();
+        $customer = Customer::create([
+            'user_id' => $web->id, 'first_name' => 'OrderLink', 'last_name' => 'Buyer',
+            'email' => 'order-link@example.test',
+        ]);
+        $outside = User::factory()->create();
+        $walkInOrder = $this->order(['customer_id' => $customer->id, 'created_by' => $staff->id]);
+        // The web order shares the timestamp and wins by numeric order ID.
+        $webOrder = $this->order(['user_id' => $web->id, 'created_by' => $staff->id]);
+        $walkInOrder->forceFill(['created_at' => '2026-01-01 10:00:00'])->save();
+        $webOrder->forceFill(['created_at' => '2026-01-01 10:00:00'])->save();
+        $this->order(['customer_id' => $customer->id, 'created_by' => $outside->id])
+            ->forceFill(['created_at' => '2026-01-01 11:00:00'])->save();
+        $this->order(['created_by' => $staff->id])
+            ->forceFill(['created_at' => '2026-01-01 12:00:00'])->save();
+
+        Sanctum::actingAs($staff->fresh());
+        $this->getJson('/api/v1/admin/customers?search=OrderLink')->assertOk()
+            ->assertJsonPath('data.0.id', $customer->id)
+            ->assertJsonPath('data.0.last_order.id', $webOrder->id)
+            ->assertJsonPath('data.0.last_order.order_number', $webOrder->order_number);
+
+        $staff->removeRole($role);
+        Sanctum::actingAs($staff->fresh());
+        $this->getJson('/api/v1/admin/customers?search=OrderLink')->assertOk()
+            ->assertJsonPath('data.0.id', $customer->id)
+            ->assertJsonMissingPath('data.0.last_order');
+    }
+
     public function test_a_walk_in_customer_sees_the_orders_placed_at_the_till(): void
     {
         $customer = Customer::create([

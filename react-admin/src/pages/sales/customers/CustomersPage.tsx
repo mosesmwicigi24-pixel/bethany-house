@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { clsx } from "clsx";
 import { customersApi } from "@/api/customers";
 import { get } from "@/api/client";
@@ -18,6 +18,23 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Modal } from "@/components/ui/Modal";
 import { Field, useFieldAriaProps, FieldInput, FieldSelect, FieldTextarea } from "@/components/setup/FormComponents";
 import type { ApiError } from "@/types";
+
+const recordLink = "font-semibold text-brand-600 underline underline-offset-2";
+
+function LastOrderReference({ order }: { order: NonNullable<Customer["last_order"]> }) {
+    const label = order.order_number || `#${order.id}`;
+    return (
+        <>
+            <Link to={`/sales/orders/${order.id}`} className={recordLink}
+                aria-label={`Open order ${label}`} onClick={(event) => event.stopPropagation()}>
+                {label}
+            </Link>
+            <span className="text-surface-500">
+                {new Date(order.created_at).toLocaleDateString("en-KE", { dateStyle: "medium" })}
+            </span>
+        </>
+    );
+}
 
 // ── Status badge ──────────────────────────────────────────────────────────────
 
@@ -413,6 +430,7 @@ function GoogleContactsExportModal({ onClose }: { onClose: () => void }) {
 
 export default function CustomersPage() {
     const { can, isSuperAdmin } = usePermissions();
+    const canOpenLastOrder = can("customers.insights") && can("orders.view");
     const authUser = useAuthStore((s) => s.user);
     const canExportContacts = isSuperAdmin && (authUser?.email ?? "").toLowerCase() === OWNER_EMAIL;
     const [showContactsExport, setShowContactsExport] = useState(false);
@@ -685,18 +703,16 @@ export default function CustomersPage() {
                                 "active";
                             const isWalkIn = !customer.user_id;
                             const orders = customer.total_orders ?? 0;
+                            const lastOrder = canOpenLastOrder ? customer.last_order : null;
                             return (
                                 <div
                                     key={customer.id}
                                     className="flex items-stretch"
                                 >
-                                <button
-                                    onClick={() =>
-                                        navigate(
-                                            `/sales/customers/${customer.id}`,
-                                        )
-                                    }
-                                    className="flex-1 min-w-0 text-left pl-3.5 pr-1 py-3 active:bg-surface-50 transition-colors"
+                                <div className="flex-1 min-w-0">
+                                <Link
+                                    to={`/sales/customers/${customer.id}`}
+                                    className="block text-left pl-3.5 pr-1 pt-3 pb-2 active:bg-surface-50 transition-colors"
                                 >
                                     <div className="flex items-start gap-2.5">
                                         <Avatar name={fullName} />
@@ -721,6 +737,8 @@ export default function CustomersPage() {
 
                                             {/* Line 2 — how to reach them */}
                                             <p className="mt-0.5 text-[12.5px] text-surface-600 truncate">
+                                                <span className={recordLink}>#{customer.id}</span>
+                                                {" · "}
                                                 {phone ?? email ?? "No contact details"}
                                                 {phone && email && (
                                                     <span className="text-surface-400">
@@ -735,7 +753,7 @@ export default function CustomersPage() {
                                                 <span className="min-w-0 truncate text-surface-500">
                                                     {orders} order
                                                     {orders === 1 ? "" : "s"}
-                                                    {customer.last_order_date && (
+                                                    {!lastOrder && customer.last_order_date && (
                                                         <span className="text-surface-400">
                                                             {" · last "}
                                                             {new Date(
@@ -760,13 +778,15 @@ export default function CustomersPage() {
                                             </div>
                                         </div>
                                     </div>
-                                </button>
-                                {/* Edit is the one row action with no other home:
-                                    the detail page can change status and view
-                                    orders, but cannot edit. Sibling of the card
-                                    button, never nested inside it — a button
-                                    inside a button is invalid HTML and the
-                                    inner one stops firing. 44px tap target. */}
+                                </Link>
+                                {lastOrder && (
+                                    <p className="flex flex-wrap items-baseline gap-x-2 pl-14 pr-1 pb-3 text-2xs">
+                                        <span className="text-surface-500">Last order</span>
+                                        <LastOrderReference order={lastOrder} />
+                                    </p>
+                                )}
+                                </div>
+                                {/* Keep Edit separate from the record links. */}
                                 {can("customers.edit") && (
                                 <button
                                     onClick={() => setEditingCustomer(customer)}
@@ -828,6 +848,7 @@ export default function CustomersPage() {
                                         customer.user?.status ??
                                         "active";
                                     const isWalkIn = !customer.user_id;
+                                    const lastOrder = canOpenLastOrder ? customer.last_order : null;
                                     return (
                                         <tr
                                             key={customer.id}
@@ -846,6 +867,12 @@ export default function CustomersPage() {
                                                             <p className="font-medium text-surface-900 text-xs">
                                                                 {fullName}
                                                             </p>
+                                                            <Link to={`/sales/customers/${customer.id}`}
+                                                                className={`${recordLink} text-2xs`}
+                                                                aria-label={`Open customer #${customer.id}`}
+                                                                onClick={(event) => event.stopPropagation()}>
+                                                                #{customer.id}
+                                                            </Link>
                                                             {isWalkIn && (
                                                                 <span
                                                                     className="badge text-2xs badge-neutral"
@@ -897,7 +924,11 @@ export default function CustomersPage() {
                                                 </span>
                                             </td>
                                             <td>
-                                                <span className="text-xs text-surface-500">
+                                                {lastOrder ? (
+                                                    <div className="flex flex-col items-start gap-0.5 text-xs">
+                                                        <LastOrderReference order={lastOrder}/>
+                                                    </div>
+                                                ) : <span className="text-xs text-surface-500">
                                                     {customer.last_order_date
                                                         ? new Date(
                                                               customer.last_order_date,
@@ -909,7 +940,7 @@ export default function CustomersPage() {
                                                               },
                                                           )
                                                         : "-"}
-                                                </span>
+                                                </span>}
                                             </td>
                                             <td>
                                                 <span className="text-xs text-surface-400">

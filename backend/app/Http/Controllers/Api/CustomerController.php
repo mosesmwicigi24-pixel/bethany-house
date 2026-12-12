@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
+use App\Support\CustomerOrderHistory;
 use App\Support\SortResolver;
 use App\Support\ServerError;
 
@@ -148,6 +149,23 @@ class CustomerController extends Controller
                 ->select('customers.*');
         } else {
             $query->orderBy($sortBy, $sortOrder);
+        }
+
+        if ($rich && $request->user()?->can('orders.view')) {
+            // The list links only to history records the caller can also open
+            // as orders. Keep both the customer-history and order-view scopes.
+            $lastOrder = CustomerOrderHistory::readableBy($request->user())
+                ->whereIn('orders.id', Order::query()->select('orders.id'))
+                ->where(function ($orders) {
+                    $orders->whereColumn('orders.customer_id', 'customers.id')
+                        ->orWhereColumn('orders.user_id', 'customers.user_id');
+                })
+                ->orderByDesc('orders.created_at')
+                ->orderByDesc('orders.id')
+                ->limit(1)
+                ->selectRaw("json_build_object('id', orders.id, 'order_number', orders.order_number, 'created_at', orders.created_at)");
+
+            $query->addSelect(['last_order' => $lastOrder])->withCasts(['last_order' => 'array']);
         }
 
         // A search returns at most 20; a plain list pages at up to 100.
