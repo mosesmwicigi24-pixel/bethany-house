@@ -195,6 +195,7 @@ class NeemaOrderEventsTest extends TestCase
         $partial = $events->firstWhere('type', 'payment.partial');
         $paid = $events->firstWhere('type', 'order.paid');
         $shipped = $events->firstWhere('type', 'order.shipped');
+        $this->assertEquals($customer->id, $shipped['hub_customer_id']);
         $this->assertSame('partial', $partial['payment_status']);
         $this->assertEquals(1500, $partial['amount']);
         $this->assertSame('paid', $paid['payment_status']);

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Order;
+use App\Models\Customer;
 use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\ProductionOrder;
@@ -166,8 +167,34 @@ class StorefrontGuestCheckoutTest extends TestCase
         $this->assertFalse((bool) $order->is_international);
         $this->assertEquals(3000, (float) $order->total_amount); // 2 × KES 1,500
         $this->assertNull($order->user_id);
+        $this->assertNotNull($order->customer_id);
+        $this->assertSame('+254712345678', Customer::findOrFail($order->customer_id)->phone);
         $this->assertStringContainsString('/pay/', $res->json('payment_link'));
         $this->assertSame(1, OrderItem::where('order_id', $order->id)->count());
+    }
+
+    public function test_existing_guest_contact_needs_matching_verified_session_for_customer_link(): void
+    {
+        $product = $this->makeProduct();
+        $customer = Customer::create(['first_name' => 'Jane', 'phone' => '+254712345678']);
+        $otp = \Mockery::mock(\App\Services\StorefrontOtpService::class);
+        $otp->shouldReceive('sessionContact')->with('wrong-session')->once()
+            ->andReturn(['type' => 'phone', 'value' => '254700000001']);
+        $otp->shouldReceive('sessionContact')->with('right-session')->once()
+            ->andReturn(\App\Services\StorefrontOtpService::normalizeContact($customer->phone));
+        $this->instance(\App\Services\StorefrontOtpService::class, $otp);
+
+        $guest = $this->postJson('/api/v1/storefront/orders', $this->payload($product),
+            ['X-BH-Session' => 'wrong-session'])->assertCreated();
+        $this->assertNull(Order::where('order_number', $guest->json('order.order_number'))->firstOrFail()->customer_id);
+        $verified = $this->postJson('/api/v1/storefront/orders', $this->payload($product, [
+            'customer' => ['phone' => '0712345678'],
+        ]),
+            ['X-BH-Session' => 'right-session'])->assertCreated();
+        $order = Order::where('order_number', $verified->json('order.order_number'))->firstOrFail();
+        $this->assertEquals($customer->id, $order->customer_id);
+        $this->assertNull($order->user_id);
+        $this->assertSame(1, Customer::where('phone', $customer->phone)->count());
     }
 
     public function test_international_order_resolves_to_usd(): void

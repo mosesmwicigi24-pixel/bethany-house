@@ -37,6 +37,7 @@ class NeemaEventEmitter
                 'type' => $type,
                 'occurred_at' => now('UTC')->format('Y-m-d\\TH:i:s.uP'),
                 'hub_order_id' => $order->id,
+                'hub_customer_id' => $order->customer_id,
                 'order_number' => $order->order_number,
                 'customer_phone' => $order->customer_phone ?: ($order->customer?->phone ?: $order->user?->phone),
                 'amount' => $amount,
