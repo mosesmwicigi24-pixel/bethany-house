@@ -73,6 +73,9 @@ Route::post('/broadcasting/auth', function (Request $request) {
 
 Route::prefix('v1')->group(function () {
 
+    Route::put('/neema/contacts/{person}', [\App\Http\Controllers\Api\NeemaContactController::class, 'sync'])
+        ->whereUuid('person')->middleware('throttle:60,1');
+
     // ═══ PASSWORD RECOVERY (public) ══════════════════════════════════════════
 
     // ── Claude connector (owner, 2026-12-07) ─────────────────────────────────

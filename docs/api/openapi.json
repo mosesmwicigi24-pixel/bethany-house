@@ -54065,6 +54065,113 @@
                 }
             }
         },
+        "/api/v1/neema/contacts/{person}": {
+            "put": {
+                "operationId": "put_v1_neema_contacts_by_person",
+                "summary": "Sync (NeemaContact)",
+                "tags": [
+                    "neema"
+                ],
+                "parameters": [
+                    {
+                        "name": "person",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "x-throttle": [
+                    "60,1"
+                ],
+                "security": [
+                    {
+                        "neemaContactBridge": []
+                    }
+                ],
+                "description": "Link a verified Neema person to a Hub customer or return a staff review status.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "name",
+                                    "phone"
+                                ],
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "maxLength": 200
+                                    },
+                                    "phone": {
+                                        "type": "string",
+                                        "pattern": "^\\+[1-9][0-9]{8,14}$"
+                                    },
+                                    "confirmation": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ],
+                                        "pattern": "^[a-f0-9]{64}$"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Linked contact or review outcome",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "status"
+                                    ],
+                                    "properties": {
+                                        "status": {
+                                            "enum": [
+                                                "linked",
+                                                "shared_phone",
+                                                "verify_name",
+                                                "inactive_contact",
+                                                "linked_phone_changed",
+                                                "confirmation_expired"
+                                            ]
+                                        },
+                                        "customer_id": {
+                                            "type": "integer"
+                                        },
+                                        "hub_name": {
+                                            "type": "string"
+                                        },
+                                        "confirmation": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/Forbidden"
+                    },
+                    "404": {
+                        "description": "Contact bridge is disabled"
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/ValidationError"
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/RateLimited"
+                    }
+                }
+            }
+        },
         "/api/v1/order/{token}": {
             "get": {
                 "operationId": "get_v1_order_by_token",
@@ -57455,6 +57562,11 @@
                 "type": "http",
                 "scheme": "bearer",
                 "description": "Sanctum personal access token"
+            },
+            "neemaContactBridge": {
+                "type": "http",
+                "scheme": "bearer",
+                "description": "Dedicated service credential for verified Neema contacts"
             }
         },
         "schemas": {
@@ -58018,6 +58130,9 @@
         },
         {
             "name": "me"
+        },
+        {
+            "name": "neema"
         },
         {
             "name": "notifications"
