@@ -22,8 +22,8 @@ use Illuminate\Contracts\Validation\ValidationRule;
  * Two or three numbers in one field ("0722 000 000 / 0733 111 111" — a couple,
  * an office line) is established practice here; each must be a real number.
  *
- * The value is checked, never rewritten: what staff typed is stored as typed,
- * because M-Pesa prompts and the storefront lookup read it in that shape.
+ * Validation is separate from storage. Customer and order models use the
+ * shared phone formatter when assigning a number.
  *
  * $alreadyStored: values already on file that may be submitted again without
  * passing — the attached customer's own phone (the till copies it onto the

@@ -42,6 +42,34 @@ class Phone
     }
 
     /**
+     * Store recognized single numbers and short lists in international form.
+     * The column also carries old notes and legacy multi-number entries, so an
+     * unrecognized or oversized value must survive a normal order save intact.
+     */
+    public static function forStorage(?string $raw): ?string
+    {
+        if ($raw === null || trim($raw) === '') {
+            return $raw;
+        }
+
+        $numbers = [];
+        foreach (preg_split('/[\/,]/', $raw) as $part) {
+            $part = trim($part);
+            $number = self::e164($part);
+            if (!preg_match('/^\+?[0-9 ().-]+$/', $part)
+                || $number === null
+                || !preg_match('/^\+[1-9][0-9]{8,14}$/', $number)
+                || (str_starts_with($number, '+254') && strlen($number) !== 13)) {
+                return $raw;
+            }
+            $numbers[] = $number;
+        }
+
+        $formatted = implode(' / ', $numbers);
+        return strlen($formatted) <= 32 ? $formatted : $raw;
+    }
+
+    /**
      * The number as the REPORTS read it: a line-for-line mirror of the SQL
      * function normalize_phone() (migration 2026_08_22_120000), returning
      * '+' E.164 or NULL for anything that is not a plausible phone. The SQL is

@@ -48,6 +48,10 @@ class GlobalSalesSearchTest extends TestCase
         $this->actor('finance_manager');
         $order = Order::factory()->create(['customer_email' => 'sample-global@example.test', 'customer_phone' => '+254 712 345 678']);
         $this->receipt($order, 'RCP-GLOBAL-817');
+        DB::table('orders')->where('id', $order->id)->update(['customer_phone' => '0712345678']);
+        $this->getJson("/api/v1/admin/orders/{$order->id}")->assertOk()
+            ->assertJsonPath('order.customer_phone', '+254712345678');
+        $this->assertDatabaseHas('orders', ['id' => $order->id, 'customer_phone' => '0712345678']);
         foreach (['RCP-GLOBAL-817', 'sample-global@example.test', '0712345678', '345678', '345 678'] as $term) {
             $this->assertSame([$order->id], collect($this->findOrders($term))->pluck('id')->all(), $term);
         }
