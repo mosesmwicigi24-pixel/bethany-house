@@ -107,6 +107,7 @@ class GenerateOpenApi extends Command
             'components' => [
                 'securitySchemes' => [
                     'bearer' => ['type' => 'http', 'scheme' => 'bearer', 'description' => 'Sanctum personal access token'],
+                    'neemaContactBridge' => ['type' => 'http', 'scheme' => 'bearer', 'description' => 'Dedicated service credential for verified Neema contacts'],
                 ],
                 'schemas'   => self::SCHEMAS,
                 'responses' => self::RESPONSES,
@@ -250,6 +251,33 @@ class GenerateOpenApi extends Command
 
     /** Hand-written contracts for what a native client needs on day one. */
     private const OPERATIONS = [
+        'PUT /api/v1/neema/contacts/{person}' => [
+            'security' => [['neemaContactBridge' => []]],
+            'description' => 'Link a verified Neema person to a Hub customer or return a staff review status.',
+            'requestBody' => ['required' => true, 'content' => ['application/json' => ['schema' => [
+                'type' => 'object',
+                'required' => ['name', 'phone'],
+                'properties' => [
+                    'name' => ['type' => 'string', 'maxLength' => 200],
+                    'phone' => ['type' => 'string', 'pattern' => '^\+[1-9][0-9]{8,14}$'],
+                    'confirmation' => ['type' => ['string', 'null'], 'pattern' => '^[a-f0-9]{64}$'],
+                ],
+            ]]]],
+            'responses' => [
+                '200' => ['description' => 'Linked contact or review outcome', 'content' => ['application/json' => ['schema' => [
+                    'type' => 'object',
+                    'required' => ['status'],
+                    'properties' => [
+                        'status' => ['enum' => ['linked', 'shared_phone', 'verify_name', 'inactive_contact', 'linked_phone_changed', 'confirmation_expired']],
+                        'customer_id' => ['type' => 'integer'],
+                        'hub_name' => ['type' => 'string'],
+                        'confirmation' => ['type' => 'string'],
+                    ],
+                ]]]],
+                '403' => ['$ref' => '#/components/responses/Forbidden'],
+                '404' => ['description' => 'Contact bridge is disabled'],
+            ],
+        ],
         'POST /api/v1/storefront/orders' => [
             'summary' => 'Preview or place a storefront guest order',
             'description' => 'Set preview to true to calculate a read-only quote and a token valid for five minutes. Submit the same order details and quote_token after the customer reviews the server total. A changed, expired or invalid quote returns PRICE_CHANGED before order writes. Quoted variable products require a selected variant. During rollout legacy requests omitting quote_token retain existing parent-price behavior even when no variant is selected; this may bypass variant-specific pricing. Clients should not retry an ambiguous submission with a new request ID.',
