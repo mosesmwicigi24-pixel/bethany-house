@@ -462,7 +462,7 @@ class OrderController extends Controller
         $orderEmail = $order->customer_email;
         $data['customer_email'] = $order->user?->email
             ?? ($orderEmail && !str_starts_with($orderEmail, 'noemail+') ? $orderEmail : null);
-        $data['customer_phone'] = $order->user?->phone ?? $order->customer_phone;
+        $data['customer_phone'] = \App\Support\Phone::forStorage($order->user?->phone ?? $order->customer_phone);
         $data['outlet_name']    = $order->outlet?->name;
         // Who served this. The admin already had a row for it and rendered
         // nothing, because this line used to be a hardcoded null.

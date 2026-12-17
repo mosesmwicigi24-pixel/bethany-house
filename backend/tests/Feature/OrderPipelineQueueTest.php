@@ -126,7 +126,7 @@ class OrderPipelineQueueTest extends TestCase
         $res = $this->actingAs($this->viewer(), 'sanctum')->getJson('/api/v1/admin/reports/order-pipeline');
 
         $this->assertSame('Grace Wanjiru', $res->json('orders.0.customer_name'));
-        $this->assertSame('254722000111', $res->json('orders.0.customer_phone'));
+        $this->assertSame('+254722000111', $res->json('orders.0.customer_phone'));
         $this->assertSame('whatsapp', $res->json('orders.0.channel'));
     }
 

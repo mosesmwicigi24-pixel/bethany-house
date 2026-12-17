@@ -43,6 +43,11 @@ class Customer extends Model
         'wa_marketing_opt_out' => 'boolean',
     ];
 
+    public function setPhoneAttribute(?string $value): void
+    {
+        $this->attributes['phone'] = \App\Support\Phone::forStorage($value);
+    }
+
     protected static function boot()
     {
         parent::boot();

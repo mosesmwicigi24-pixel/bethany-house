@@ -36,6 +36,7 @@ class CustomerContactMaskingTest extends TestCase
     use MaskedRole;
     use RefreshDatabase, StepsUp;
 
+    private const STORED_PHONE = '+254712341853';
     private const PHONE   = '0712341853';
     private const EMAIL   = 'nancy82@gmail.com';
     private const ADDRESS = '14 Ngong Road, Kilimani';
@@ -132,19 +133,21 @@ class CustomerContactMaskingTest extends TestCase
         foreach (['/api/v1/admin/orders', "/api/v1/admin/orders/{$order->id}", '/api/v1/admin/orders/pending-queue'] as $url) {
             $body = $this->getJson($url)->assertOk()->getContent();
             $this->assertStringNotContainsString(self::PHONE, $body, $url);
+            $this->assertStringNotContainsString(self::STORED_PHONE, $body, $url);
             $this->assertStringNotContainsString(self::EMAIL, $body, $url);
             $this->assertStringNotContainsString(self::ADDRESS, $body, $url);
         }
 
         $detail = $this->getJson("/api/v1/admin/orders/{$order->id}")->json('order');
-        $this->assertSame('07••••1853', $detail['customer_phone']);
+        $this->assertSame('+2••••1853', $detail['customer_phone']);
         $this->assertSame('n•••82@gmail.com', $detail['customer_email']);
         $this->assertStringContainsString('07••••1853', $detail['notes'], 'free text is masked too');
 
         $csv = $this->get('/api/v1/admin/orders/export')->assertOk()->getContent();
         $this->assertStringNotContainsString(self::PHONE, $csv);
+        $this->assertStringNotContainsString(self::STORED_PHONE, $csv);
         $this->assertStringNotContainsString(self::EMAIL, $csv);
-        $this->assertStringContainsString('07••••1853', $csv);
+        $this->assertStringContainsString('+2••••1853', $csv);
     }
 
     public function test_the_sales_roles_read_the_whole_contact(): void
@@ -154,7 +157,7 @@ class CustomerContactMaskingTest extends TestCase
             $order = $this->order(['created_by' => $user->id]);
 
             $detail = $this->getJson("/api/v1/admin/orders/{$order->id}")->assertOk()->json('order');
-            $this->assertSame(self::PHONE, $detail['customer_phone'], $role);
+            $this->assertSame(self::STORED_PHONE, $detail['customer_phone'], $role);
             $this->assertSame(self::EMAIL, $detail['customer_email'], $role);
             $this->assertSame(self::ADDRESS, $detail['shipping_address_line1'], $role);
             $this->assertStringContainsString(self::PHONE, $detail['notes'], $role);
@@ -162,7 +165,7 @@ class CustomerContactMaskingTest extends TestCase
 
         $this->as('accountant');
         $csv = $this->get('/api/v1/admin/orders/export')->assertOk()->getContent();
-        $this->assertStringContainsString(self::PHONE, $csv);
+        $this->assertStringContainsString(self::STORED_PHONE, $csv);
     }
 
     public function test_finance_sees_the_delivery_address(): void
@@ -171,7 +174,7 @@ class CustomerContactMaskingTest extends TestCase
         $this->as('finance_manager');
 
         $detail = $this->getJson("/api/v1/admin/orders/{$order->id}")->assertOk()->json('order');
-        $this->assertSame(self::PHONE, $detail['customer_phone']);
+        $this->assertSame(self::STORED_PHONE, $detail['customer_phone']);
         $this->assertSame(self::EMAIL, $detail['customer_email']);
         $this->assertSame(self::ADDRESS, $detail['shipping_address_line1']);
         $this->assertSame('Nairobi', $detail['shipping_city'], 'the city stays — it is where, not who');
@@ -183,7 +186,7 @@ class CustomerContactMaskingTest extends TestCase
         foreach (['outlet_manager', 'admin'] as $role) {
             $this->as($role);
             $detail = $this->getJson("/api/v1/admin/orders/{$order->id}")->assertOk()->json('order');
-            $this->assertSame(self::PHONE, $detail['customer_phone'], $role);
+            $this->assertSame(self::STORED_PHONE, $detail['customer_phone'], $role);
             $this->assertSame(self::ADDRESS, $detail['shipping_address_line1'], $role);
         }
     }
@@ -197,8 +200,9 @@ class CustomerContactMaskingTest extends TestCase
         $this->order(['customer_id' => $customer->id, 'created_by' => $clerk->id]);
 
         $body = $this->getJson("/api/v1/admin/customers/{$customer->id}")->assertOk();
-        $this->assertSame('07••••1853', $body->json('customer.phone'));
+        $this->assertSame('+2••••1853', $body->json('customer.phone'));
         $this->assertStringNotContainsString(self::PHONE, $body->getContent());
+        $this->assertStringNotContainsString(self::STORED_PHONE, $body->getContent());
 
         $list = $this->getJson('/api/v1/admin/customers')->assertOk()->getContent();
         $this->assertStringNotContainsString(self::EMAIL, $list);

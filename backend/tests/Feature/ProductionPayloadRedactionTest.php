@@ -35,9 +35,9 @@ class ProductionPayloadRedactionTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const PHONE = '0722555111';
+    private const PHONE = '+254722555111';
     private const EMAIL = 'grace.wanjiku@example.test';
-    private const DIRECT_PHONE = '0733444222';
+    private const DIRECT_PHONE = '+254733444222';
 
     private ProductionOrder $po;
     private ProductionTask $task;

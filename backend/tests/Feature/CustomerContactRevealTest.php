@@ -30,7 +30,7 @@ class CustomerContactRevealTest extends TestCase
     use MaskedRole;
     use RefreshDatabase;
 
-    private const PHONE = '0712341853';
+    private const PHONE = '+254712341853';
 
     private Outlet $shop;
     private Customer $customer;

@@ -113,24 +113,26 @@ class ProductionController extends Controller
         if ($request->filled('product_id')) $query->where('product_id', $request->product_id);
 
         if ($request->filled('search')) {
-            $s = $request->search;
-            // Floor staff look a job up by whoever it is for as often as by its
-            // number, so the same box matches customer name/phone across all
-            // three identity routes, plus the linked sales-order number.
-            $query->where(function ($q) use ($s) {
-                $q->where('order_number', 'ILIKE', "%{$s}%")
-                  ->orWhereHas('product.translations', fn ($qt) =>
-                      $qt->where('name', 'ILIKE', "%{$s}%"))
-                  ->orWhereHas('customer', fn ($qc) =>
-                      $qc->whereRaw("CONCAT(first_name, ' ', last_name) ILIKE ?", ["%{$s}%"])
-                         ->orWhere('phone', 'ILIKE', "%{$s}%"))
-                  ->orWhereHas('customerOrder', fn ($qo) =>
-                      $qo->where('order_number', 'ILIKE', "%{$s}%")
-                         ->orWhereRaw("CONCAT(COALESCE(customer_first_name,''), ' ', COALESCE(customer_last_name,'')) ILIKE ?", ["%{$s}%"])
-                         ->orWhere('customer_phone', 'ILIKE', "%{$s}%")
-                         ->orWhereHas('customer', fn ($qoc) =>
-                             $qoc->whereRaw("CONCAT(first_name, ' ', last_name) ILIKE ?", ["%{$s}%"])
-                                 ->orWhere('phone', 'ILIKE', "%{$s}%")));
+            $search = (string) $request->search;
+            $like = \App\Support\CustomerSearch::contains($search);
+            $canSeeContacts = $request->user()?->can('customers.view') ?? false;
+            $phone = $canSeeContacts ? \App\Support\CustomerSearch::wholePhone(trim($search)) : null;
+            $matchCustomer = static function ($customer) use ($like, $phone, $canSeeContacts) {
+                $customer->whereRaw("CONCAT(first_name, ' ', last_name) ILIKE ?", [$like])
+                    ->when($canSeeContacts, fn ($q) => $q->orWhere('phone', 'ILIKE', $like))
+                    ->when($phone !== null, fn ($q) => $q->orWhereRaw('normalize_phone(phone) = normalize_phone(?)', [$phone]));
+            };
+
+            $query->where(function ($q) use ($like, $phone, $canSeeContacts, $matchCustomer) {
+                $q->where('order_number', 'ILIKE', $like)
+                    ->orWhereHas('product.translations', fn ($translation) => $translation->where('name', 'ILIKE', $like))
+                    ->orWhereHas('customer', $matchCustomer)
+                    ->orWhereHas('customerOrder', fn ($order) =>
+                        $order->where('order_number', 'ILIKE', $like)
+                            ->orWhereRaw("CONCAT(COALESCE(customer_first_name,''), ' ', COALESCE(customer_last_name,'')) ILIKE ?", [$like])
+                            ->when($canSeeContacts, fn ($sales) => $sales->orWhere('customer_phone', 'ILIKE', $like))
+                            ->when($phone !== null, fn ($sales) => $sales->orWhereRaw('normalize_phone(customer_phone) = normalize_phone(?)', [$phone]))
+                            ->orWhereHas('customer', $matchCustomer));
             });
         }
 

@@ -383,6 +383,13 @@ class StorefrontCheckoutController extends Controller
             // ── CRM: find or create the customer record ───────────────────────
             $customer = Customer::where('phone', $cust['phone'])->first();
             if (!$customer) {
+                $phone = \App\Support\Phone::forStorage($cust['phone']);
+                if (preg_match('/^\+[1-9][0-9]{8,14}$/', $phone ?? '')) {
+                    $matches = Customer::whereRaw('normalize_phone(phone) = ?', [$phone])->limit(2)->get();
+                    $customer = $matches->count() === 1 ? $matches->first() : null;
+                }
+            }
+            if (!$customer) {
                 $customer = Customer::create([
                     'first_name'         => $cust['first_name'],
                     'last_name'          => $cust['last_name'],

@@ -143,6 +143,11 @@ class Order extends Model
      */
     use Restricted;
 
+    public function setCustomerPhoneAttribute(?string $value): void
+    {
+        $this->attributes['customer_phone'] = \App\Support\Phone::forStorage($value);
+    }
+
     /**
      * Every order gets its durable customer-facing token AT CREATION, on the
      * model — not in a controller. Orders are raised from at least five places

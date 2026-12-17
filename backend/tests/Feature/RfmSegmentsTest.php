@@ -6,6 +6,7 @@ use App\Models\Order;
 use App\Models\User;
 use App\Services\Reporting\MetricEngine;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
@@ -23,12 +24,14 @@ class RfmSegmentsTest extends TestCase
 
     private function order(string $phone, string $name, float $amount, int $daysAgo): void
     {
-        Order::factory()->create([
+        $order = Order::factory()->create([
             'order_type' => 'pos', 'status' => 'confirmed', 'payment_status' => 'paid',
             'total_amount' => $amount, 'currency_code' => 'KES',
             'customer_phone' => $phone, 'customer_first_name' => $name,
             'created_at' => now()->subDays($daysAgo),
         ]);
+        // Reports still receive all pre-normalization phone formats.
+        DB::table('orders')->where('id', $order->id)->update(['customer_phone' => $phone]);
     }
 
     public function test_phone_formats_unify_into_one_customer_and_segments_emit(): void

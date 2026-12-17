@@ -34,7 +34,7 @@ class OrderListRowTest extends TestCase
     use MaskedRole;
     use RefreshDatabase;
 
-    private const PHONE = '0712341853';
+    private const PHONE = '+254712341853';
 
     private Outlet $shop;
 
@@ -179,7 +179,7 @@ class OrderListRowTest extends TestCase
         $this->assertStringNotContainsString(self::PHONE, $response->getContent());
 
         $row = collect($response->json('data'))->firstWhere('id', $order->id);
-        $this->assertSame('07••••1853', $row['customer_phone']);
+        $this->assertSame('+2••••1853', $row['customer_phone']);
         $this->assertSame('Jesse Kariuki', $row['customer_name'], 'the name is never masked');
         $this->assertSame($customer->fresh()->customer_number, $row['customer_number']);
         $this->assertSame('paid', $row['payment_summary']['state']);

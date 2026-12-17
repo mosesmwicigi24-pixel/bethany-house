@@ -114,11 +114,11 @@ class SecondPurchaseEngineTest extends TestCase
         $r = MetricEngine::for(User::factory()->create())->secondPurchase();
         $phones = collect($r['worklist'])->pluck('phone')->all();
 
-        $this->assertSame('0722000031', $r['worklist'][0]['phone'], 'biggest first order leads');
+        $this->assertSame('+254722000031', $r['worklist'][0]['phone'], 'biggest first order leads');
         $this->assertSame($big->id, $r['worklist'][0]['order_id']);
-        $this->assertContains('0722000032', $phones);
-        $this->assertNotContains('0722000033', $phones, 'repeat buyers are not worklist material');
-        $this->assertNotContains('0722000034', $phones, 'an abandoned cart is not a first purchase');
+        $this->assertContains('+254722000032', $phones);
+        $this->assertNotContains('+254722000033', $phones, 'repeat buyers are not worklist material');
+        $this->assertNotContains('+254722000034', $phones, 'an abandoned cart is not a first purchase');
     }
 
     public function test_a_dollar_first_order_converts_at_the_reporting_rate(): void
@@ -126,7 +126,7 @@ class SecondPurchaseEngineTest extends TestCase
         $this->order('0722000041', 100, 5, ['currency_code' => 'USD']);   // => KES 12,800
 
         $r = MetricEngine::for(User::factory()->create())->secondPurchase();
-        $row = collect($r['worklist'])->firstWhere('phone', '0722000041');
+        $row = collect($r['worklist'])->firstWhere('phone', '+254722000041');
 
         $this->assertSame(100.0, $row['total_amount'], 'native amount kept — staff talk in dollars');
         $this->assertSame(12800.0, $row['total_kes']);
@@ -143,8 +143,8 @@ class SecondPurchaseEngineTest extends TestCase
         $scoped = MetricEngine::for(User::factory()->create(), $outletA->id)->secondPurchase();
 
         $phones = collect($scoped['worklist'])->pluck('phone')->all();
-        $this->assertContains('0722000051', $phones);
-        $this->assertNotContains('0722000052', $phones, 'the other outlet\'s customer must be invisible');
+        $this->assertContains('+254722000051', $phones);
+        $this->assertNotContains('+254722000052', $phones, 'the other outlet\'s customer must be invisible');
     }
 
     public function test_the_endpoint_answers_and_requires_reports_view(): void
@@ -181,8 +181,8 @@ class SecondPurchaseEngineTest extends TestCase
         $phones = collect($r['worklist'])->pluck('phone')->all();
 
         $this->assertSame(90, $r['recent_days']);
-        $this->assertContains('0722000071', $phones);
-        $this->assertNotContains('0722000072', $phones,
+        $this->assertContains('+254722000071', $phones);
+        $this->assertNotContains('+254722000072', $phones,
             'a 100-day-old one-time buyer is outside the default window');
         $this->assertSame(2, $r['summary']['one_time_buyers'],
             'the summary still counts both — the window shapes the list, not the truth');
@@ -202,7 +202,7 @@ class SecondPurchaseEngineTest extends TestCase
 
         $this->assertCount(2, $r['worklist']);
         $this->assertSame(3, $r['worklist_total']);
-        $this->assertSame('0722000081', $r['worklist'][0]['phone'], 'the cap keeps the biggest');
+        $this->assertSame('+254722000081', $r['worklist'][0]['phone'], 'the cap keeps the biggest');
     }
 
     public function test_an_empty_database_answers_with_zeros_not_errors(): void

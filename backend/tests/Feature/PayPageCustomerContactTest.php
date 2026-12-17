@@ -36,7 +36,7 @@ class PayPageCustomerContactTest extends TestCase
 
         $this->getJson("/api/v1/pay/{$order->payment_token}")
             ->assertOk()
-            ->assertJsonPath('customer_phone', '0798238300');
+            ->assertJsonPath('customer_phone', '+254798238300');
     }
 
     public function test_an_international_number_is_returned_in_full_too(): void

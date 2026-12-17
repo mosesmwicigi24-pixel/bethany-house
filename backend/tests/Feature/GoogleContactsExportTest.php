@@ -68,6 +68,8 @@ class GoogleContactsExportTest extends TestCase
         Order::factory()->create(['customer_id' => $ann->id, 'customer_phone' => '+254722000111', 'customer_first_name' => 'Annie', 'customer_last_name' => 'M',
             'outlet_id' => $this->outlet->id, 'status' => 'completed', 'payment_status' => 'paid', 'created_at' => '2026-09-01 10:00:00']);
 
+        DB::table('customers')->where('id', $ann->id)->update(['phone' => '0722000111']);
+
         $blank = Customer::create(['customer_number' => 'C-2', 'first_name' => '', 'last_name' => '', 'email' => 'c2@example.local', 'phone' => '0733000222']);
         Order::factory()->create(['customer_id' => $blank->id, 'customer_phone' => '0733000222', 'customer_first_name' => 'Mataia', 'customer_last_name' => '',
             'outlet_id' => $this->outlet->id, 'status' => 'confirmed', 'payment_status' => 'paid', 'created_at' => '2026-10-18 09:00:00']);

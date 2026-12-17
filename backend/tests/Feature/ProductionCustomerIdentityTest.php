@@ -95,7 +95,7 @@ class ProductionCustomerIdentityTest extends TestCase
 
         $row = collect($this->listOrders())->firstWhere('id', $po->id);
         $this->assertSame('Michael Nzyoki', $row['customer_label']);
-        $this->assertSame('0722270441', $row['customer_contact']);
+        $this->assertSame('+254722270441', $row['customer_contact']);
     }
 
     public function test_name_falls_back_to_the_orders_customer_record_when_snapshot_is_blank(): void
@@ -111,7 +111,7 @@ class ProductionCustomerIdentityTest extends TestCase
 
         $row = collect($this->listOrders())->firstWhere('id', $po->id);
         $this->assertSame('Peter Mwangi', $row['customer_label']);
-        $this->assertSame('0710881717', $row['customer_contact']);
+        $this->assertSame('+254710881717', $row['customer_contact']);
     }
 
     public function test_direct_customer_on_the_production_order_wins(): void
