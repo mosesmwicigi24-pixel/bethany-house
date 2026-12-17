@@ -10,6 +10,7 @@ use App\Models\Outlet;
 use App\Models\Payment;
 use App\Models\PaymentMethod;
 use App\Models\ProductVariant;
+use App\Models\SalesDocument;
 use App\Services\OrderRepricer;
 use App\Models\ShippingMethod;
 use App\Services\TaxCalculationService;
@@ -441,6 +442,17 @@ class OrderController extends Controller
         ])->findOrFail($id);
 
         $data                  = $order->toArray();
+        if (request()->boolean('include_receipt_documents')) {
+            // The order is already resolved under the viewer's scope. The
+            // receipt PDF and its snapshot retain their existing access path.
+            $data['receipt_documents'] = SalesDocument::query()
+                ->where('type', SalesDocument::RECEIPT)
+                ->where('documentable_type', $order->getMorphClass())
+                ->where('documentable_id', $order->id)
+                ->orderBy('id')
+                ->get(['number', 'payment_id', 'status'])
+                ->toArray();
+        }
         // Prefer the linked user account; fall back to the denormalised columns
         // stored on the order itself (set at creation time, e.g. for POS walk-ins
         // where a Customer record is created but no User account exists).

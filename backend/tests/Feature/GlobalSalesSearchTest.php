@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Order;
+use App\Models\Payment;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -78,4 +79,30 @@ class GlobalSalesSearchTest extends TestCase
         $this->actor('palette_without_orders', ['products.view']);
         $this->assertSame([], $this->findOrders('RCP-SCOPED'));
     }
+
+    public function test_order_detail_returns_only_scoped_receipt_identifiers_when_requested(): void
+    {
+        $actor = $this->actor('receipt_identifiers_own', ['orders.view'], 'own');
+        $mine = Order::factory()->create(['created_by' => $actor->id]);
+        $other = Order::factory()->create(['created_by' => User::factory()->create()->id]);
+        $payment = Payment::factory()->create(['order_id' => $mine->id]);
+        $this->receipt($mine, 'RCP-MINE-123');
+        $this->receipt($other, 'RCP-OTHER-123');
+        DB::table('sales_documents')->where('number', 'RCP-MINE-123')->update([
+            'payment_id' => $payment->id,
+            'status' => 'void',
+            'snapshot' => json_encode(['private' => 'snapshot']),
+        ]);
+
+        $this->getJson("/api/v1/admin/orders/{$mine->id}")
+            ->assertOk()->assertJsonMissingPath('order.receipt_documents');
+        $response = $this->getJson("/api/v1/admin/orders/{$mine->id}?include_receipt_documents=1")
+            ->assertOk()->assertJsonMissingPath('order.receipt_documents.0.snapshot');
+        $this->assertSame([
+            ['number' => 'RCP-MINE-123', 'payment_id' => $payment->id, 'status' => 'void'],
+        ], $response->json('order.receipt_documents'));
+        $this->getJson("/api/v1/admin/orders/{$other->id}?include_receipt_documents=1")
+            ->assertNotFound();
+    }
+
 }
