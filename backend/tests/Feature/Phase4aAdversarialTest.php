@@ -169,7 +169,7 @@ class Phase4aAdversarialTest extends TestCase
 
         $this->assertSame($this->idsOf($this->ordersA), $this->ids($this->getJson('/api/v1/admin/orders?per_page=100')));
         $this->assertSame([$this->custA->id], $this->ids($this->getJson('/api/v1/admin/customers?per_page=100')));
-        $this->assertStringNotContainsString(self::PHONE_B, $this->getJson('/api/v1/admin/orders/pending-queue')->assertOk()->getContent());
+        $this->assertStringNotContainsString('+254722556677', $this->getJson('/api/v1/admin/orders/pending-queue')->assertOk()->getContent());
     }
 
     // ── 4. export parity ────────────────────────────────────────────────────
@@ -224,7 +224,7 @@ class Phase4aAdversarialTest extends TestCase
             }
             $opened++;
             $body = $r->getContent();
-            foreach ([self::PHONE_A, self::EMAIL_A, self::PHONE_B, self::EMAIL_B, '711223344', 'nancy82@'] as $raw) {
+            foreach ([self::PHONE_A, self::EMAIL_A, self::PHONE_B, self::EMAIL_B, '+254711223344', '+254722556677', '711223344', 'nancy82@'] as $raw) {
                 $this->assertStringNotContainsString($raw, $body, "{$role} received {$raw} in full from {$url}");
             }
         }
@@ -245,12 +245,12 @@ class Phase4aAdversarialTest extends TestCase
     {
         $this->as($this->maskedCopyOf('accountant'));
         $row = collect($this->getJson('/api/v1/admin/orders?per_page=100')->assertOk()->json('data'))->firstWhere('id', $this->ordersA[0]->id);
-        $this->assertSame('07••••3344', $row['customer_phone']);
+        $this->assertSame('+2••••3344', $row['customer_phone']);
         $this->assertSame('n•••82@gmail.com', $row['customer_email']);
 
         // Control: the test can see a raw value when one is sent.
         $this->as('outlet_manager', $this->a);
-        $this->assertStringContainsString(self::PHONE_A, $this->getJson("/api/v1/admin/orders/{$this->ordersA[0]->id}")->assertOk()->getContent());
+        $this->assertStringContainsString('+254711223344', $this->getJson("/api/v1/admin/orders/{$this->ordersA[0]->id}")->assertOk()->getContent());
     }
 
     // ── 6. scripted search ──────────────────────────────────────────────────

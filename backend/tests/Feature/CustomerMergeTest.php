@@ -44,6 +44,7 @@ class CustomerMergeTest extends TestCase
     private function world(): array
     {
         $keep  = $this->customer(['loyalty_points' => 10, 'company' => null, 'notes' => 'Prefers size L']);
+        DB::table('customers')->where('id', $keep->id)->update(['phone' => '0722 123 456']);
         $dupe  = $this->customer(['phone' => '+254722123456', 'loyalty_points' => 5, 'company' => 'St Paul Parish',
             'wa_marketing_opt_out' => true, 'notes' => 'Measured 2026-07', 'last_purchase_at' => now()->subDay()]);
         $dupe2 = $this->customer(['phone' => '254 722 123 456', 'first_name' => 'A.', 'status' => 'blocked']);

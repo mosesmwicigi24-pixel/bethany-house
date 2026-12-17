@@ -177,7 +177,7 @@ class CustomerCompanyTest extends TestCase
             ],
         ])->assertSuccessful();
 
-        $this->assertDatabaseHas('customers', ['phone' => '0700000043', 'company' => 'St Andrew Cathedral']);
+        $this->assertDatabaseHas('customers', ['phone' => '+254700000043', 'company' => 'St Andrew Cathedral']);
     }
 
     // ── the edges ───────────────────────────────────────────────────────────
@@ -185,17 +185,17 @@ class CustomerCompanyTest extends TestCase
     public function test_company_is_optional_everywhere(): void
     {
         $this->quickCreate(['company' => null, 'phone' => '0700000001'])->assertSuccessful();
-        $this->assertDatabaseHas('customers', ['phone' => '0700000001', 'company' => null]);
+        $this->assertDatabaseHas('customers', ['phone' => '+254700000001', 'company' => null]);
 
         $payload = ['first_name' => 'No', 'last_name' => 'Company', 'phone' => '0700000002'];
         $this->postJson('/api/v1/admin/customers/quick-create', $payload)->assertSuccessful();
-        $this->assertDatabaseHas('customers', ['phone' => '0700000002', 'company' => null]);
+        $this->assertDatabaseHas('customers', ['phone' => '+254700000002', 'company' => null]);
     }
 
     public function test_a_company_at_the_limit_is_kept_and_one_past_it_is_refused(): void
     {
         $this->quickCreate(['company' => str_repeat('A', 255), 'phone' => '0700000003'])->assertSuccessful();
-        $this->assertDatabaseHas('customers', ['phone' => '0700000003', 'company' => str_repeat('A', 255)]);
+        $this->assertDatabaseHas('customers', ['phone' => '+254700000003', 'company' => str_repeat('A', 255)]);
 
         $this->quickCreate(['company' => str_repeat('A', 256), 'phone' => '0700000004'])
             ->assertStatus(422)->assertJsonValidationErrors(['company']);
@@ -205,7 +205,7 @@ class CustomerCompanyTest extends TestCase
     {
         $this->quickCreate(['company' => '  Cooperative Bank of Kenya  ', 'phone' => '0700000005'])->assertSuccessful();
 
-        $this->assertDatabaseHas('customers', ['phone' => '0700000005', 'company' => 'Cooperative Bank of Kenya']);
+        $this->assertDatabaseHas('customers', ['phone' => '+254700000005', 'company' => 'Cooperative Bank of Kenya']);
     }
 
     public function test_names_that_are_not_plain_ascii_survive(): void
@@ -216,7 +216,7 @@ class CustomerCompanyTest extends TestCase
             ["St Mary's & Sons (K) Ltd.", '0700000012'],
         ] as [$company, $phone]) {
             $this->quickCreate(['company' => $company, 'phone' => $phone])->assertSuccessful();
-            $this->assertDatabaseHas('customers', ['phone' => $phone, 'company' => $company]);
+            $this->assertDatabaseHas('customers', ['phone' => '+254' . substr($phone, 1), 'company' => $company]);
         }
     }
 
@@ -227,7 +227,7 @@ class CustomerCompanyTest extends TestCase
         $company = '<b>Bank</b> & "Co"';
         $this->quickCreate(['company' => $company, 'phone' => '0700000013'])->assertSuccessful();
 
-        $this->assertSame($company, DB::table('customers')->where('phone', '0700000013')->value('company'));
+        $this->assertSame($company, DB::table('customers')->where('phone', '+254700000013')->value('company'));
     }
 
     public function test_two_customers_may_share_a_company(): void
@@ -281,6 +281,6 @@ class CustomerCompanyTest extends TestCase
         // refused by a max:20 rule against a column that is now 32.
         $this->quickCreate(['phone' => '0722 000 000 / 0733 111 111', 'company' => null])->assertSuccessful();
 
-        $this->assertDatabaseHas('customers', ['phone' => '0722 000 000 / 0733 111 111']);
+        $this->assertDatabaseHas('customers', ['phone' => '+254722000000 / +254733111111']);
     }
 }

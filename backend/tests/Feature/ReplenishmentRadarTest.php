@@ -86,7 +86,7 @@ class ReplenishmentRadarTest extends TestCase
 
         $row = $radar['due'][0];
         $this->assertSame('Grace', $row['name']);
-        $this->assertSame('0722000111', $row['phone']);
+        $this->assertSame('+254722000111', $row['phone']);
         $this->assertSame('Holy Communion Bread', $row['product_name']);
         $this->assertSame(4, $row['purchase_events']);
         $this->assertEqualsWithDelta(30, $row['cycle_days'], 1);

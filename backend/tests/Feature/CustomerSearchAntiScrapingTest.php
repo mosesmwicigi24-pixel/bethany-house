@@ -95,7 +95,7 @@ class CustomerSearchAntiScrapingTest extends TestCase
         $row = $this->posSearch('Mos')->assertOk()->json('data.0');
         $this->assertSame(['id', 'name', 'phone'], array_keys($row));
         $this->assertSame($c->id, $row['id']);
-        $this->assertSame('0711000001', $row['phone']);
+        $this->assertSame('+254711000001', $row['phone']);
     }
 
     public function test_the_till_search_follows_the_role(): void
@@ -103,10 +103,10 @@ class CustomerSearchAntiScrapingTest extends TestCase
         $this->as('pos_clerk', $this->a);
         $this->customerAt($this->a, 'Moses', '0711000001');
 
-        $this->assertSame('0711000001', $this->posSearch('Mos')->assertOk()->json('data.0.phone'));
+        $this->assertSame('+254711000001', $this->posSearch('Mos')->assertOk()->json('data.0.phone'));
 
         $this->as($this->maskedCopyOf('pos_clerk'), $this->a);
-        $this->assertSame('07••••0001', $this->posSearch('Mos')->assertOk()->json('data.0.phone'));
+        $this->assertSame('+2••••0001', $this->posSearch('Mos')->assertOk()->json('data.0.phone'));
     }
 
     public function test_at_most_twenty_results(): void
@@ -135,7 +135,7 @@ class CustomerSearchAntiScrapingTest extends TestCase
         // The whole number of the person at the counter finds them.
         $hit = $this->posSearch('0722 000 002')->assertOk()->json('data');
         $this->assertSame([$there->id], collect($hit)->pluck('id')->all());
-        $this->assertSame('0722000002', $hit[0]['phone']);
+        $this->assertSame('+254722000002', $hit[0]['phone']);
     }
 
     public function test_the_customers_list_refuses_a_short_search(): void

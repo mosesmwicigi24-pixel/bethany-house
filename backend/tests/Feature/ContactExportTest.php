@@ -117,8 +117,9 @@ class ContactExportTest extends TestCase
 
         $csv = $this->get('/api/v1/admin/orders/export')->assertOk()->getContent();
         $this->assertStringNotContainsString('0711000000', $csv);
+        $this->assertStringNotContainsString('+254711000000', $csv);
         $this->assertStringNotContainsString('buyer0@example.test', $csv);
-        $this->assertStringContainsString('07••••0000', $csv);
+        $this->assertStringContainsString('+2••••0000', $csv);
     }
 
     public function test_more_than_200_unmasked_contacts_is_a_bulk_contacts_download_recorded_while_not_enforcing(): void

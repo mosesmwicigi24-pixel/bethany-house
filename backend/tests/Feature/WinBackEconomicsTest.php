@@ -83,7 +83,7 @@ class WinBackEconomicsTest extends TestCase
         $this->assertCount(1, $report['customers']);
         $row = $report['customers'][0];
         $this->assertSame('Grace', $row['name']);
-        $this->assertSame('0722000111', $row['phone']);
+        $this->assertSame('+254722000111', $row['phone']);
         $this->assertEqualsWithDelta(50000.0, $row['revenue_365'], 0.01);
         $this->assertSame(5, $row['orders_365']);
         $this->assertEqualsWithDelta(70, $row['days_quiet'], 1);
