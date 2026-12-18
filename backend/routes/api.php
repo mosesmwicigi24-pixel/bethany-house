@@ -1039,6 +1039,9 @@ Route::prefix('v1')->group(function () {
             // is the customer's financial profile: customers.insights, whose
             // data scope bounds it (CustomerOrderHistory) — not orders.view.
             // Whole numbers only, so it is not a way to walk the phone book.
+            Route::post('/orders/receipt-lookup', \App\Http\Controllers\Api\ReceiptLookupController::class)
+                ->middleware(['permission:orders.receipt_lookup,sanctum', 'permission:orders.view,sanctum', 'permission:customers.insights,sanctum', 'permission:payments.view,sanctum']);
+
             Route::get('/orders/by-phone', [CustomerController::class, 'ordersByPhone'])
                 ->middleware(['permission:customers.insights,sanctum', 'contacts.mask:customers.view']);
 

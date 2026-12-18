@@ -34,6 +34,7 @@ class SyncPermissions extends Command
         'dashboard.view'           => ['View Dashboard',           'Access the main admin dashboard',            'Dashboard'],
 
         // ── Orders ──────────────────────────────────────────────────────────
+        'orders.receipt_lookup'    => ['Exact receipt lookup', 'Resolve a receipt against a verified phone and scoped orders', 'Orders'],
         'orders.view'              => ['View Orders',              'List and view order details',                'Orders'],
         'orders.create'            => ['Create Orders',            'Place new orders (admin side)',              'Orders'],
         'orders.edit'              => ['Edit Orders',              'Edit order details and status',              'Orders'],
@@ -871,6 +872,7 @@ class SyncPermissions extends Command
             // the intent. super_admin still reaches them via its Gate::before
             // bypass, exactly as it did while they were undeclared.
             $wildcardExcluded = [
+                'orders.receipt_lookup', // Explicit integration grant only.
                 'settings.manage_database',
                 'settings.manage',
                 'production.delete_order',
