@@ -6,6 +6,7 @@ export interface ProfileData {
     id: number;
     uuid: string;
     first_name: string;
+    avatar_url?: string | null;
     last_name: string;
     name: string;
     email: string;

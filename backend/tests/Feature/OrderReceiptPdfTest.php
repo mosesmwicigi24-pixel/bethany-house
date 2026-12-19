@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Outlet;
 use App\Models\Payment;
+use App\Models\SalesDocument;
 use App\Models\User;
 use Dompdf\Canvas;
 use Dompdf\FrameDecorator\Text;
@@ -109,19 +110,19 @@ class OrderReceiptPdfTest extends TestCase
         $this->assertStringContainsString("Receipt-{$o->order_number}.pdf", (string) $res->headers->get('Content-Disposition'));
     }
 
-    public function test_the_receipt_carries_the_customer_terms_including_the_14_day_repair_rule(): void
+    public function test_order_receipt_carries_the_electronic_issuer_and_a_single_reference(): void
     {
-        // Management notice, 2026-11-19: repairs and alterations only for
-        // items bought from Bethany House, within 14 days of receiving them.
         $this->person('admin');
         $o = $this->order(50_000);
         $this->pay($o, 5_000);
         [, $html] = $this->receipt($o);
 
-        $this->assertStringContainsString('Repairs and alterations: only for items bought from Bethany House, within 14 days of receiving the item, subject to assessment. None are accepted after 14 days.', $html);
-        $this->assertStringContainsString('not exchangeable unless within 7 days', $html);
+        $body = strstr($html, '<body>');
+        $this->assertSame(1, substr_count($body, $o->order_number));
+        $this->assertStringContainsString('Electronically issued', $body);
+        $this->assertStringNotContainsString('Received by (name &amp; signature)', $body);
         foreach (\App\Support\CustomerTerms::receipt() as $term) {
-            $this->assertStringContainsString(htmlspecialchars($term), $html);
+            $this->assertStringNotContainsString(htmlspecialchars($term), $body);
         }
     }
 
@@ -208,7 +209,7 @@ class OrderReceiptPdfTest extends TestCase
     }
 
     /** Capture the text Dompdf rendered on each page of the actual download. */
-    private function invoicePages(Order $order): array
+    private function pdfPages(string $url): array
     {
         $pages = [];
         $dompdf = $this->app->make('dompdf');
@@ -222,10 +223,34 @@ class OrderReceiptPdfTest extends TestCase
         ]]);
         $this->app->instance('dompdf', $dompdf);
 
-        $response = $this->get("/api/v1/admin/pdf/orders/{$order->id}/invoice")->assertOk();
+        $response = $this->get($url)->assertOk();
         $this->assertStringStartsWith('%PDF', (string) $response->getContent());
 
         return array_map(fn (array $text) => implode(' ', $text), $pages);
+    }
+
+    public function test_a_void_payment_receipt_pdf_cannot_reprint_as_paid(): void
+    {
+        $owner = $this->person('super_admin');
+        $order = $this->order(1200, $owner);
+        $receipt = SalesDocument::create([
+            'type' => SalesDocument::RECEIPT, 'number' => 'RCP-VOID-TEST', 'status' => 'void',
+            'documentable_type' => Order::class, 'documentable_id' => $order->id,
+            'amount' => 1200, 'currency_code' => 'KES', 'issued_at' => now(),
+            'snapshot' => [
+                'receipt_number' => 'RCP-VOID-TEST', 'order_number' => $order->order_number,
+                'issued_at' => now()->toIso8601String(), 'fully_paid' => true,
+                'invoice_total' => 1200, 'paid_to_date' => 1200, 'balance_due' => 0,
+                'payment' => ['method' => 'cash', 'amount' => 1200],
+                'void' => ['reason' => 'Private audit note', 'at' => now()->toIso8601String()],
+            ],
+        ]);
+
+        $text = implode(' ', $this->pdfPages("/api/v1/admin/pdf/receipts/{$receipt->id}"));
+        $this->assertStringContainsString('VOID For reference only', $text);
+        $this->assertStringContainsString('ORIGINAL PAYMENT RECORD', $text);
+        $this->assertStringNotContainsString('PAID IN FULL', $text);
+        $this->assertStringNotContainsString('Private audit note', $text);
     }
 
     public static function invoicePaymentStates(): array
@@ -257,7 +282,7 @@ class OrderReceiptPdfTest extends TestCase
             Payment::factory()->create($payment + ['order_id' => $order->id, 'currency_code' => $currency]);
         }
 
-        $pages = $this->invoicePages($order);
+        $pages = $this->pdfPages("/api/v1/admin/pdf/orders/{$order->id}/invoice");
         $this->assertStringContainsString("INVOICE TOTAL {$invoiceTotal} TOTAL PAID {$paid} AMOUNT DUE {$due}", strtoupper($pages[1]));
         $text = strtoupper(implode(' ', $pages));
         if ($due === '—') {
@@ -284,7 +309,7 @@ class OrderReceiptPdfTest extends TestCase
             ]);
         }
 
-        $pages = $this->invoicePages($order);
+        $pages = $this->pdfPages("/api/v1/admin/pdf/orders/{$order->id}/invoice");
         $this->assertStringContainsString('INVOICE TOTAL KES 40,000 TOTAL PAID KES 10,000 AMOUNT DUE KES 30,000', strtoupper($pages[1]));
         $this->assertStringContainsString('ITEM-001', $pages[1]);
         $this->assertStringNotContainsString('ITEM-040', $pages[1]);
@@ -353,11 +378,11 @@ class OrderReceiptPdfTest extends TestCase
         Payment::factory()->create(['order_id' => $o->id, 'amount' => 25, 'currency_code' => 'USD', 'status' => 'paid', 'payment_method' => 'other', 'paid_at' => now()]);
 
         [, $html] = $this->receipt($o);
-        $this->assertStringContainsString('Prices include tax of USD 3.45', $html);
+        $this->assertStringContainsString('Tax included</td><td class="s-v">USD 3.45', $html);
         $this->assertStringNotContainsString('<td class="s-k">Tax</td>', $html, 'no Tax line that looks added on');
-        $this->assertStringNotContainsString('Discount', $html, 'a zero discount is not printed');
+        $this->assertStringContainsString('Discount offered</td><td class="s-v">USD 0', $html);
         $this->assertStringNotContainsString('Shipping', $html, 'zero shipping is not printed');
-        $this->assertStringContainsString('PAID IN FULL', $html);
+        $this->assertStringContainsString('PAID IN FULL</td><td class="s-v">USD 25', $html);
         $this->assertStringContainsString('>PAID<', $html);
     }
 
@@ -451,7 +476,7 @@ class OrderReceiptPdfTest extends TestCase
         $this->assertStringNotContainsString('PAID IN FULL', $html);
     }
 
-    public function test_order_receipt_style_does_not_change_receipt_content_or_payment_receipts(): void
+    public function test_order_and_per_payment_receipts_preserve_their_document_details(): void
     {
         $this->person('admin');
         $this->freezeTime();
@@ -474,24 +499,26 @@ class OrderReceiptPdfTest extends TestCase
         $original = $renderer->invoke(null, $document);
         $redesigned = $renderer->invoke(null, $document, true);
 
-        // The new appearance must never change the data, payment breakdown,
-        // terms, or document structure used by the original receipt.
-        $withoutStyles = fn (string $html) => preg_replace('/<style>.*?<\/style>/s', '', $html);
-        $this->assertSame($withoutStyles($original), $withoutStyles($redesigned));
-        $this->assertStringNotContainsString('.facts{background:#f4f6f3}', $original);
-        $this->assertStringContainsString('.facts{background:#f4f6f3}', $redesigned);
-        $this->assertStringContainsString('REFERENCE-1', $redesigned);
-        $this->assertStringContainsString('Prices include tax of KES 124.14', $redesigned);
+        foreach (['A sample customer', 'A sample item', 'REFERENCE-1', 'KES 500', 'Balance due', 'KES 124.14'] as $value) {
+            $this->assertStringContainsString($value, $original);
+            $this->assertStringContainsString($value, $redesigned);
+        }
+        $this->assertStringContainsString('Prices include tax of KES 124.14', $original);
+        $this->assertStringContainsString('Tax included</td><td class="s-v">KES 124.14', $redesigned);
 
         $paymentReceipt = \App\Services\PdfService::receipt([
             'receipt_number' => 'RCT-1', 'order_number' => 'ORDER-STYLE-1', 'currency_code' => 'KES',
             'payment' => ['method' => 'mpesa', 'reference' => 'REFERENCE-1', 'amount' => 500],
             'invoice_total' => 1000, 'paid_to_date' => 500, 'balance_due' => 500,
         ]);
-        $this->assertStringNotContainsString('.facts{background:#f4f6f3}', $paymentReceipt);
+        $this->assertStringContainsString('Received by (name &amp; signature)', $paymentReceipt);
+        $this->assertStringNotContainsString('Electronically issued', $paymentReceipt);
+        foreach (\App\Support\CustomerTerms::receipt() as $term) {
+            $this->assertStringContainsString(htmlspecialchars($term), $paymentReceipt);
+        }
     }
 
-    public function test_redesigned_receipt_pdf_keeps_items_payments_and_terms_across_pages(): void
+    public function test_redesigned_receipt_pdf_keeps_items_payments_and_issuer_across_pages(): void
     {
         $this->person('admin');
         $order = $this->order(30_000);
@@ -533,7 +560,7 @@ class OrderReceiptPdfTest extends TestCase
         for ($i = 1; $i <= 24; $i++) {
             $this->assertSame(1, substr_count($text, sprintf('SAMPLE-PAY-%03d', $i)), 'each settled payment is rendered once');
         }
-        foreach (['KES 30,000', 'KES 12,000', 'KES 18,000', 'within 7 days', 'within 14 days'] as $expected) {
+        foreach (['KES 30,000', 'KES 12,000', 'KES 18,000', 'ELECTRONICALLY ISSUED'] as $expected) {
             $this->assertStringContainsString($expected, $text);
         }
         $this->assertStringNotContainsString('STAFF-ONLY-SECRET-NOTE', $text);

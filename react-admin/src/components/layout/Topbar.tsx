@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { clsx } from "clsx";
 import { get, post, del } from "@/api/client";
 import { CommandPaletteButton } from "@/components/ui/CommandPalette";
+import { AvatarImage } from "@/components/ui/AvatarImage";
 import { useAuthStore } from "@/store/auth.store";
 import { useToastStore } from "@/store/toast.store";
 import { downloadsApi } from "@/api/downloads";
@@ -658,15 +659,16 @@ export function Topbar({
                         return (
                             <button
                                 onClick={() => setUserMenuOpen((v) => !v)}
+                                aria-label={fullName ? `Account menu for ${fullName}` : "Account menu"}
                                 className={clsx(
                                     "flex items-center gap-2.5 px-3 py-1.5 rounded-lg transition-colors",
                                     userMenuOpen ? "bg-surface-100" : "hover:bg-surface-50",
                                 )}
                             >
                                 <div className="w-7 h-7 rounded-full bg-brand-500/15 flex items-center justify-center">
-                                    <span className="text-brand-700 text-xs font-semibold">
+                                    <AvatarImage src={user?.avatar_url} fallback={<span className="text-brand-700 text-xs font-semibold">
                                         {user?.first_name?.[0]}{user?.last_name?.[0]}
-                                    </span>
+                                    </span>} />
                                 </div>
                                 {/* Name and role from lg only: on a portrait tablet the
                                     name wrapped to two lines and squeezed the page

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Country;
 use App\Models\Customer;
 use App\Models\Order;
+use App\Models\Payment;
 use App\Models\User;
 use App\Rules\CustomerPhone;
 use App\Services\ActivityLogService;
@@ -29,24 +30,65 @@ final class OrderWorkspaceController extends Controller
         'shipment_created', 'shipment_tracking_added', 'shipment_delivered', 'status_changed',
     ];
 
+    private const TIMELINE_EVENTS = [
+        'created' => 'Created the order',
+        'order_created_pos' => 'Created a POS order',
+        self::CONTACT_EVENT => 'Corrected customer details',
+        'customer_attached' => 'Updated the customer',
+        'note_added' => 'Added a note',
+        'status_changed' => 'Updated order status',
+        'order_items_edited' => 'Edited order items',
+        'order_item_price_adjusted' => 'Changed an item price',
+        'shipping_fee_updated' => 'Changed the shipping fee',
+        'currency_changed' => 'Changed order currency',
+        'order_currency_repriced' => 'Repriced the order',
+        'deposit_terms_set' => 'Set deposit terms',
+        'payment_recorded' => 'Recorded a payment',
+        'pos_payment_recorded' => 'Recorded a POS payment',
+        'payment_approved' => 'Approved a payment',
+        'payment_rejected' => 'Rejected a payment',
+        'payment_refunded' => 'Refunded a payment',
+        'payment_removed' => 'Removed an incorrect payment',
+        'payment_reversed' => 'Reversed a payment',
+        'payment_voided' => 'Voided a payment',
+        'payment_reassigned' => 'Reassigned a payment',
+        'payment_details_revised' => 'Corrected payment details',
+        'mpesa_payment_confirmed' => 'Confirmed an M-Pesa payment',
+        'mpesa_payment_verified' => 'Verified an M-Pesa payment',
+        'paystack_payment_confirmed' => 'Confirmed a Paystack payment',
+        'paystack_payment_verified' => 'Verified a Paystack payment',
+        'flutterwave_payment_confirmed' => 'Confirmed a Flutterwave payment',
+        'refunded' => 'Recorded a refund',
+        'voided' => 'Voided the order',
+        'invoice_voided' => 'Voided the invoice',
+        'invoice_revised' => 'Revised the invoice',
+        'shipment_created' => 'Created a shipment',
+        'shipment_tracking_added' => 'Updated shipment tracking',
+        'shipment_delivered' => 'Delivered the shipment',
+        'shipment_cancelled' => 'Cancelled the shipment',
+    ];
+
     public function show(Request $request, int $id): JsonResponse
     {
         $viewer = $request->user();
-        $order = Order::with(['user:id,first_name,last_name,email,phone', 'creator:id,first_name,last_name'])->findOrFail($id);
+        $order = Order::with(['user:id,first_name,last_name,email,phone', 'creator:id,first_name,last_name,email,avatar_url'])->findOrFail($id);
         [$revision, $billing] = $this->billing($order);
-        $logs = $this->activity($id)->limit(100)->get();
+        $logs = $this->activity($id, $order->payments()->select('payments.id'))
+            ->whereIn(DB::raw('COALESCE(log.event, log.action)'), array_keys(self::TIMELINE_EVENTS))
+            ->limit(100)->get();
         $served = $this->activity($id)->whereIn('log.event', self::SERVICE_EVENTS)->whereNotNull('actor.id')->first();
+        $servedActor = $served
+            ? $this->actor($served->actor_email, $served->actor_avatar_url, $this->auditProperties($served))
+            : $this->actor($order->creator?->email, $order->creator?->avatar_url, []);
 
         return response()->json([
             'billing' => $billing, 'billing_revision' => $revision,
             'billing_phone_country' => $this->phoneCountry($billing['customer_phone']),
             'can_edit_billing' => $this->canCorrect($order, $viewer),
             'last_served_by' => $served?->actor_name ?? $order->creator?->name,
-            'activity' => $logs->map(fn ($entry) => [
-                'id' => $entry->id, 'actor' => $entry->actor_name,
-                'summary' => $this->summarize($entry),
-                'created_at' => Carbon::parse($entry->created_at, config('app.timezone'))->toIso8601String(),
-            ])->values(),
+            'last_served_at' => $served ? Carbon::parse($served->created_at, config('app.timezone'))->toIso8601String() : null,
+            'last_served_actor' => $servedActor,
+            'activity' => $logs->map(fn ($entry) => $this->timelineEntry($entry))->values(),
             'purchases' => $viewer->can('customers.insights') ? $this->purchases($order, $viewer, $request->integer('purchase_page', 1)) : null,
         ])->header('Cache-Control', 'no-store');
     }
@@ -142,28 +184,77 @@ final class OrderWorkspaceController extends Controller
         ]];
     }
 
-    private function activity(int $id)
+    private function activity(int $id, ?\Illuminate\Database\Eloquent\Relations\HasMany $payments = null)
     {
         return DB::table('activity_log as log')->leftJoin('users as actor', 'actor.id', '=', 'log.causer_id')
-            ->where('log.subject_type', Order::class)->where('log.subject_id', $id)
+            ->where(function ($query) use ($id, $payments) {
+                $query->where(fn ($order) => $order->where('log.subject_type', Order::class)->where('log.subject_id', $id));
+                if ($payments) {
+                    $query->orWhere(fn ($payment) => $payment->where('log.subject_type', Payment::class)
+                        ->whereIn('log.subject_id', $payments->getQuery()));
+                }
+            })
             ->orderByDesc('log.created_at')->orderByDesc('log.id')->select([
                 'log.id', 'log.event', 'log.action', 'log.description', 'log.properties', 'log.created_at',
+                'actor.email as actor_email', 'actor.avatar_url as actor_avatar_url',
                 DB::raw("NULLIF(TRIM(CONCAT(COALESCE(actor.first_name, ''), ' ', COALESCE(actor.last_name, ''))), '') as actor_name"),
             ]);
     }
 
-    private function summarize(object $entry): string
+    private function auditProperties(object $entry): array
     {
-        $event = $entry->event ?: $entry->action ?: 'activity';
-        return match ($event) {
-            self::CONTACT_EVENT => $entry->description ?: 'Corrected customer details',
-            'note_added' => 'Added a note',
-            'status_changed' => 'Updated order status',
-            'payment_recorded' => 'Recorded a payment',
-            'order_created_pos', 'created' => 'Created the order',
-            'updated' => 'Updated the order',
-            default => ucfirst(str_replace('_', ' ', $event)),
-        };
+        return json_decode($entry->properties ?? '', true) ?: [];
+    }
+
+    private function actor(?string $email, ?string $avatar, array $properties): array
+    {
+        $agentEmail = (string) config('pos.agent_user_email');
+        $isNeema = ($properties['_audit']['channel'] ?? null) === 'chat_agent'
+            || ($email && $agentEmail !== '' && strcasecmp($email, $agentEmail) === 0);
+
+        return ['kind' => $isNeema ? 'neema' : ($email ? 'person' : 'system'), 'avatar_url' => $avatar];
+    }
+
+    private function timelineEntry(object $entry): array
+    {
+        $event = $entry->event ?? $entry->action;
+        $properties = $this->auditProperties($entry);
+        return [
+            'id' => $entry->id,
+            'event' => $event,
+            'actor' => $entry->actor_name,
+            'actor_profile' => $this->actor($entry->actor_email, $entry->actor_avatar_url, $properties),
+            'summary' => match ($event) {
+                self::CONTACT_EVENT => $entry->description ?: 'Corrected customer details',
+                'order_items_edited' => $this->lineChanges($properties),
+                default => self::TIMELINE_EVENTS[$event],
+            },
+            'created_at' => Carbon::parse($entry->created_at, config('app.timezone'))->toIso8601String(),
+        ];
+    }
+
+    private function lineChanges(array $properties): string
+    {
+        $changes = [];
+        foreach (['added' => 'Added', 'removed' => 'Removed'] as $field => $verb) {
+            $count = count((array) ($properties[$field] ?? []));
+            if ($count > 0) {
+                $changes[] = $verb.' '.$count.' '.($count === 1 ? 'item' : 'items');
+            }
+        }
+        $updated = collect($properties['updated'] ?? []);
+        $fieldChanged = fn (string $field): bool => $updated->contains(
+            fn ($row) => isset($row['from'][$field], $row['to'][$field]) && $row['from'][$field] != $row['to'][$field],
+        );
+        if ($fieldChanged('unit_price')) $changes[] = 'Changed item prices';
+        if ($fieldChanged('quantity')) $changes[] = 'Changed quantities';
+        if ($fieldChanged('discount_amount')
+            || (isset($properties['old_discount_amount'], $properties['new_discount_amount'])
+                && $properties['old_discount_amount'] != $properties['new_discount_amount'])) {
+            $changes[] = 'Changed the discount';
+        }
+
+        return $changes ? implode(' · ', $changes) : 'Edited order items';
     }
 
     private function purchases(Order $order, User $viewer, int $page): array

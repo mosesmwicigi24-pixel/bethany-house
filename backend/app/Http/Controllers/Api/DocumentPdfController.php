@@ -352,7 +352,7 @@ class DocumentPdfController extends Controller
                     ->whereIn('documentable_id', Quotation::query()->select('quotations.id')))))
             ->findOrFail($id);
 
-        $html = PdfService::receipt($this->masked($document->snapshot ?? [], 'orders.view'));
+        $html = PdfService::receipt($this->masked($document->snapshot ?? [], 'orders.view'), $document->status === 'void');
         return $this->makePdf($html, 'Receipt-' . $document->number);
     }
 

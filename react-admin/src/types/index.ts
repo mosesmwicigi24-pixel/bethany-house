@@ -11,6 +11,7 @@ export interface User {
   name: string
   email: string
   phone: string | null
+  avatar_url?: string | null
   user_type: UserType
   status: 'active' | 'inactive' | 'suspended'
   outlet_id: number | null

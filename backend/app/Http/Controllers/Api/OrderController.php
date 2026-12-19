@@ -561,7 +561,7 @@ class OrderController extends Controller
             $creatorIds = array_filter(array_column($data['status_history'], 'created_by'));
             $creators   = $creatorIds
                 ? \App\Models\User::whereIn('id', $creatorIds)
-                    ->get(['id', 'first_name', 'last_name'])
+                    ->get(['id', 'first_name', 'last_name', 'avatar_url'])
                     ->keyBy('id')
                 : collect();
 
@@ -572,6 +572,7 @@ class OrderController extends Controller
                 $h['changed_by_name'] = $creator
                     ? trim($creator->first_name . ' ' . $creator->last_name)
                     : null;
+                $h['changed_by_avatar_url'] = $creator?->avatar_url;
                 return $h;
             }, $data['status_history']);
         }
