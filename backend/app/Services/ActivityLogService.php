@@ -37,7 +37,8 @@ class ActivityLogService
         $subject = null,
         array $properties = [],
         ?string $description = null,
-        $causer = null
+        $causer = null,
+        bool $required = false,
     ): void {
         try {
             $causer    = $causer ?? Auth::user();
@@ -76,7 +77,8 @@ class ActivityLogService
                 'action'       => $event,
             ], self::redactSensitive($properties), $causer, $subject, $event);
         } catch (\Throwable $e) {
-            // Logging failures must never crash the application
+            if ($required) throw $e;
+            // Best-effort calls must not interrupt the application.
             Log::error('ActivityLogService failed: ' . $e->getMessage());
         }
     }

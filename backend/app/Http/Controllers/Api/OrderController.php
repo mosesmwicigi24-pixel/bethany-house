@@ -788,25 +788,21 @@ class OrderController extends Controller
     public function addNote(Request $request, $id)
     {
         $validated = $request->validate([
-            'note'        => 'required|string',
+            'note'        => 'required|string|max:5000',
             'is_internal' => 'boolean',
         ]);
 
-        $order      = Order::findOrFail($id);
-        $isInternal = $validated['is_internal'] ?? true;
+        DB::transaction(function () use ($id, $validated, $request) {
+            $order = Order::whereKey($id)->lockForUpdate()->firstOrFail();
+            $isInternal = $validated['is_internal'] ?? true;
+            $field = $isInternal ? 'notes' : 'customer_notes';
+            $existing = $order->{$field} ? $order->{$field} . "\n\n" : '';
+            $order->update([$field => $existing . $validated['note']]);
 
-        if ($isInternal) {
-            $existing = $order->notes ? $order->notes . "\n\n" : '';
-            $order->update(['notes' => $existing . $validated['note']]);
-        } else {
-            $existing = $order->customer_notes ? $order->customer_notes . "\n\n" : '';
-            $order->update(['customer_notes' => $existing . $validated['note']]);
-        }
-
-        ActivityLogService::log('note_added', $order, [
-            'note'        => $validated['note'],
-            'is_internal' => $isInternal,
-        ]);
+            ActivityLogService::log('note_added', $order, [
+                'note' => $validated['note'], 'is_internal' => $isInternal,
+            ], null, $request->user(), required: true);
+        });
 
         return response()->json(['message' => 'Note added successfully']);
     }
@@ -1832,6 +1828,7 @@ class OrderController extends Controller
                     'flutterwave_payment_confirmed' => 'Flutterwave Payment Confirmed',
                     'payment_refunded'         => 'Payment Refunded',
                     'customer_attached'        => 'Customer Updated',
+                    'order_billing_contact_corrected' => 'Customer Details Corrected',
                     'shipping_fee_updated'     => 'Shipping Fee Updated',
                     'deposit_terms_set'        => 'Deposit Terms Set',
                     'note_added'               => 'Note Added',
@@ -1964,7 +1961,7 @@ class OrderController extends Controller
                     'event'       => $event,
                     'label'       => $labels[$event] ?? ucwords(str_replace('_', ' ', $event)),
                     'summary'     => $summary,
-                    'properties'  => $props,
+                    'properties'  => $event === 'order_billing_contact_corrected' ? ['fields' => $props['fields'] ?? []] : $props,
                     'ip_address'  => $log->ip_address,
                     'created_at'  => $log->created_at,
                     'actor'       => $log->actor_id ? [

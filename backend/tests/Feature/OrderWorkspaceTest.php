@@ -1,0 +1,94 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Customer;
+use App\Models\Order;
+use App\Models\OrderItem;
+use App\Models\Outlet;
+use App\Models\Payment;
+use App\Models\SalesDocument;
+use App\Models\User;
+use App\Services\Auth\StepUp;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Laravel\Sanctum\Sanctum;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+final class OrderWorkspaceTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_order_contact_and_notes_are_audited_without_rewriting_the_receipt(): void
+    {
+        Artisan::call('permission:sync');
+        $owner = User::factory()->create(['status' => 'active', 'user_type' => 'staff']);
+        $owner->assignRole(Role::findOrCreate('super_admin', 'sanctum'));
+        Sanctum::actingAs($owner);
+        $client = User::factory()->create(['first_name' => 'Original', 'last_name' => 'Customer']);
+        $customer = Customer::create(['user_id' => $client->id, 'first_name' => 'Original', 'last_name' => 'Customer']);
+        $outlet = Outlet::factory()->create();
+        $order = Order::factory()->create(['customer_id' => $customer->id, 'user_id' => $client->id, 'outlet_id' => $outlet->id, 'created_by' => $owner->id, 'status' => 'completed']);
+        $prior = Order::factory()->create(['customer_id' => $customer->id, 'outlet_id' => $outlet->id, 'status' => 'completed', 'created_at' => now()->subDay()]);
+        OrderItem::create(['order_id' => $prior->id, 'product_name' => 'Training wafers', 'sku' => 'EXAMPLE', 'quantity' => 2,
+            'unit_price' => 300, 'subtotal' => 600, 'total_price' => 600]);
+        Order::factory()->create(['customer_id' => $customer->id, 'status' => 'voided']);
+        $unrelated = Order::factory()->create(['status' => 'completed']);
+        $payment = Payment::create(['order_id' => $order->id, 'payment_method' => 'cash', 'amount' => '500.00', 'currency_code' => 'KES', 'status' => 'paid']);
+        $receipt = SalesDocument::create(['type' => SalesDocument::RECEIPT, 'number' => 'RCP-TEST-WORKSPACE',
+            'status' => 'issued', 'documentable_type' => Order::class, 'documentable_id' => $order->id, 'payment_id' => $payment->id,
+            'amount' => '500.00', 'currency_code' => 'KES', 'issued_at' => now(), 'snapshot' => ['customer_name' => 'Original Customer']]);
+
+        $url = '/api/v1/admin/orders/'.$order->id;
+        $changes = [
+            'customer_first_name' => 'Corrected', 'customer_last_name' => 'Customer',
+            'customer_phone' => '+254712000111', 'customer_email' => 'billing@example.test',
+            'reason' => 'Verified with the fictional customer', 'revision' => 0,
+        ];
+        $this->getJson($url.'/workspace')->assertOk()->assertJsonPath('can_edit_billing', true)
+            ->assertJsonPath('billing.customer_first_name', 'Original')->assertJsonPath('purchases.total', 1)
+            ->assertJsonPath('purchases.data.0.id', $prior->id)
+            ->assertJsonPath('purchases.data.0.items.0.name', 'Training wafers')->assertJsonMissing(['id' => $unrelated->id, 'number' => $unrelated->order_number]);
+        $this->patchJson($url.'/customer-details', $changes)->assertForbidden()->assertJsonPath('code', 'step_up_required');
+        app(StepUp::class)->confirmFor($owner, null);
+        $this->patchJson($url.'/customer-details', $changes)->assertOk();
+        $this->patchJson($url.'/customer-details', $changes)->assertConflict();
+        $this->postJson($url.'/notes', ['note' => 'Check collection instructions', 'is_internal' => true])->assertOk();
+        $data = $this->getJson($url.'/workspace')->assertOk()->assertJsonPath('billing.customer_first_name', 'Corrected')
+            ->assertJsonPath('billing.customer_phone', '+254712000111')->assertJsonPath('billing.customer_email', 'billing@example.test')
+            ->assertJsonPath('billing_phone_country', 'KE')
+            ->assertJsonFragment(['summary' => 'Corrected customer details · name, phone, email'])->assertJsonFragment(['summary' => 'Added a note'])
+            ->json();
+        $this->assertGreaterThan(0, $data['billing_revision']);
+        $entry = DB::table('activity_log')->where('id', $data['billing_revision'])->sole();
+        $record = json_decode(Crypt::decryptString(json_decode($entry->properties, true)['contact_change_record']), true);
+        $this->assertSame($owner->id, (int) $entry->causer_id);
+        $this->assertSame('Original', $record['before']['customer_first_name']);
+        $this->assertSame('Corrected', $record['after']['customer_first_name']);
+        $this->assertSame('Original', $client->fresh()->first_name);
+        $this->assertSame($order->user_id, $order->fresh()->user_id);
+        $this->assertSame('Original Customer', $receipt->fresh()->snapshot['customer_name']);
+        $this->assertSame('500.00', $payment->fresh()->amount);
+
+        $viewer = User::factory()->create(['status' => 'active', 'user_type' => 'staff']);
+        $viewer->givePermissionTo(['orders.view', 'orders.edit']);
+        Sanctum::actingAs($viewer);
+        app(StepUp::class)->confirmFor($viewer, null);
+        $this->patchJson($url.'/customer-details', $changes)->assertStatus(403);
+
+        $manager = User::factory()->create(['status' => 'active', 'user_type' => 'staff']);
+        $manager->assignRole(Role::findOrCreate('outlet_manager', 'sanctum'));
+        $manager->outlets()->attach($outlet->id);
+        Sanctum::actingAs($manager);
+        app(StepUp::class)->confirmFor($manager, null);
+        $this->getJson($url.'/workspace')->assertOk()->assertJsonPath('can_edit_billing', true);
+        $this->patchJson($url.'/customer-details', array_replace($changes, [
+            'revision' => $data['billing_revision'], 'customer_first_name' => 'Verified',
+        ]))->assertOk();
+        $outside = Order::factory()->create(['outlet_id' => Outlet::factory()->create()->id, 'status' => 'completed']);
+        $this->patchJson('/api/v1/admin/orders/'.$outside->id.'/customer-details', $changes)->assertNotFound();
+    }
+}

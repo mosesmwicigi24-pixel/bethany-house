@@ -281,7 +281,34 @@ export interface PendingQueueSummary {
     excluded_currencies: { code: string; n: number; amount: string | number }[];
 }
 
+export interface OrderBilling {
+    customer_first_name: string | null;
+    customer_last_name: string | null;
+    customer_email: string | null;
+    customer_phone: string | null;
+}
+
+export interface OrderWorkspace {
+    billing: OrderBilling;
+    billing_revision: number;
+    billing_phone_country: string | null;
+    can_edit_billing: boolean;
+    last_served_by: string | null;
+    activity: Array<{ id: number; actor: string | null; summary: string; created_at: string }>;
+    purchases: {
+        data: Array<{
+            id: number; number: string; created_at: string; amount: number | string; currency: string; can_open: boolean;
+            items: Array<{ name: string; quantity: number }>; more_items: number;
+        }>;
+        total: number;
+        last_page: number;
+    } | null;
+}
+
 export const ordersApi = {
+    workspace: (id: number, page: number) => get<OrderWorkspace>(`/v1/admin/orders/${id}/workspace`, { params: { purchase_page: page } }),
+    correctBilling: (id: number, body: OrderBilling & { revision: number; reason: string }) =>
+        patch<{ message: string }>(`/v1/admin/orders/${id}/customer-details`, body),
     /** The unconfirmed-order worklist, sorted by value x age. */
     pendingQueue: (params?: { search?: string; start_date?: string; end_date?: string }) =>
         get<{ summary: PendingQueueSummary; matches: { total_count: number; shown_count: number; limit: number }; rows: PendingQueueRow[] }>(
