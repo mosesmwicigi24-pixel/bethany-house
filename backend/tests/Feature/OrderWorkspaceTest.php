@@ -23,6 +23,26 @@ final class OrderWorkspaceTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_pos_payment_creation_does_not_look_like_a_second_order(): void
+    {
+        Artisan::call('permission:sync');
+        $cashier = User::factory()->create(['status' => 'active', 'user_type' => 'staff']);
+        $cashier->assignRole(Role::findOrCreate('super_admin', 'sanctum'));
+        Sanctum::actingAs($cashier);
+
+        $order = Order::factory()->create(['created_by' => $cashier->id]);
+        $payment = Payment::factory()->create(['order_id' => $order->id]);
+        ActivityLogService::log('pos_payment_recorded', $order, [], null, $cashier, required: true);
+
+        $response = $this->getJson("/api/v1/admin/orders/{$order->id}/workspace")->assertOk();
+        $this->assertSame(['Recorded a POS payment', 'Created the order'],
+            array_column($response->json('activity'), 'summary'));
+
+        $this->assertDatabaseHas('activity_log', [
+            'subject_type' => Payment::class, 'subject_id' => $payment->id, 'event' => 'created',
+        ]);
+    }
+
     public function test_key_events_show_receipt_changes_and_actor_profiles(): void
     {
         Artisan::call('permission:sync');
