@@ -300,6 +300,7 @@ export interface OrderWorkspace {
     billing_phone_country: string | null;
     can_edit_billing: boolean;
     last_served_by: string | null;
+    last_served_at?: string | null;
     last_served_actor?: OrderActorProfile;
     activity: Array<{
         id: number; actor: string | null; summary: string; created_at: string;

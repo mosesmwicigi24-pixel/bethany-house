@@ -48,8 +48,9 @@ final class OrderWorkspaceTest extends TestCase
         $otherPayment = Payment::factory()->create(['order_id' => Order::factory()->create()->id]);
         ActivityLogService::log('payment_reversed', $otherPayment, [], null, $owner, required: true);
 
-        $activity = collect($this->getJson("/api/v1/admin/orders/{$order->id}/workspace")
-            ->assertOk()->json('activity'))->keyBy('event');
+        $workspace = $this->getJson("/api/v1/admin/orders/{$order->id}/workspace")->assertOk();
+        $activity = collect($workspace->json('activity'))->keyBy('event');
+        $this->assertSame($activity['order_items_edited']['created_at'], $workspace->json('last_served_at'));
         $this->assertFalse($activity->has('updated'));
         $this->assertFalse($activity->has('payment_reversed'));
         $this->assertSame('Removed an incorrect payment', $activity['payment_removed']['summary']);

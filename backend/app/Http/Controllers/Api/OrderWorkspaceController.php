@@ -86,6 +86,7 @@ final class OrderWorkspaceController extends Controller
             'billing_phone_country' => $this->phoneCountry($billing['customer_phone']),
             'can_edit_billing' => $this->canCorrect($order, $viewer),
             'last_served_by' => $served?->actor_name ?? $order->creator?->name,
+            'last_served_at' => $served ? Carbon::parse($served->created_at, config('app.timezone'))->toIso8601String() : null,
             'last_served_actor' => $servedActor,
             'activity' => $logs->map(fn ($entry) => $this->timelineEntry($entry))->values(),
             'purchases' => $viewer->can('customers.insights') ? $this->purchases($order, $viewer, $request->integer('purchase_page', 1)) : null,

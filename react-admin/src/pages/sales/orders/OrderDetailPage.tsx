@@ -46,14 +46,22 @@ type ReceiptOrderPayment = OrderPayment & {
 };
 
 /** A neutral icon for legacy orders whose channel cannot be resolved here. */
-function ReceiptChannelIcon({ kind }: { kind: string }) {
-    const common = { className: "w-3.5 h-3.5 text-surface-400", fill: "none", viewBox: "0 0 24 24", stroke: "currentColor", strokeWidth: 1.75, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true as const };
+function ReceiptChannelIcon({ kind, className = "w-3.5 h-3.5 text-surface-400" }: { kind: string; className?: string }) {
+    const common = { className, fill: "none", viewBox: "0 0 24 24", stroke: "currentColor", strokeWidth: 1.75, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true as const };
+    if (kind === "whatsapp") return <svg {...common}><path d="M20.4 11.9a8.4 8.4 0 01-12.5 7.4l-4.3 1.1 1.1-4.2a8.4 8.4 0 1115.7-4.3z"/><path d="M8.5 8.3c.5-.5 1-.4 1.2.1l.7 1.5c.1.3 0 .5-.5 1.1.6 1.1 1.4 1.9 2.7 2.5.5-.6.8-.9 1.1-.7l1.6.7c.4.2.3.8.1 1.2-.6 1-1.8 1.1-3.2.5-1.8-.8-3.1-2-4-3.6-.7-1.2-.7-2.4.3-3.3z"/></svg>;
     if (kind === "till") return <svg {...common}><path d="M3 9l1.5-5h15L21 9M3 9v11h18V9M3 9h18M9 20v-6h6v6"/></svg>;
     if (["chat", "whatsapp", "messenger", "instagram"].includes(kind)) return <svg {...common}><path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/></svg>;
     if (kind === "quoted") return <svg {...common}><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8l-5-5zM14 3v5h5M9 13h6M9 17h4"/></svg>;
     if (kind === "unknown") return <svg {...common}><circle cx="12" cy="12" r="9"/><path d="M9.8 9.5a2.3 2.3 0 114 1.6c-.9.8-1.8 1.2-1.8 2.4M12 17h.01"/></svg>;
     return <svg {...common}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg>;
 }
+
+const receiptCountryFlag = (code?: string | null) => code && /^[A-Z]{2}$/.test(code)
+    ? String.fromCodePoint(...Array.from(code, char => 127397 + char.charCodeAt(0)))
+    : null;
+const receiptServiceDate = new Intl.DateTimeFormat("en-KE", {
+    dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Nairobi",
+});
 
 const STATUS_FLOW: Record<string, { label: string; next: OrderStatus[]; color: string; description?: string }> = {
     // ── Status definitions ───────────────────────────────────────────────────
@@ -4194,9 +4202,8 @@ export default function OrderDetailPage() {
     const billingPhone = billing ? billing.customer_phone : order.customer_phone;
     const phoneCountryCode = workspace.data?.billing_phone_country;
     const countryCode = order.customer_country_code || phoneCountryCode;
-    const countryFlag = countryCode && /^[A-Z]{2}$/.test(countryCode)
-        ? String.fromCodePoint(...Array.from(countryCode, char => 127397 + char.charCodeAt(0)))
-        : null;
+    const countryFlag = receiptCountryFlag(countryCode);
+    const phoneFlag = receiptCountryFlag(phoneCountryCode);
     const countryName = countryFlag && countryCode
         ? new Intl.DisplayNames(["en-KE"], { type: "region" }).of(countryCode)
         : null;
@@ -4206,9 +4213,11 @@ export default function OrderDetailPage() {
         : order.payment_status === "pending" ? "Pending"
         : order.payment_status?.replace(/_/g, " ") || "Status unavailable";
     const servedBy = workspace.data?.last_served_by ?? order.cashier_name;
+    const servedAt = workspace.data?.last_served_at;
     const chatUrl   = neemaChatUrl(order.customer_phone, order.order_number);
     const chatLabel = chatChannelLabel(order.source_channel);
     const callsUrl  = neemaCallsUrl(order.customer_phone);
+    const isWhatsApp = chatLabel === "WhatsApp" || (!order.source_channel && String(order.order_type) === "whatsapp");
 
     const nextStatuses   = STATUS_FLOW[order.status]?.next ?? [];
     // Each action below also needs the permission its API route demands
@@ -4331,6 +4340,12 @@ export default function OrderDetailPage() {
     // This detail response does not contain the outlet channel needed to
     // classify legacy NULL-bucket orders safely. Do not guess their source.
     const sourceChannel = order.sales_bucket ? orderChannel(order) : { label: "Channel not specified", kind: "unknown" };
+    const purchaseSource = sourceChannel.kind === "web" || (!order.sales_bucket && order.order_type === "online" && !order.outlet_name)
+        ? "Online purchase"
+        : order.outlet_name ? `Purchase from ${order.outlet_name}`
+        : sourceChannel.kind === "till" ? "In-store purchase"
+        : sourceChannel.kind === "quoted" ? "Purchase from a quotation"
+        : null;
 
     return (
         <div className="receipt-redesign animate-fade-in max-w-[1600px] mx-auto pb-24 sm:pb-12 space-y-4">
@@ -4423,11 +4438,10 @@ export default function OrderDetailPage() {
                                     disabled={!allowed}
                                     aria-current={current ? "step" : undefined}
                                     title={allowed ? `Mark order as ${label}` : unavailableReason}
-                                    className="receipt-toolbar-tab receipt-toolbar-step"
+                                    className="receipt-toolbar-tab"
                                     data-tone={target}
                                 >
                                     {label}
-                                    {current && <span className="receipt-toolbar-current"><span aria-hidden="true">✓ </span>Current</span>}
                                 </button>
                             );
                         })}
@@ -4467,7 +4481,6 @@ export default function OrderDetailPage() {
                 </div>
 
                 <dl className="receipt-order-summary" aria-label="Order and payment summary">
-                    <div><dt>Order</dt><dd><button type="button" onClick={copyOrderNumber} className="font-mono hover:underline" title="Copy order number">{order.order_number}</button></dd></div>
                     <div><dt>Channel</dt><dd>{sourceChannel.label}</dd></div>
                     <div><dt>Payment</dt><dd>{order.payment_method && `${receiptPaymentMethod(order.payment_method).label} · `}{paymentSummary}</dd></div>
                     <div><dt>Status</dt><dd>{STATUS_FLOW[order.status]?.label ?? order.status}</dd></div>
@@ -4491,107 +4504,93 @@ export default function OrderDetailPage() {
                 )}
 
                 <section className="receipt-hero receipt-party-header" aria-label="Customer and staff">
-                            <div className="receipt-billing">
-                                <p className="receipt-brand">Bethany House</p>
-                                <p className="text-2xs font-bold text-surface-400 uppercase tracking-widest mb-2.5 flex items-center gap-1.5">
-                                    Bill To
-                                    {customerCaptured && workspace.data?.can_edit_billing && (
-                                        <button type="button" onClick={() => setShowBillingEdit(true)} className="text-2xs font-semibold normal-case tracking-normal text-brand-700 hover:underline">Edit</button>
+                    <div className="receipt-billing">
+                        <div className="receipt-bill-label">
+                            <p className="receipt-section-label">Bill to</p>
+                            {customerCaptured && workspace.data?.can_edit_billing && (
+                                <button type="button" onClick={() => setShowBillingEdit(true)} className="text-2xs font-semibold text-brand-700 hover:underline">Edit</button>
+                            )}
+                        </div>
+                        <div className="receipt-billing-person">
+                            <span className="receipt-contact-avatar" aria-hidden="true">
+                                <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M16 8a4 4 0 11-8 0 4 4 0 018 0zM4 21a8 8 0 1116 0" />
+                                </svg>
+                            </span>
+                            <div className="receipt-billing-details">
+                                <h1 className="receipt-customer-title">{billingName || "Walk-in customer"}</h1>
+                                <button type="button" className="receipt-billing-order" title="Copy order number" onClick={copyOrderNumber}>
+                                    {order.order_number}
+                                </button>
+                                {billingPhone && <div className="receipt-contact-line">
+                                    {isWhatsApp && chatUrl && <a href={chatUrl} target="_blank" rel="noopener noreferrer"
+                                        className="receipt-contact-whatsapp" aria-label="Open WhatsApp chat in Neema" title="Open WhatsApp chat in Neema">
+                                        <ReceiptChannelIcon kind="whatsapp" className="h-5 w-5" />
+                                    </a>}
+                                    {phoneFlag && <span aria-hidden="true">{phoneFlag}</span>}
+                                    <span className="receipt-contact-phone">{billingPhone}</span>
+                                </div>}
+                                {billingEmail && <p className="receipt-contact-email text-xs text-surface-600">{billingEmail}</p>}
+                                <div className="receipt-contact-actions">
+                                    {billingName && chatUrl && !(billingPhone && isWhatsApp) && (
+                                        <a href={chatUrl} target="_blank" rel="noopener noreferrer" className="receipt-contact-tab"
+                                            title={`Open this customer's ${chatLabel} conversation in Neema`}>
+                                            <ReceiptChannelIcon kind={isWhatsApp ? "whatsapp" : "chat"} />
+                                            {isWhatsApp ? "WhatsApp" : chatLabel}
+                                        </a>
                                     )}
-                                </p>
-                                {billingName ? (
-                                    <div className="flex items-start gap-3">
-                                        <div className="w-8 h-8 rounded-lg bg-surface-100 flex items-center justify-center shrink-0 text-surface-500 font-bold text-sm">
-                                            {billingName.charAt(0).toUpperCase()}
-                                        </div>
-                                        <div className="space-y-0.5">
-                                            <h1 className="receipt-customer-title">{billingName}</h1>
-                                            {billingEmail && <p className="text-xs text-surface-500">{billingEmail}</p>}
-                                            {(billingPhone || chatUrl) && (
-                                                <div className="flex items-center gap-2.5 pt-0.5 flex-wrap">
-                                                    {/* Contact links route INTO Neema Agent, where the history and
-                                                        the agent live — not the OS dialer or the staff member's own
-                                                        WhatsApp.
-
-                                                        BOTH the number and the chip open the customer's CHAT, keyed
-                                                        on the ORDER NUMBER. A Meta customer's thread is keyed by a
-                                                        page-scoped id and the phone on the order may key nothing:
-                                                        a real Messenger buyer had a Central African Republic phone
-                                                        and a 17-digit PSID thread, so a phone-keyed link could never
-                                                        reach her. The order number resolves every time. */}
-                                                    {billingPhone && <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-surface-800">
-                                                        {billingPhone}
-                                                    </span>}
-                                                    {chatUrl && (
-                                                        <a href={chatUrl} target="_blank" rel="noopener noreferrer"
-                                                            title={`Open this customer's ${chatLabel} chat in Neema Agent`}
-                                                            className="inline-flex items-center gap-1 text-xs font-medium text-success-600 hover:underline">
-                                                            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor"><path d="M17.6 6.3A7.9 7.9 0 0012 4a8 8 0 00-6.9 12l-1 3.6 3.7-1a8 8 0 003.2.7h.1a8 8 0 006.6-12.9zM12 18.5a6.6 6.6 0 01-3.4-.9l-.2-.1-2.2.6.6-2.1-.2-.3a6.6 6.6 0 1112.1-3.7 6.6 6.6 0 01-6.7 6.5zm3.6-4.9c-.2-.1-1.2-.6-1.3-.6-.2-.1-.3-.1-.4.1l-.6.7c-.1.1-.2.2-.4.1a5.4 5.4 0 01-2.7-2.3c-.2-.3.2-.3.5-1 0-.1 0-.2 0-.3l-.6-1.4c-.1-.3-.3-.3-.4-.3h-.4a.7.7 0 00-.5.2 2 2 0 00-.6 1.5c0 .9.6 1.7.7 1.8.1.2 1.3 2 3.1 2.8 1.2.5 1.6.5 2.2.4.4 0 1.2-.5 1.3-.9.2-.5.2-.9.1-.9 0-.1-.1-.1-.3-.2z"/></svg>
-                                                            {chatLabel}
-                                                        </a>
-                                                    )}
-                                                    {callsUrl && (
-                                                        <a href={callsUrl} target="_blank" rel="noopener noreferrer"
-                                                            title="Call history in Neema Agent"
-                                                            className="text-2xs text-surface-500 hover:underline">Calls</a>
-                                                    )}
-                                                </div>
-                                            )}
-                                            {/* customer_id, not user_id: user_id is a web login (no order in
-                                                production has one), so this link never appeared on the 632
-                                                orders linked to a customer — and /sales/customers/:id reads
-                                                customers.id. Reports build, 2026-10-01. */}
-                                            {order.customer_id && (
-                                                <button onClick={() => navigate(`/sales/customers/${order.customer_id}`)}
-                                                    className="text-2xs text-brand-500 hover:underline mt-1 block">View profile →</button>
-                                            )}
-                                        </div>
-                                    </div>
-                                ) : (
-                                    <div className="flex items-center gap-2">
-                                        <div className="w-8 h-8 rounded-lg bg-surface-100 flex items-center justify-center shrink-0">
-                                            <svg className="w-4 h-4 text-surface-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" /></svg>
-                                        </div>
-                                        <div className="space-y-1">
-                                            <p className="text-xs text-surface-400 italic">Walk-in / Guest</p>
-                                            {canAttachCustomer && (
-                                                <button onClick={() => setShowCustomerModal(true)}
-                                                    className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:underline">
-                                                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
-                                                    Add customer details
-                                                </button>
-                                            )}
-                                        </div>
-                                    </div>
-                                )}
-                                {order.outlet_name && <p className="receipt-billing-outlet"><ReceiptChannelIcon kind={sourceChannel.kind} />{order.outlet_name}</p>}
-                            <div className="receipt-hero-metadata flex flex-wrap items-center gap-2">
-                                {order.production_orders && order.production_orders.length > 0 && (
-                                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-full bg-accent-50 text-accent-700 border border-accent-200">
-                                        <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2V9M9 21H5a2 2 0 01-2-2V9m0 0h18"/></svg>
-                                        {order.production_orders.length} production order{order.production_orders.length !== 1 ? "s" : ""}
-                                    </span>
-                                )}
-                                {order.invoice_document && (
-                                    <button
-                                        type="button"
-                                        onClick={() => downloadPdf("orders", order.id, "invoice")}
-                                        disabled={pdfLoading}
-                                        className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200 hover:bg-brand-100 disabled:opacity-60"
-                                        title="Download the invoice PDF"
-                                    >
-                                        Invoice {order.invoice_document.number}
-                                    </button>
-                                )}
+                                    {order.customer_id && (
+                                        <button type="button" onClick={() => navigate(`/sales/customers/${order.customer_id}`)}
+                                            className="receipt-contact-tab">View profile <span aria-hidden="true">→</span></button>
+                                    )}
+                                    {callsUrl && (
+                                        <a href={callsUrl} target="_blank" rel="noopener noreferrer" className="receipt-contact-tab"
+                                            title="Open the customer’s calls in Neema">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} aria-hidden="true">
+                                                <path strokeLinecap="round" strokeLinejoin="round" d="M6.7 3.5h2l2 4.2-2.2 1.8a12.6 12.6 0 006 6l1.8-2.2 4.2 2v2A2.7 2.7 0 0117.7 20 16.4 16.4 0 014 6.3a2.7 2.7 0 012.7-2.8z" />
+                                            </svg>
+                                            Call
+                                        </a>
+                                    )}
+                                    {!billingName && canAttachCustomer && (
+                                        <button type="button" onClick={() => setShowCustomerModal(true)} className="receipt-contact-tab">Add customer details</button>
+                                    )}
+                                </div>
+                                {purchaseSource && <p className="receipt-billing-outlet"><ReceiptChannelIcon kind={sourceChannel.kind} />{purchaseSource}</p>}
                             </div>
-                            </div>
+                        </div>
+                        <div className="receipt-hero-metadata flex flex-wrap items-center gap-2">
+                            {order.production_orders && order.production_orders.length > 0 && (
+                                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-full bg-accent-50 text-accent-700 border border-accent-200">
+                                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2V9M9 21H5a2 2 0 01-2-2V9m0 0h18"/></svg>
+                                    {order.production_orders.length} production order{order.production_orders.length !== 1 ? "s" : ""}
+                                </span>
+                            )}
+                            {order.invoice_document && (
+                                <button
+                                    type="button"
+                                    onClick={() => downloadPdf("orders", order.id, "invoice")}
+                                    disabled={pdfLoading}
+                                    className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200 hover:bg-brand-100 disabled:opacity-60"
+                                    title="Download the invoice PDF"
+                                >
+                                    Invoice {order.invoice_document.number}
+                                </button>
+                            )}
+                        </div>
+                    </div>
                     <div className="receipt-service">
                         <p className="receipt-section-label">Last served by</p>
                         {servedBy ? <div className="receipt-service-identity">
                             <span aria-hidden="true"><OrderActorAvatar name={servedBy} profile={workspace.data?.last_served_actor} /></span>
                             <p>{servedBy}</p>
                         </div> : <p className="text-xs text-surface-500">No staff recorded</p>}
-                        <p className="mt-2 text-xs text-surface-500">Placed {new Date(order.created_at).toLocaleDateString("en-KE", { dateStyle: "medium" })}</p>
+                        {servedAt && <time className="receipt-service-date" dateTime={servedAt}>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} aria-hidden="true">
+                                <rect x="4" y="6" width="16" height="15" rx="2" /><path d="M4 10h16M8 3v5m8-5v5" />
+                            </svg>
+                            {receiptServiceDate.format(new Date(servedAt))}
+                        </time>}
                     </div>
                 </section>
 
