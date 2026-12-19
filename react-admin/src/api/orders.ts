@@ -116,6 +116,7 @@ export interface OrderStatusHistory {
     old_status: string;
     new_status: string;
     changed_by_name: string;
+    changed_by_avatar_url?: string | null;
     notes?: string | null;
     created_at: string;
 }
@@ -288,13 +289,22 @@ export interface OrderBilling {
     customer_phone: string | null;
 }
 
+export interface OrderActorProfile {
+    kind: "neema" | "person" | "system";
+    avatar_url: string | null;
+}
+
 export interface OrderWorkspace {
     billing: OrderBilling;
     billing_revision: number;
     billing_phone_country: string | null;
     can_edit_billing: boolean;
     last_served_by: string | null;
-    activity: Array<{ id: number; actor: string | null; summary: string; created_at: string }>;
+    last_served_actor?: OrderActorProfile;
+    activity: Array<{
+        id: number; actor: string | null; summary: string; created_at: string;
+        event?: string; actor_profile?: OrderActorProfile;
+    }>;
     purchases: {
         data: Array<{
             id: number; number: string; created_at: string; amount: number | string; currency: string; can_open: boolean;

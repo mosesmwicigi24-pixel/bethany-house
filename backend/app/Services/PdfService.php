@@ -812,24 +812,26 @@ HTML;
      * so it always reflects exactly what was issued at payment time. One payment,
      * and the invoice position right after it.
      */
-    public static function receipt(array $snap): string
+    public static function receipt(array $snap, bool $void = false): string
     {
         $currency = $snap['currency_code'] ?? 'KES';
         $cust     = $snap['customer'] ?? [];
         $pay      = $snap['payment'] ?? [];
         $balance  = (float) ($snap['balance_due'] ?? 0);
         $paidToDate = (float) ($snap['paid_to_date'] ?? 0);
+        $voidDate = $snap['void']['at'] ?? null;
 
         return self::receiptDocument([
             'number'      => $snap['receipt_number'] ?? '—',
             'revision'    => (int) ($snap['revision'] ?? 0),
-            'state'       => !empty($snap['fully_paid']) ? 'paid' : ($paidToDate > 0.005 ? 'partial' : 'unpaid'),
+            'state'       => $void ? 'void' : (!empty($snap['fully_paid']) ? 'paid' : ($paidToDate > 0.005 ? 'partial' : 'unpaid')),
             'currency'    => $currency,
             'facts'       => array_filter([
                 'Receipt date' => self::date($snap['issued_at'] ?? null),
                 'Payment date' => self::date($pay['paid_at'] ?? ($snap['issued_at'] ?? null)),
                 'Order no.'    => $snap['order_number'] ?? '—',
                 'Served by'    => $snap['served_by'] ?? null,
+                'Voided on'    => $void && $voidDate ? self::date($voidDate) : null,
             ]),
             'customer'    => trim(($cust['first_name'] ?? '') . ' ' . ($cust['last_name'] ?? '')) ?: 'Customer',
             'contacts'    => array_filter([$cust['email'] ?? '', $cust['phone'] ?? '']),
@@ -905,7 +907,6 @@ HTML;
             'facts'       => array_filter([
                 'Receipt date' => self::date(now()->toIso8601String()),
                 'Order date'   => self::date($order['created_at'] ?? null),
-                'Order no.'    => $order['order_number'] ?? '—',
                 'Location'     => $order['outlet_name'] ?? null,
                 'Served by'    => $order['cashier_name'] ?? null,
             ]),
@@ -953,6 +954,7 @@ HTML;
         $address  = $e(trim(($s['app_address'] ?? '') . (!empty($s['app_city']) ? ', ' . $s['app_city'] : ''), ', '));
         $email    = $e($s['app_email'] ?? '');
         $phone    = $e($s['app_phone'] ?? '');
+        $isVoid   = $r['state'] === 'void';
         $website  = '';
         if ($url = config('app.storefront_url')) {
             $website = $e(preg_replace('#^https?://(www\.)?#', '', rtrim((string) $url, '/')));
@@ -968,7 +970,12 @@ HTML;
         }
 
         // ── Status ────────────────────────────────────────────────────────
-        [$stateLabel, $stateFg, $stateBg] = match ($r['state']) {
+        [$stateLabel, $stateFg, $stateBg] = $orderStyle ? match ($r['state']) {
+            'paid'    => ['PAID', '#163619', '#cdef8d'],
+            'partial' => ['PARTIALLY PAID', '#643600', '#ffe3a1'],
+            default   => ['UNPAID', '#741f38', '#f7e0e6'],
+        } : match ($r['state']) {
+            'void'    => ['VOID', '#ffffff', '#74223a'],
             'paid'    => ['PAID', '#ffffff', '#1f7a4c'],
             'partial' => ['PARTIALLY PAID', '#ffffff', '#C08A2E'],
             default   => ['UNPAID', '#ffffff', '#b42318'],
@@ -1041,7 +1048,8 @@ HTML;
         if ($payRows === '') {
             $payRows = '<tr><td colspan="3" class="muted">No payment received yet.</td></tr>';
         }
-        $paymentsHtml = '<div class="section-title">Payments received</div>'
+        $paymentHeading = $isVoid ? 'Original payment record' : 'Payments received';
+        $paymentsHtml = '<div class="section-title">' . $paymentHeading . '</div>'
             . '<table class="pays"><thead><tr><th>Date</th><th>Method &amp; reference</th><th class="c-num">Amount</th></tr></thead>'
             . "<tbody>{$payRows}</tbody></table>";
 
@@ -1052,27 +1060,43 @@ HTML;
         $taxNote = '';
         if ($t !== null) {
             $sum .= $line('Subtotal', $m($t['subtotal']));
-            if ($t['discount'] > 0.005) $sum .= $line('Discount', '&minus; ' . $m($t['discount']));
+            if ($orderStyle || $t['discount'] > 0.005) {
+                $discount = $t['discount'] > 0.005 ? '&minus; ' . $m($t['discount']) : $m(0);
+                $sum .= $line($orderStyle ? 'Discount offered' : 'Discount', $discount);
+            }
             if ($t['tax'] > 0.005) {
                 if ($t['tax_inclusive']) {
-                    $taxNote = '<tr class="note"><td class="s-k" colspan="2">Prices include tax of ' . $m($t['tax']) . '</td></tr>';
+                    $taxNote = $orderStyle
+                        ? $line('Tax included', $m($t['tax']), 'tax-included')
+                        : '<tr class="note"><td class="s-k" colspan="2">Prices include tax of ' . $m($t['tax']) . '</td></tr>';
                 } else {
                     $sum .= $line('Tax', $m($t['tax']));
                 }
             }
             if ($t['shipping'] > 0.005) $sum .= $line('Shipping', $m($t['shipping']));
         }
-        $sum .= $line('Total', $m($r['order_total']), 'grand');
-        $sum .= $taxNote;
-        $sum .= $line($e($r['paid_label']), $m($r['paid']), 'gap');
+        $paidOrderStyle = $orderStyle && $r['balance'] < 0.01;
+        $sum .= $orderStyle ? $taxNote : '';
+        if (!$paidOrderStyle) {
+            $sum .= $line('Total', $m($r['order_total']), 'grand');
+        }
+        $sum .= $orderStyle ? '' : $taxNote;
+        if (!$paidOrderStyle || $r['paid'] - $r['order_total'] >= 0.01) {
+            $sum .= $line($e($r['paid_label']), $m($r['paid']), 'gap');
+        }
         if ($r['balance'] < 0.01) {
             $over = round($r['paid'] - $r['order_total'], 2);
             if ($over >= 0.01) {
                 $sum .= $line('Received above total', $m($over));
             }
-            $settle = '<table class="settle paid"><tr><td class="s-k">PAID IN FULL</td><td class="s-v">' . $m(0) . ' due</td></tr></table>';
+            $settlementAmount = $orderStyle ? $m($r['order_total']) : $m(0) . ' due';
+            $settle = '<table class="settle paid"><tr><td class="s-k">PAID IN FULL</td><td class="s-v">' . $settlementAmount . '</td></tr></table>';
         } else {
             $settle = '<table class="settle due"><tr><td class="s-k">Balance due</td><td class="s-v">' . $m($r['balance']) . '</td></tr></table>';
+        }
+        if ($isVoid) {
+            $sum = $line('Original order total', $m($r['order_total']));
+            $settle = '<table class="settle due"><tr><td class="s-k">VOID</td><td class="s-v">For reference only</td></tr></table>';
         }
 
         // ── Footer ────────────────────────────────────────────────────────
@@ -1167,47 +1191,113 @@ td,th{vertical-align:top}
 .foot .brand{color:#152441;font-weight:700}
 @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}';
 
-        // Keep the order receipt's presentation separate from the frozen,
-        // per-payment receipt. This is deliberately CSS only: the data,
-        // arithmetic, legal terms and page flow above are unchanged.
+        $headNumber = "<div class=\"no\">{$number}</div>";
+        $factsTable = $facts !== '' ? "<table class=\"facts\"><tr>{$facts}</tr></table>" : '';
+        $custName = $e($r['customer']);
+        $customer = <<<HTML
+<div class="cust">
+  <div class="k">Received from</div>
+  <div class="name">{$custName}</div>
+  {$contacts}
+</div>
+HTML;
+        $identity = $factsTable . $customer;
+        $signoff = <<<HTML
+<div class="thanks">
+  <div class="t">Thank you for choosing {$appName}.</div>
+  <div class="s">This receipt confirms the payments listed above. Please keep it for your records.</div>
+</div>
+<div class="terms">
+  <div class="h">Terms</div>
+  {$termsHtml}
+</div>
+<table class="sign"><tr>
+  <td><div class="line">Received by (name &amp; signature)</div></td>
+  <td><div class="line">Date</div></td>
+</tr></table>
+HTML;
+        $plainNo = $e($r['number']);
+        $footLeft = "<span class=\"brand\">{$appName}</span>&nbsp;&nbsp;·&nbsp;&nbsp;Receipt {$plainNo}&nbsp;&nbsp;·&nbsp;&nbsp;Generated {$generated}";
+        if ($isVoid) {
+            $signoff = '<div class="thanks"><div class="t">This receipt was voided.</div>'
+                . '<div class="s">This copy is retained for reference.</div></div>';
+        }
+
+        // Present the whole-order receipt separately from the frozen per-payment receipt.
         if ($orderStyle) {
+            $headNumber = '';
+            $identity = <<<HTML
+<table class="identity"><tr>
+  <td class="identity-customer">{$customer}</td>
+  <td class="identity-receipt">
+    <div class="k">Receipt number</div>
+    <div class="no">{$number}</div>
+  </td>
+</tr></table>
+{$factsTable}
+HTML;
+            $signoff = <<<HTML
+<table class="thanks"><tr>
+  <td class="thanks-message">
+    <div class="t">Thank you for choosing {$appName}.</div>
+    <div class="s">Please keep this receipt for your records.</div>
+  </td>
+  <td class="issuer">
+    <div class="issuer-name">{$appName}</div>
+    <div class="issuer-caption">Electronically issued</div>
+  </td>
+</tr></table>
+HTML;
+            $footLeft = 'Generated ' . $generated;
             $css .= '
-body{color:#263a35}
-.topband{height:3px;background:#dca05b}
-.topgold{display:none}
-.brand-name{color:#172a3e}
-.org .name,.doc .no,.cust .name{color:#172a3e}
-.doc .title{color:#af6545;letter-spacing:2px}
-.doc .no{font-family:"DejaVu Serif",serif;font-size:15px}
-.state{letter-spacing:.8px}
-.facts{background:#f4f6f3}
-.facts td{border-color:#e5eae4}
-.k{color:#7a8980}
-.v{color:#193047}
-.cust{border-left-color:#e1a85f}
-.cust .k,.section-title{color:#aa6846}
-.cust .name{font-family:"DejaVu Serif",serif}
-.items thead th{background:#f4f6f3;color:#65776d;border-bottom:1px solid #dde5dd}
-.items tbody tr.alt td{background:#fafbf9}
-.items tbody td{border-bottom-color:#e8ede8}
-.items td.c-no{color:#aa6846}
-.pays thead th{color:#65776d;border-bottom:1px solid #dde5dd}
-.pays tbody td{border-bottom-color:#e8ede8}
-.sumbox{background:#f8faf7}
-.sum .s-k{color:#667b6d}
-.sum tr.grand td{border-top:1px solid #d8e1d8;color:#193047}
-.sum tr.grand .s-k{color:#193047}
-.settle.paid{background:#168050}
-.settle.due{background:#193047}
-.thanks{background:#faf7f0}
-.thanks .t{font-family:"DejaVu Serif",serif;color:#193047}
-.foot{border-top-color:#e1a85f}
+body{color:#252a31}
+.topband{top:-34px;height:5px;background:#092e4e}
+.topgold{top:-29px;height:2px;background:#f1b340}
+.head td{vertical-align:middle}
+.brand-name,.org .name{color:#092e4e}
+.doc .title{font-family:"DejaVu Serif",serif;font-size:24px;color:#092e4e;letter-spacing:1.25px}
+.state{margin-top:4px;letter-spacing:1px}
+.identity{margin-top:19px;background:#fff8ed;border:1px solid #ecd8bf;table-layout:fixed}
+.identity td{padding:11px 14px;vertical-align:middle}
+.identity-customer{width:52%;border-left:3px solid #d65b28}
+.identity-receipt{width:48%;text-align:right}
+.identity .no{font-size:12px;font-weight:700;letter-spacing:.25px;color:#092e4e;margin-top:3px;word-wrap:break-word}
+.cust{margin:0;padding:0;border:0}
+.cust .name{font-family:"DejaVu Serif",serif;font-size:13px;color:#242026}
+.cust-lines{color:#5d5356;word-wrap:break-word}
+.facts{margin-top:8px;background:#fff;border-bottom:1px solid #e9e1dc;table-layout:fixed}
+.facts td{padding:7px 9px;border-color:#eee5de}
+.k{color:#685a60}
+.identity .k,.section-title{color:#8d3c1d}
+.v{color:#292528}
+.items thead th{background:#edf3f8;color:#092e4e;border-bottom:1px solid #d8e4ee}
+.items tbody tr.alt td{background:#fdfaf7}
+.items tbody td,.pays tbody td{border-bottom-color:#eee5df}
+.items td.c-no{color:#8d3c1d}
+.pays thead th{color:#685a60;border-bottom:1px solid #e9ded8}
+.sumbox{background:#faf7f3}
+.sum .s-k{color:#5d5154}
+.sum .s-v,.sum tr.grand td,.sum tr.grand .s-k{color:#201d20}
+.sum tr.grand td{border-top:1px solid #e0d6ce}
+.sum tr.tax-included td{font-size:8px;color:#695b5e}
+.settle.paid{background:#def3ab}
+.settle.paid td{color:#1c2118;vertical-align:middle}
+.settle.paid .s-k{font-size:8.3px}
+.settle.paid .s-v{font-size:15px}
+.settle.due{background:#74223a}
+.settle.due .s-v{color:#ffebbb}
+.thanks{margin-top:20px;padding:0;background:#fff8e9;border-top:1px solid #eed8ac;page-break-inside:avoid}
+.thanks td{padding:10px 13px;vertical-align:middle}
+.thanks .t{font-family:"DejaVu Serif",serif;color:#092e4e}
+.thanks .s{color:#5d5154}
+.thanks .issuer{width:34%;text-align:right}
+.issuer-name{font-family:"DejaVu Serif",serif;font-size:11px;font-weight:700;color:#092e4e}
+.issuer-caption{font-size:6.7px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;color:#685a60}
+.foot{margin-top:10px;border-top:0;color:#685a60}
 ';
         }
 
         $items    = $itemsHtml;
-        $custName = $e($r['customer']);
-        $plainNo  = $e($r['number']);
 
         return <<<HTML
 <!DOCTYPE html>
@@ -1227,18 +1317,12 @@ body{color:#263a35}
     </td>
     <td class="doc" style="width:40%">
       <div class="title">RECEIPT</div>
-      <div class="no">{$number}</div>
+      {$headNumber}
       <div class="state" style="color:{$stateFg};background:{$stateBg}">{$stateLabel}</div>
     </td>
   </tr></table>
 
-  <table class="facts"><tr>{$facts}</tr></table>
-
-  <div class="cust">
-    <div class="k">Received from</div>
-    <div class="name">{$custName}</div>
-    {$contacts}
-  </div>
+  {$identity}
 
   {$items}
 
@@ -1247,21 +1331,10 @@ body{color:#263a35}
     <td class="r"><div class="section-title">Summary</div><div class="sumbox"><table class="sum">{$sum}</table>{$settle}</div></td>
   </tr></table>
 
-  <div class="thanks">
-    <div class="t">Thank you for choosing {$appName}.</div>
-    <div class="s">This receipt confirms the payments listed above. Please keep it for your records.</div>
-  </div>
-  <div class="terms">
-    <div class="h">Terms</div>
-    {$termsHtml}
-  </div>
-  <table class="sign"><tr>
-    <td><div class="line">Received by (name &amp; signature)</div></td>
-    <td><div class="line">Date</div></td>
-  </tr></table>
+  {$signoff}
 
   <table class="foot"><tr>
-    <td><span class="brand">{$appName}</span>&nbsp;&nbsp;·&nbsp;&nbsp;Receipt {$plainNo}&nbsp;&nbsp;·&nbsp;&nbsp;Generated {$generated}</td>
+    <td>{$footLeft}</td>
     <td class="r">{$footRight}</td>
   </tr></table>
 </div>

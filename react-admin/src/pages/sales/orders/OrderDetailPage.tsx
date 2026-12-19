@@ -14,7 +14,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Modal } from "@/components/ui/Modal";
 import type { ApiError } from "@/types";
 import { ShipmentSection } from "@/components/orders/ShipmentSection";
-import { CorrectBillingModal, CustomerPurchases, OrderTimeline } from "./OrderWorkspacePanels";
+import { CorrectBillingModal, CustomerPurchases, OrderActorAvatar, OrderTimeline } from "./OrderWorkspacePanels";
 import { usePdfDownload, saveFile } from "@/hooks/usePdfDownload";
 import { useCustomerSearchTerm } from "@/hooks/useCustomerSearchTerm";
 import { channelApi, type Channel, type ChannelMessage, type LinkedEntity, type EntitySearchResult } from "@/api/channels";
@@ -3959,7 +3959,8 @@ export default function OrderDetailPage() {
     const [viewingPaymentId, setViewingPaymentId] = useState<string | number | null>(null);
     const [reversingPayment,  setReversingPayment]  = useState<OrderPayment | null>(null);
     const [deletingPayment,   setDeletingPayment]   = useState<OrderPayment | null>(null);
-    const [showDeleted,       setShowDeleted]       = useState(false);
+    const [paymentHistoryOrderId, setPaymentHistoryOrderId] = useState<string>();
+    const showDeleted = !!id && paymentHistoryOrderId === id;
     // Currencies a payment may be corrected to: the order's, USD, the customer's own.
     const { data: countriesForPay } = useQuery({
         queryKey: ["countries-all"],
@@ -4245,6 +4246,9 @@ export default function OrderDetailPage() {
         .reduce((s: number, p: any) => s + countedNet(p), 0) ?? 0;
     const outstanding = Math.max(0, order.total_amount - totalPaid);
     const canAddPayment = outstanding > 0 && !["cancelled", "voided", "refunded"].includes(order.status) && canDo("payments.record");
+    const paymentRows = (order.payments ?? []) as ReceiptOrderPayment[];
+    const deletedPaymentCount = paymentRows.filter(payment => payment.removed_at).length;
+    const visiblePayments = showDeleted ? paymentRows : paymentRows.filter(payment => !payment.removed_at);
 
     // Owner, 2026-10-26: a dead order takes no payment — no link, nothing
     // recorded. The API refuses as well (Order::isPayable); this says why
@@ -4449,7 +4453,7 @@ export default function OrderDetailPage() {
                                 onClick: () => handleGetPaymentLink(), disabled: paymentLinkLoading },
                             workspace.data?.can_edit_billing && customerCaptured && { id: "edit-billing", label: "Edit customer details", group: "Order management", onClick: () => setShowBillingEdit(true) },
                             canAttachCustomer && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z"/></svg>, id: "customer", label: "Add Customer Details", group: "Order management", onClick: () => setShowCustomerModal(true) },
-                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0110.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0l.229 2.523a1.125 1.125 0 01-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0021 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 00-1.913-.247M6.34 18H5.25A2.25 2.25 0 013 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.056 48.056 0 011.913-.247m10.5 0a48.536 48.536 0 00-10.5 0" /></svg>, id: "receipt", label: "View Receipt", group: "Documents", onClick: () => setShowReceiptModal(true) },
+                            hasPayment && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0110.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0l.229 2.523a1.125 1.125 0 01-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0021 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 00-1.913-.247M6.34 18H5.25A2.25 2.25 0 013 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.056 48.056 0 011.913-.247m10.5 0a48.536 48.536 0 00-10.5 0" /></svg>, id: "receipt", label: "View Receipt", group: "Documents", onClick: () => setShowReceiptModal(true) },
                             { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>, id: "order-pdf", label: pdfLoading ? "Generating…" : "Download Order PDF", group: "Documents", onClick: () => downloadPdf("orders", order.id), disabled: pdfLoading },
                             { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" /></svg>, id: "invoice-pdf", label: pdfLoading ? "Generating…" : "Download Invoice PDF", group: "Documents", onClick: () => downloadPdf("orders", order.id, "invoice"), disabled: pdfLoading },
                             { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25zM6.75 12h.008v.008H6.75V12zm0 3h.008v.008H6.75V15zm0 3h.008v.008H6.75V18z"/></svg>, id: "audit", label: showAuditLog ? "Hide Audit Log" : "Audit Log", group: "Order activity", onClick: () => setShowAuditLog(v => !v) },
@@ -4584,7 +4588,7 @@ export default function OrderDetailPage() {
                     <div className="receipt-service">
                         <p className="receipt-section-label">Last served by</p>
                         {servedBy ? <div className="receipt-service-identity">
-                            <span aria-hidden="true">{servedBy.charAt(0).toUpperCase()}</span>
+                            <span aria-hidden="true"><OrderActorAvatar name={servedBy} profile={workspace.data?.last_served_actor} /></span>
                             <p>{servedBy}</p>
                         </div> : <p className="text-xs text-surface-500">No staff recorded</p>}
                         <p className="mt-2 text-xs text-surface-500">Placed {new Date(order.created_at).toLocaleDateString("en-KE", { dateStyle: "medium" })}</p>
@@ -5062,7 +5066,22 @@ export default function OrderDetailPage() {
 
                         {Boolean(order.payments?.length) && (
                         <section className="receipt-card receipt-payments" aria-label="Payments">
-                            <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-surface-800">Payments</h2>
+                            <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                                <h2 className="text-xs font-bold uppercase tracking-wider text-surface-800">Payments</h2>
+                                {deletedPaymentCount > 0 && (
+                                    <button type="button" aria-expanded={showDeleted}
+                                        onClick={() => setPaymentHistoryOrderId(showDeleted ? undefined : id)}
+                                        className="text-2xs font-semibold text-surface-600 hover:underline">
+                                        {showDeleted ? "Hide deleted payment history" : `Deleted payment history (${deletedPaymentCount})`}
+                                    </button>
+                                )}
+                            </div>
+                            {paymentRows.length === deletedPaymentCount && (
+                                <p className="mb-2 text-xs text-surface-500">No active payment entries.</p>
+                            )}
+                            {showDeleted && deletedPaymentCount > 0 && (
+                                <p className="mb-2 text-xs text-surface-600">Deleted entries are kept for audit and excluded from the balance.</p>
+                            )}
                             {lateUnrefunded.length > 0 && (
                                 <div className="mb-4 rounded-xl border border-danger/30 bg-danger-light px-4 py-3 text-xs text-danger">
                                     <p className="font-semibold">Paid after cancel — refund needed</p>
@@ -5072,8 +5091,8 @@ export default function OrderDetailPage() {
                                     </p>
                                 </div>
                             )}
-                                <div className="receipt-payment-list rounded-xl border border-line overflow-visible">
-                                    {(order.payments as ReceiptOrderPayment[]).filter(p => showDeleted || !p.removed_at).map(p => (
+                                {visiblePayments.length > 0 && <div className="receipt-payment-list rounded-xl border border-line overflow-visible">
+                                    {visiblePayments.map(p => (
                                         <div key={p.id} className={clsx("receipt-payment-row", p.removed_at && "receipt-payment-row--deleted")}>
                                             <button type="button" className="receipt-payment-detail" onClick={() => setViewingPaymentId(p.id)} aria-label={`View payment details: ${receiptPaymentMethod(p.payment_method).label}, ${p.payment_number ?? p.id}, ${paymentRowAccessibleStatus(p)}, ${(p.refund_amount ?? 0) > 0 || p.status === "refunded" ? "original payment " : ""}${fmt(p.amount, p.currency_code ?? cc)}${(p.refund_amount ?? 0) > 0 ? `, refund recorded ${fmt(p.refund_amount, p.currency_code ?? cc)}` : ""}`}>
                                                 <PaymentMethodIcon method={p.payment_method} className="w-4 h-4 text-success shrink-0" />
@@ -5101,7 +5120,7 @@ export default function OrderDetailPage() {
                                             )}
                                         </div>
                                     ))}
-                                </div>
+                                </div>}
                             {viewingPaymentId !== null && order.payments && (
                                 <Modal open title="Payment details" onClose={() => setViewingPaymentId(null)}>
                                     <div className="p-4">
@@ -5215,11 +5234,6 @@ export default function OrderDetailPage() {
                                     onDone={() => { setReversingPayment(null); refresh(); }}
                                 />
                             )}
-                            {(order.payments ?? []).some((p: any) => p.removed_at) && (
-                                <button type="button" onClick={() => setShowDeleted((v) => !v)} className="mt-2 text-2xs font-medium text-surface-500 hover:text-surface-800 hover:underline">
-                                    {showDeleted ? "Hide deleted payments" : `Show deleted (${(order.payments ?? []).filter((p: any) => p.removed_at).length})`}
-                                </button>
-                            )}
                             {deletingPayment && (
                                 <DeletePaymentModal order={order} payment={deletingPayment}
                                     onClose={() => setDeletingPayment(null)}
@@ -5273,11 +5287,15 @@ export default function OrderDetailPage() {
                         <OrderTimeline key={order.id} isLoading={workspace.isLoading} onAudit={() => setShowAuditLog(true)}
                             entries={[
                                 ...(workspace.data?.activity ?? []).filter(entry => !order.status_history?.length || entry.summary !== "Updated order status")
-                                    .map(entry => ({ key: `activity-${entry.id}`, actor: entry.actor ?? "System", action: entry.summary, date: entry.created_at })),
+                                    .map(entry => ({
+                                        key: `activity-${entry.id}`, actor: entry.actor ?? (entry.actor_profile?.kind === "neema" ? "Neema" : "System"),
+                                        action: entry.summary, date: entry.created_at, profile: entry.actor_profile,
+                                    })),
                                 ...(order.status_history ?? []).map((entry: OrderStatusHistory & { status?: string; created_by?: string }) => ({
                                     key: `status-${entry.id}`, actor: entry.changed_by_name ?? entry.created_by ?? "System",
                                     action: STATUS_FLOW[entry.new_status ?? entry.status]?.label ?? entry.new_status ?? entry.status,
                                     date: entry.created_at, details: entry.notes,
+                                    profile: { kind: "person" as const, avatar_url: entry.changed_by_avatar_url ?? null },
                                 })),
                             ]} />
                         <CustomerPurchases purchases={canDo("customers.insights") ? workspace.data?.purchases : null}

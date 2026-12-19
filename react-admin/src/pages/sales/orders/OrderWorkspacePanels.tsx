@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { ordersApi, type OrderWorkspace } from "@/api/orders";
+import { ordersApi, type OrderActorProfile, type OrderWorkspace } from "@/api/orders";
+import { AvatarImage } from "@/components/ui/AvatarImage";
 import { Modal } from "@/components/ui/Modal";
 import { formatMoney } from "@/lib/customerMoney";
 import type { ApiError } from "@/types";
@@ -49,7 +50,21 @@ export function CorrectBillingModal({ orderId, workspace, onClose, onSaved }: {
     );
 }
 
-type TimelineEntry = { key: string; actor: string; action: string; date: string; details?: string | null };
+type TimelineEntry = {
+    key: string;
+    actor: string;
+    action: string;
+    date: string;
+    details?: string | null;
+    profile?: OrderActorProfile;
+};
+
+export function OrderActorAvatar({ name, profile }: { name: string; profile?: OrderActorProfile }) {
+    const src = profile?.kind === "neema"
+        ? import.meta.env.BASE_URL + "images/neema-favicon.png"
+        : profile?.avatar_url;
+    return <AvatarImage src={src} fallback={name.charAt(0).toUpperCase()} />;
+}
 
 const timelineDay = new Intl.DateTimeFormat("en-KE", { dateStyle: "medium", timeZone: "Africa/Nairobi" });
 const timelineTime = new Intl.DateTimeFormat("en-KE", { hour: "numeric", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone: "Africa/Nairobi" });
@@ -72,7 +87,7 @@ export function OrderTimeline({ entries, isLoading, onAudit }: {
     return (
         <section aria-label="Order history">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="text-xs font-bold uppercase tracking-wider text-surface-800">Order history</h2>
+                <h2 className="text-xs font-extrabold uppercase tracking-wider text-surface-900">Order history</h2>
                 <button type="button" onClick={onAudit} className="text-xs font-semibold text-brand-700 hover:underline">Audit log</button>
             </div>
             {!groups.size && <p className="mt-3 text-xs text-surface-500">{isLoading ? "Loading order history…" : "No activity recorded."}</p>}
@@ -87,11 +102,14 @@ export function OrderTimeline({ entries, isLoading, onAudit }: {
                                     : /customer|billing/i.test(entry.action) ? "customer"
                                     : entry.actor === "System" ? "system" : "note"
                             }>
-                                <time dateTime={entry.date} title={day} className="receipt-timeline-time">{timelineTime.format(new Date(entry.date))}</time>
-                                <span className="receipt-timeline-node" aria-hidden="true">{entry.actor.charAt(0).toUpperCase()}</span>
-                                <div className="min-w-0">
-                                    <p className="receipt-timeline-description" title={entry.action}>{entry.action}</p>
-                                    <p className="receipt-timeline-actor" title={[entry.actor, entry.details].filter(Boolean).join(" · ")}>{entry.actor}{entry.details && ` · ${entry.details}`}</p>
+                                <span className="receipt-timeline-node" aria-hidden="true">
+                                    <OrderActorAvatar name={entry.actor} profile={entry.profile} />
+                                </span>
+                                <div className="receipt-timeline-content">
+                                    <p className="receipt-timeline-description">{entry.action}</p>
+                                    <p className="receipt-timeline-actor">{entry.actor}</p>
+                                    <time dateTime={entry.date} title={day} className="receipt-timeline-time">{timelineTime.format(new Date(entry.date))}</time>
+                                    {entry.details && <p className="receipt-timeline-details text-2xs text-surface-600">{entry.details}</p>}
                                 </div>
                             </li>
                         ))}
@@ -101,7 +119,7 @@ export function OrderTimeline({ entries, isLoading, onAudit }: {
             {sorted.length > 5 && (
                 <button type="button" className="mt-2 text-xs font-semibold text-brand-700 hover:underline"
                     aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
-                    {expanded ? "Show recent activity" : `View all activity (${sorted.length})`}
+                    {expanded ? "Show recent events" : `Show earlier events (${sorted.length})`}
                 </button>
             )}
         </section>
@@ -114,11 +132,11 @@ export function CustomerPurchases({ purchases, page, onPage, isLoading, isError 
     if (purchases === null) return null;
     return (
         <section className="receipt-purchases" aria-label="Customer purchases">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-surface-800">Customer purchases</h2>
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-surface-900">Customer purchases</h2>
             {isLoading && <p className="mt-3 text-xs text-surface-500">Loading purchases…</p>}
             {isError && <p className="mt-3 text-xs text-danger">Purchase history is temporarily unavailable.</p>}
             {purchases && (purchases.total ? <>
-                <p className="mt-1 text-xs text-surface-500">{purchases.total} earlier {purchases.total === 1 ? "purchase" : "purchases"}</p>
+                <p className="mt-1 text-2xs text-surface-500">{purchases.total} earlier {purchases.total === 1 ? "purchase" : "purchases"}</p>
                 <ul className="mt-2 divide-y divide-line">
                     {purchases.data.map(purchase => (
                         <li key={purchase.id} className="py-3 space-y-1">
@@ -128,9 +146,14 @@ export function CustomerPurchases({ purchases, page, onPage, isLoading, isError 
                                     : <span className="text-xs font-semibold text-surface-700 break-all">{purchase.number}</span>}
                                 <time className="text-2xs text-surface-500" dateTime={purchase.created_at}>{new Date(purchase.created_at).toLocaleDateString("en-KE", { dateStyle: "medium" })}</time>
                             </div>
-                            {purchase.items.map((item, index) => <p key={index} className="text-xs text-surface-700">{item.quantity} × {item.name}</p>)}
-                            {purchase.more_items > 0 && <p className="text-2xs text-surface-500">+{purchase.more_items} more items</p>}
-                            <p className="text-xs font-semibold tabular-nums text-surface-900">{formatMoney(Number(purchase.amount), purchase.currency)}</p>
+                            <div className="receipt-purchase-summary">
+                                <div className="min-w-0 text-2xs text-surface-700">
+                                    {purchase.items.map((item, index) => <p key={index}>{item.quantity} × {item.name}</p>)}
+                                    {purchase.more_items > 0 && <p className="text-surface-500">+{purchase.more_items} more items</p>}
+                                    {!purchase.items.length && <p>Item details unavailable</p>}
+                                </div>
+                                <p className="whitespace-nowrap text-xs font-bold tabular-nums text-surface-900">{formatMoney(Number(purchase.amount), purchase.currency)}</p>
+                            </div>
                         </li>
                     ))}
                 </ul>

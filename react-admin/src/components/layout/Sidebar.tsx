@@ -7,6 +7,7 @@ import { useAuthStore } from "@/store/auth.store";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { NavGroup } from "@/types";
 import { gateAllows } from "@/lib/navGate";
+import { AvatarImage } from "@/components/ui/AvatarImage";
 
 // ─── Role name formatter ───────────────────────────────────────────────────────
 function formatRoleName(raw: string): string {
@@ -1116,7 +1117,7 @@ function UserFooter({ collapsed }: { collapsed: boolean }) {
                     title={fullName}
                     className="w-8 h-8 rounded-full bg-brand-500/20 flex items-center justify-center hover:bg-brand-500/30 transition-colors"
                 >
-                    <span className="text-brand-300 text-xs font-semibold">{initials}</span>
+                    <AvatarImage src={user.avatar_url} fallback={<span className="text-brand-300 text-xs font-semibold">{initials}</span>} />
                 </button>
             </div>
         );
@@ -1177,7 +1178,7 @@ function UserFooter({ collapsed }: { collapsed: boolean }) {
                 )}
             >
                 <div className="w-8 h-8 rounded-full bg-brand-500/20 flex items-center justify-center shrink-0 group-hover:bg-brand-500/30 transition-colors">
-                    <span className="text-brand-300 text-xs font-semibold">{initials}</span>
+                    <AvatarImage src={user.avatar_url} fallback={<span className="text-brand-300 text-xs font-semibold">{initials}</span>} />
                 </div>
                 <div className="flex-1 min-w-0 text-left">
                     <p className="text-xs font-medium text-white truncate">{fullName}</p>

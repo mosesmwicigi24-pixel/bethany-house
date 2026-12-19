@@ -161,7 +161,7 @@ export default function ProfilePage() {
         preferred_language: profile.preferred_language ?? 'en',
         preferred_currency: profile.preferred_currency ?? 'KES',
       })
-      if ((profile as any).avatar_url) setAvatarPreview((profile as any).avatar_url)
+      setAvatarPreview(profile.avatar_url ?? null)
     }
   }, [profile])
 
@@ -193,7 +193,12 @@ export default function ProfilePage() {
     mutationFn: (file: File) => profileApi.uploadAvatar(file),
     onSuccess: (res) => {
       setAvatarPreview(res.url)
+      const session = useAuthStore.getState()
+      if (session.user?.id === authUser?.id && session.user) {
+        session.setUser({ ...session.user, avatar_url: res.url })
+      }
       qc.invalidateQueries({ queryKey: ['profile'] })
+      qc.invalidateQueries({ queryKey: ['order-workspace'] })
       toast.success('Avatar updated.')
     },
     onError: (err: ApiError) => toast.error(err.message),

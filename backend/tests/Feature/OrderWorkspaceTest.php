@@ -9,6 +9,7 @@ use App\Models\Outlet;
 use App\Models\Payment;
 use App\Models\SalesDocument;
 use App\Models\User;
+use App\Services\ActivityLogService;
 use App\Services\Auth\StepUp;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
@@ -21,6 +22,44 @@ use Tests\TestCase;
 final class OrderWorkspaceTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_key_events_show_receipt_changes_and_actor_profiles(): void
+    {
+        Artisan::call('permission:sync');
+        $owner = User::factory()->create([
+            'status' => 'active', 'user_type' => 'staff',
+            'avatar_url' => 'https://example.test/storage/avatars/staff.png',
+        ]);
+        $owner->assignRole(Role::findOrCreate('super_admin', 'sanctum'));
+        Sanctum::actingAs($owner);
+        $neema = User::factory()->create(['email' => config('pos.agent_user_email')]);
+        $order = Order::factory()->create(['created_by' => $owner->id]);
+        ActivityLogService::log('payment_recorded', $order, [], null, $owner, required: true);
+        ActivityLogService::log('order_items_edited', $order, [
+            'added' => [['product_name' => 'New item']],
+            'removed' => [['product_name' => 'Old item']],
+            'updated' => [['from' => ['unit_price' => 500], 'to' => ['unit_price' => 600]]],
+            'old_discount_amount' => 0, 'new_discount_amount' => 10,
+        ], null, $neema, required: true);
+        ActivityLogService::log('refunded', $order, [], null, $owner, required: true);
+        ActivityLogService::log('updated', $order, [], null, $owner, required: true);
+        $payment = Payment::factory()->create(['order_id' => $order->id]);
+        ActivityLogService::log('payment_removed', $payment, [], null, $owner, required: true);
+        $otherPayment = Payment::factory()->create(['order_id' => Order::factory()->create()->id]);
+        ActivityLogService::log('payment_reversed', $otherPayment, [], null, $owner, required: true);
+
+        $activity = collect($this->getJson("/api/v1/admin/orders/{$order->id}/workspace")
+            ->assertOk()->json('activity'))->keyBy('event');
+        $this->assertFalse($activity->has('updated'));
+        $this->assertFalse($activity->has('payment_reversed'));
+        $this->assertSame('Removed an incorrect payment', $activity['payment_removed']['summary']);
+        $this->assertSame('Recorded a payment', $activity['payment_recorded']['summary']);
+        $this->assertSame($owner->avatar_url, $activity['payment_recorded']['actor_profile']['avatar_url']);
+        $this->assertSame('Recorded a refund', $activity['refunded']['summary']);
+        $this->assertSame('neema', $activity['order_items_edited']['actor_profile']['kind']);
+        $this->assertSame('Added 1 item · Removed 1 item · Changed item prices · Changed the discount',
+            $activity['order_items_edited']['summary']);
+    }
 
     public function test_order_contact_and_notes_are_audited_without_rewriting_the_receipt(): void
     {
