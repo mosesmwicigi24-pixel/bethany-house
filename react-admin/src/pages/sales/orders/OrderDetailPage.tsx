@@ -4505,12 +4505,7 @@ export default function OrderDetailPage() {
 
                 <section className="receipt-hero receipt-party-header" aria-label="Customer and staff">
                     <div className="receipt-billing">
-                        <div className="receipt-bill-label">
-                            <p className="receipt-section-label">Bill to</p>
-                            {customerCaptured && workspace.data?.can_edit_billing && (
-                                <button type="button" onClick={() => setShowBillingEdit(true)} className="text-2xs font-semibold text-brand-700 hover:underline">Edit</button>
-                            )}
-                        </div>
+                        <p className="receipt-party-label">Bill to:</p>
                         <div className="receipt-billing-person">
                             <span className="receipt-contact-avatar" aria-hidden="true">
                                 <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.6}>
@@ -4530,26 +4525,29 @@ export default function OrderDetailPage() {
                                     {phoneFlag && <span aria-hidden="true">{phoneFlag}</span>}
                                     <span className="receipt-contact-phone">{billingPhone}</span>
                                 </div>}
-                                {billingEmail && <p className="receipt-contact-email text-xs text-surface-600">{billingEmail}</p>}
+                                {billingEmail && <p className="receipt-contact-email text-surface-600">{billingEmail}</p>}
                                 <div className="receipt-contact-actions">
-                                    {billingName && chatUrl && !(billingPhone && isWhatsApp) && (
-                                        <a href={chatUrl} target="_blank" rel="noopener noreferrer" className="receipt-contact-tab"
-                                            title={`Open this customer's ${chatLabel} conversation in Neema`}>
-                                            <ReceiptChannelIcon kind={isWhatsApp ? "whatsapp" : "chat"} />
-                                            {isWhatsApp ? "WhatsApp" : chatLabel}
-                                        </a>
-                                    )}
                                     {order.customer_id && (
                                         <button type="button" onClick={() => navigate(`/sales/customers/${order.customer_id}`)}
-                                            className="receipt-contact-tab">View profile <span aria-hidden="true">→</span></button>
+                                            className="receipt-contact-tab receipt-contact-tab-profile">View profile <span aria-hidden="true">→</span></button>
+                                    )}
+                                    {customerCaptured && workspace.data?.can_edit_billing && (
+                                        <button type="button" onClick={() => setShowBillingEdit(true)} className="receipt-contact-tab">Edit profile</button>
                                     )}
                                     {callsUrl && (
-                                        <a href={callsUrl} target="_blank" rel="noopener noreferrer" className="receipt-contact-tab"
+                                        <a href={callsUrl} target="_blank" rel="noopener noreferrer" className="receipt-contact-tab receipt-contact-tab-call"
                                             title="Open the customer’s calls in Neema">
                                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} aria-hidden="true">
                                                 <path strokeLinecap="round" strokeLinejoin="round" d="M6.7 3.5h2l2 4.2-2.2 1.8a12.6 12.6 0 006 6l1.8-2.2 4.2 2v2A2.7 2.7 0 0117.7 20 16.4 16.4 0 014 6.3a2.7 2.7 0 012.7-2.8z" />
                                             </svg>
                                             Call
+                                        </a>
+                                    )}
+                                    {billingName && chatUrl && !(billingPhone && isWhatsApp) && (
+                                        <a href={chatUrl} target="_blank" rel="noopener noreferrer" className="receipt-contact-tab"
+                                            title={`Open this customer's ${chatLabel} conversation in Neema`}>
+                                            <ReceiptChannelIcon kind={isWhatsApp ? "whatsapp" : "chat"} />
+                                            {isWhatsApp ? "WhatsApp" : chatLabel}
                                         </a>
                                     )}
                                     {!billingName && canAttachCustomer && (
@@ -4561,7 +4559,7 @@ export default function OrderDetailPage() {
                         </div>
                         <div className="receipt-hero-metadata flex flex-wrap items-center gap-2">
                             {order.production_orders && order.production_orders.length > 0 && (
-                                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-full bg-accent-50 text-accent-700 border border-accent-200">
+                                <span className="inline-flex items-center gap-1.5 font-semibold px-2.5 py-1.5 rounded-full bg-accent-50 text-accent-700 border border-accent-200">
                                     <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2V9M9 21H5a2 2 0 01-2-2V9m0 0h18"/></svg>
                                     {order.production_orders.length} production order{order.production_orders.length !== 1 ? "s" : ""}
                                 </span>
@@ -4571,7 +4569,7 @@ export default function OrderDetailPage() {
                                     type="button"
                                     onClick={() => downloadPdf("orders", order.id, "invoice")}
                                     disabled={pdfLoading}
-                                    className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200 hover:bg-brand-100 disabled:opacity-60"
+                                    className="inline-flex items-center gap-1.5 font-semibold px-2.5 py-1.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200 hover:bg-brand-100 disabled:opacity-60"
                                     title="Download the invoice PDF"
                                 >
                                     Invoice {order.invoice_document.number}
@@ -4580,15 +4578,15 @@ export default function OrderDetailPage() {
                         </div>
                     </div>
                     <div className="receipt-service">
-                        <p className="receipt-section-label">Last served by</p>
+                        <p className="receipt-party-label">Last served by</p>
                         {servedBy ? <div className="receipt-service-identity">
                             <span aria-hidden="true"><OrderActorAvatar name={servedBy} profile={workspace.data?.last_served_actor} /></span>
                             <p>{servedBy}</p>
-                        </div> : <p className="text-xs text-surface-500">No staff recorded</p>}
+                        </div> : <p className="text-surface-500">No staff recorded</p>}
                         {servedAt && <time className="receipt-service-date" dateTime={servedAt}>
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} aria-hidden="true">
-                                <rect x="4" y="6" width="16" height="15" rx="2" /><path d="M4 10h16M8 3v5m8-5v5" />
-                            </svg>
+                            <span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}>
+                                <rect x="2" y="6" width="20" height="15" rx="2" /><path d="M2 10h20M7 3v5m10-5v5" />
+                            </svg></span>
                             {receiptServiceDate.format(new Date(servedAt))}
                         </time>}
                     </div>
