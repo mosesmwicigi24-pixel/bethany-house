@@ -206,13 +206,12 @@ function MoreActionsMenu({ items }: { items: MoreActionItem[] }) {
     if (items.length === 0) return null;
 
     return (
-        <div className="relative ml-auto" ref={ref}>
+        <div ref={ref}>
             <button
+                type="button"
                 onClick={() => setOpen(v => !v)}
-                className={clsx(
-                    "btn-secondary btn-sm gap-1.5 px-3 sm:px-5 min-h-[44px]",
-                    open && "bg-surface-100 border-surface-300"
-                )}
+                className="receipt-toolbar-tab"
+                data-tone="more"
                 title="More actions"
                 aria-expanded={open}
             >
@@ -223,7 +222,7 @@ function MoreActionsMenu({ items }: { items: MoreActionItem[] }) {
             </button>
 
             {open && (
-                <div className="absolute right-0 top-full mt-1.5 z-50 w-60 max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-lg border border-surface-200 py-1 animate-fade-in">
+                <div className="receipt-toolbar-menu z-50 w-60 max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-lg border border-surface-200 py-1">
                     {(["Documents", "Order activity", "Order management"] as const).map(group => {
                         const groupItems = items.filter(item => item.group === group);
                         if (!groupItems.length) return null;
@@ -4217,10 +4216,8 @@ export default function OrderDetailPage() {
     const canSetDeposit     = canDo("orders.set_deposit");
     const canSetShippingFee = canDo("orders.set_shipping_fee");
     const canUpdateStatus = nextStatuses.length > 0 && canEditOrder;
-    const progressStatuses: OrderStatus[] = [
-        ...nextStatuses.filter((status) => ["processing", "confirmed", "shipped"].includes(status)),
-        "delivered", "completed",
-    ];
+    const progressStatuses = ["delivered", "completed"] as const;
+    const otherProgressStatuses = nextStatuses.filter((status) => ["processing", "confirmed", "shipped"].includes(status));
     const openStatusModal = (target: OrderStatus) => {
         setStatusTarget(target);
         setShowStatusModal(true);
@@ -4388,32 +4385,24 @@ export default function OrderDetailPage() {
             <div className="receipt-shell rounded-2xl shadow-sm border border-line overflow-hidden">
 
                 {/* ── Top action bar ──────────────────────────────────────────── */}
-                {/* Wraps on a phone: the tags take one line, the buttons the next and
-                    scroll sideways, so nothing slides under anything (owner, 2026-11-05). */}
-                <div className="receipt-workspace-toolbar px-4 sm:px-6 py-2.5">
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
-                        <button onClick={() => navigate("/sales/orders")}
-                            className="flex items-center gap-1.5 text-xs text-surface-500 hover:text-surface-900 font-medium transition-colors shrink-0">
+                <div className="receipt-workspace-toolbar">
+                    <div className="receipt-toolbar-row" role="group" aria-label="Order actions">
+                        <button type="button" onClick={() => navigate("/sales/orders")}
+                            className="receipt-toolbar-tab" data-tone="back">
                             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                                 <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
                             </svg>
                             All Orders
                         </button>
                         {canChangeCurrency ? (
-                            <button type="button" className="receipt-country-chip" onClick={() => setShowCurrencyModal(true)}
+                            <button type="button" className="receipt-toolbar-tab" data-tone="country" onClick={() => setShowCurrencyModal(true)}
                                 title={countryName && !order.customer_country_code ? "Suggested from the phone’s country calling code" : "Change country or currency"}>
                                 {countryFlag && <span aria-hidden="true">{countryFlag}</span>}
-                                {countryName ?? "Set country"}
+                                <span className="receipt-toolbar-country-name">{countryName ?? "Set country"}</span>
                             </button>
                         ) : countryName && (
-                            <span className="receipt-country-chip">{countryFlag && <span aria-hidden="true">{countryFlag}</span>}{countryName}</span>
+                            <span className="receipt-toolbar-tab" data-tone="country">{countryFlag && <span aria-hidden="true">{countryFlag}</span>}<span className="receipt-toolbar-country-name">{countryName}</span></span>
                         )}
-                    </div>
-
-                    <div className="receipt-toolbar-progress" role="group" aria-label="Order progress">
-                        {!progressStatuses.some(status => status === order.status) && <span className="receipt-status-current">
-                            {STATUS_FLOW[order.status]?.label ?? order.status}
-                        </span>}
                         {progressStatuses.map((target) => {
                             const current = order.status === target;
                             const allowed = canEditOrder && nextStatuses.includes(target);
@@ -4430,32 +4419,30 @@ export default function OrderDetailPage() {
                                     disabled={!allowed}
                                     aria-current={current ? "step" : undefined}
                                     title={allowed ? `Mark order as ${label}` : unavailableReason}
-                                    className={clsx(
-                                        "inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors",
-                                        current && target === "completed" ? "border-success/30 bg-success-light text-success-dark" :
-                                        target === "delivered" ? "receipt-delivered-chip" :
-                                        current ? "border-success/30 bg-success-light text-success-dark" :
-                                        allowed ? "border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100" :
-                                        "border-surface-200 bg-surface-50 text-surface-400 cursor-not-allowed"
-                                    )}
+                                    className="receipt-toolbar-tab receipt-toolbar-step"
+                                    data-tone={target}
                                 >
-                                    {current && <span aria-hidden="true">✓</span>}
-                                    {label}{current && <span className="text-2xs font-medium">· Current</span>}
+                                    {label}
+                                    {current && <span className="receipt-toolbar-current"><span aria-hidden="true">✓ </span>Current</span>}
                                 </button>
                             );
                         })}
-                    </div>
-                    <div className="receipt-toolbar-actions flex flex-wrap items-center gap-2 min-w-0 [&>*]:whitespace-nowrap">
-                        <button onClick={shareReceipt} disabled={pdfLoading} className="btn-secondary btn-sm gap-1.5 px-3 sm:px-5 min-h-[44px]" title={`Send the ${docLabel.toLowerCase()} PDF to the customer`}>
+                        <button type="button" onClick={shareReceipt} disabled={pdfLoading} className="receipt-toolbar-tab" data-tone="share" title={`Send the ${docLabel.toLowerCase()} PDF to the customer`}>
                             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M7.217 10.907a2.25 2.25 0 100 2.186m0-2.186c.18.324.283.696.283 1.093s-.103.77-.283 1.093m0-2.186l9.566-5.314m-9.566 7.5l9.566 5.314m0 0a2.25 2.25 0 103.935 2.186 2.25 2.25 0 00-3.935-2.186zm0-12.814a2.25 2.25 0 103.933-2.185 2.25 2.25 0 00-3.933 2.185z" /></svg>
                             Share
                         </button>
-                        <button onClick={downloadCustomerDoc} disabled={pdfLoading} className="btn-primary btn-sm gap-1.5 px-3 sm:px-5 min-h-[44px]"
+                        <button type="button" onClick={downloadCustomerDoc} disabled={pdfLoading} aria-busy={pdfLoading} className="receipt-toolbar-tab" data-tone="document"
                             title={`Download the ${docLabel.toLowerCase()} PDF to print or save`}>
-                            {pdfLoading ? <Spinner size="xs" /> : <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>}
+                            {pdfLoading ? <Spinner size="xs" /> : <svg aria-hidden="true" className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>}
                             {docLabel} PDF
                         </button>
                         <MoreActionsMenu items={[
+                            ...(canEditOrder ? otherProgressStatuses.map(target => ({
+                                id: target,
+                                label: `Mark as ${STATUS_FLOW[target].label}`,
+                                group: "Order management",
+                                onClick: () => openStatusModal(target),
+                            })) : []),
                             canSetDeposit && outstanding > 0 && !order.deposit_amount && order.payment_status === "pending" && !isDeadOrder
                                 && { id: "deposit-terms", label: "Set deposit terms", group: "Order management", onClick: () => setShowDepositModal(true) },
                             outstanding > 0 && !isDeadOrder && { id: "payment-link", label: "Payment link", group: "Order management",
