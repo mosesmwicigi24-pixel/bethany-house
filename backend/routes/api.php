@@ -1060,6 +1060,9 @@ Route::prefix('v1')->group(function () {
                     ->middleware('permission:orders.set_shipping_fee,sanctum');
                 Route::get('/{id}',                      [OrderController::class, 'show']);
                 Route::get('/{id}/audit-log',            [OrderController::class, 'auditLog']);
+                Route::get('/{id}/workspace', [\App\Http\Controllers\Api\OrderWorkspaceController::class, 'show'])->whereNumber('id');
+                Route::patch('/{id}/customer-details', [\App\Http\Controllers\Api\OrderWorkspaceController::class, 'correctBilling'])
+                    ->whereNumber('id')->middleware(['permission:orders.edit,sanctum', 'step.up']);
                 Route::get('/{id}/invoice',              [OrderController::class, 'generateInvoice']);
                 Route::get('/{id}/payment-link',         [OrderController::class, 'paymentLink']);
 

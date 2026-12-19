@@ -14,6 +14,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Modal } from "@/components/ui/Modal";
 import type { ApiError } from "@/types";
 import { ShipmentSection } from "@/components/orders/ShipmentSection";
+import { CorrectBillingModal, CustomerPurchases, OrderTimeline } from "./OrderWorkspacePanels";
 import { usePdfDownload, saveFile } from "@/hooks/usePdfDownload";
 import { useCustomerSearchTerm } from "@/hooks/useCustomerSearchTerm";
 import { channelApi, type Channel, type ChannelMessage, type LinkedEntity, type EntitySearchResult } from "@/api/channels";
@@ -1076,8 +1077,8 @@ function SetShippingFeeModal({ order, onClose, onDone }: {
 // Lets staff pick the customer's country; the backend derives the currency and
 // sets the is_international flag automatically.
 
-function ChangeCurrencyModal({ order, onClose, onDone }: {
-    order: Order; onClose: () => void; onDone: () => void;
+function ChangeCurrencyModal({ order, suggestedCountry, onClose, onDone }: {
+    order: Order; suggestedCountry?: string | null; onClose: () => void; onDone: () => void;
 }) {
     const toast = useToastStore();
 
@@ -1101,8 +1102,8 @@ function ChangeCurrencyModal({ order, onClose, onDone }: {
     const countries        = (countryData?.data ?? []).filter((c: any) => c.is_active);
 
     // Derive the currently-stored country code from the order (may be null on old orders)
-    const currentCountry   = (order as any).customer_country_code ?? "";
-    const [countryCode, setCountryCode] = useState<string>(currentCountry);
+    const currentCountry = order.customer_country_code ?? "";
+    const [countryCode, setCountryCode] = useState<string>(currentCountry || suggestedCountry || "");
     const [search, setSearch] = useState("");
 
     // The server's own answer for this country (sale_currency — the one rule:
@@ -3907,7 +3908,19 @@ export default function OrderDetailPage() {
     const [showDepositModal,  setShowDepositModal]   = useState(false);
     const [showCustomerModal, setShowCustomerModal]  = useState(false);
     const [showAuditLog,      setShowAuditLog]       = useState(false);
-    const [showAllOrderHistory, setShowAllOrderHistory] = useState(false);
+    const [showBillingEdit,   setShowBillingEdit]    = useState(false);
+    const [showNoteModal,     setShowNoteModal]      = useState(false);
+    const [purchasePosition, setPurchasePosition] = useState({ orderId: id, page: 1 });
+    const purchasePage = purchasePosition.orderId === id ? purchasePosition.page : 1;
+    const workspace = useQuery({
+        queryKey: ["order-workspace", id, purchasePage],
+        queryFn: () => ordersApi.workspace(Number(id), purchasePage),
+        enabled: !!id,
+        retry: false,
+    });
+
+    const [showTrackingDialog, setShowTrackingDialog] = useState(false);
+    const [showOrderDetails, setShowOrderDetails] = useState(false);
     const [showCurrencyModal, setShowCurrencyModal]  = useState(false);
     const [noteText,          setNoteText]           = useState("");
     const [noteInternal,      setNoteInternal]       = useState(true);
@@ -3936,7 +3949,10 @@ export default function OrderDetailPage() {
     // ordersApi.get returns { order: Order } - unwrap
     const order: Order | undefined = (data as any)?.order ?? data as any;
 
-    const refresh = () => qc.invalidateQueries({ queryKey: ["order", id] });
+    const refresh = () => {
+        void qc.invalidateQueries({ queryKey: ["order-workspace", id] });
+        return qc.invalidateQueries({ queryKey: ["order", id] });
+    };
 
     const { can: canDo, canAny: canDoAny, isSuperAdmin } = usePermissions();
     // The owner corrects a recorded payment's details (2026-10-16).
@@ -4069,7 +4085,7 @@ export default function OrderDetailPage() {
 
     const noteMutation = useMutation({
         mutationFn: () => ordersApi.addNote(order!.id, { note: noteText, is_internal: noteInternal }),
-        onSuccess:  () => { toast.success("Note added"); setNoteText(""); refresh(); },
+        onSuccess:  () => { toast.success("Note added"); setNoteText(""); setShowNoteModal(false); refresh(); },
         onError:    (e: ApiError) => toast.error(e.message),
     });
 
@@ -4170,6 +4186,26 @@ export default function OrderDetailPage() {
 
     // Contact links. Keyed on the ORDER NUMBER so they resolve for a Meta
     // customer whose thread is keyed by a page-scoped id rather than a phone.
+    const billing = workspace.data?.billing;
+    const billingName = billing
+        ? [billing.customer_first_name, billing.customer_last_name].filter(Boolean).join(" ") || order.customer_name
+        : order.customer_name;
+    const billingEmail = billing ? billing.customer_email : order.customer_email;
+    const billingPhone = billing ? billing.customer_phone : order.customer_phone;
+    const phoneCountryCode = workspace.data?.billing_phone_country;
+    const countryCode = order.customer_country_code || phoneCountryCode;
+    const countryFlag = countryCode && /^[A-Z]{2}$/.test(countryCode)
+        ? String.fromCodePoint(...Array.from(countryCode, char => 127397 + char.charCodeAt(0)))
+        : null;
+    const countryName = countryFlag && countryCode
+        ? new Intl.DisplayNames(["en-KE"], { type: "region" }).of(countryCode)
+        : null;
+    const paymentSummary = order.payment_status === "paid" ? "Paid in full"
+        : order.payment_status === "partial" ? "Partially paid"
+        : order.payment_status === "deposit" ? "Deposit paid"
+        : order.payment_status === "pending" ? "Pending"
+        : order.payment_status?.replace(/_/g, " ") || "Status unavailable";
+    const servedBy = workspace.data?.last_served_by ?? order.cashier_name;
     const chatUrl   = neemaChatUrl(order.customer_phone, order.order_number);
     const chatLabel = chatChannelLabel(order.source_channel);
     const callsUrl  = neemaCallsUrl(order.customer_phone);
@@ -4217,9 +4253,6 @@ export default function OrderDetailPage() {
     // recorded. The API refuses as well (Order::isPayable); this says why
     // instead of leaving the buttons silently missing.
     const isDeadOrder = ["cancelled", "voided", "refunded"].includes(order.status);
-    const paymentsClosedReason = isDeadOrder
-        ? `Payments are closed — this order is ${order.status}. A payment can't be taken or recorded against it.`
-        : null;
     // Money that settled after the cancel (a push approved before it), not yet refunded back.
     const isLateUnrefunded = (p: any) =>
         !!p.received_after_cancel_at && Number(p.refund_amount ?? 0) + 0.005 < Number(p.amount);
@@ -4299,7 +4332,7 @@ export default function OrderDetailPage() {
     const sourceChannel = order.sales_bucket ? orderChannel(order) : { label: "Channel not specified", kind: "unknown" };
 
     return (
-        <div className="receipt-redesign animate-fade-in max-w-6xl mx-auto pb-24 sm:pb-12 space-y-4">
+        <div className="receipt-redesign animate-fade-in max-w-[1600px] mx-auto pb-24 sm:pb-12 space-y-4">
 
             {/* ── Dispatch authorization ────────────────────────────────────── */}
             {awaitingDispatch && (
@@ -4357,7 +4390,7 @@ export default function OrderDetailPage() {
                 {/* ── Top action bar ──────────────────────────────────────────── */}
                 {/* Wraps on a phone: the tags take one line, the buttons the next and
                     scroll sideways, so nothing slides under anything (owner, 2026-11-05). */}
-                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 sm:px-6 py-3 bg-surface-50/80 border-b border-line">
+                <div className="receipt-workspace-toolbar px-4 sm:px-6 py-2.5">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
                         <button onClick={() => navigate("/sales/orders")}
                             className="flex items-center gap-1.5 text-xs text-surface-500 hover:text-surface-900 font-medium transition-colors shrink-0">
@@ -4366,63 +4399,21 @@ export default function OrderDetailPage() {
                             </svg>
                             All Orders
                         </button>
-                        {(order as any).is_international && (
-                            <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-info-50 text-info-700 border border-info-200 shrink-0">
-                                🌐 International ({order.currency_code})
-                            </span>
-                        )}
-                        {canChangeCurrency && (
-                            <button onClick={() => setShowCurrencyModal(true)}
-                                className="inline-flex items-center gap-1 text-xs text-surface-500 hover:text-brand-600 font-medium transition-colors shrink-0 px-2 py-1 rounded-lg hover:bg-surface-100"
-                                title="Change country / currency">
-                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 21a9.004 9.004 0 008.716-6.747M12 21a9.004 9.004 0 01-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 017.843 4.582M12 3a8.997 8.997 0 00-7.843 4.582m15.686 0A11.953 11.953 0 0112 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0121 12c0 .778-.099 1.533-.284 2.253M3 12a8.96 8.96 0 01.284-2.253"/>
-                                </svg>
-                                {(order as any).is_international ? "Change country" : `${order.currency_code} · Set country`}
+                        {canChangeCurrency ? (
+                            <button type="button" className="receipt-country-chip" onClick={() => setShowCurrencyModal(true)}
+                                title={countryName && !order.customer_country_code ? "Suggested from the phone’s country calling code" : "Change country or currency"}>
+                                {countryFlag && <span aria-hidden="true">{countryFlag}</span>}
+                                {countryName ?? "Set country"}
                             </button>
+                        ) : countryName && (
+                            <span className="receipt-country-chip">{countryFlag && <span aria-hidden="true">{countryFlag}</span>}{countryName}</span>
                         )}
                     </div>
-                    <div className="flex w-full sm:w-auto flex-wrap items-center gap-2 max-w-full -mx-1 px-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-                        <button onClick={shareReceipt} disabled={pdfLoading} className="btn-secondary btn-sm gap-1.5 px-3 sm:px-5 min-h-[44px]" title={`Send the ${docLabel.toLowerCase()} PDF to the customer`}>
-                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M7.217 10.907a2.25 2.25 0 100 2.186m0-2.186c.18.324.283.696.283 1.093s-.103.77-.283 1.093m0-2.186l9.566-5.314m-9.566 7.5l9.566 5.314m0 0a2.25 2.25 0 103.935 2.186 2.25 2.25 0 00-3.935-2.186zm0-12.814a2.25 2.25 0 103.933-2.185 2.25 2.25 0 00-3.933 2.185z" /></svg>
-                            Share
-                        </button>
-                        <button onClick={downloadCustomerDoc} disabled={pdfLoading} className="btn-primary btn-sm gap-1.5 px-3 sm:px-5 min-h-[44px]"
-                            title={`Download the ${docLabel.toLowerCase()} PDF to print or save`}>
-                            {pdfLoading ? <Spinner size="xs" /> : <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>}
-                            {docLabel} PDF
-                        </button>
-                        {canAddPayment && (
-                            <button onClick={() => setShowPaymentModal(true)}
-                                className="btn-sm gap-1.5 bg-success text-white hover:bg-success/90 transition-colors rounded-lg px-3 font-medium">
-                                + Add Payment
-                            </button>
-                        )}
-                        {outstanding > 0 && !["cancelled", "voided", "refunded"].includes(order.status) && (
-                            <button onClick={() => handleGetPaymentLink()} disabled={paymentLinkLoading} className="btn-secondary btn-sm gap-1.5">
-                                {paymentLinkLoading ? <Spinner size="xs" /> : <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" /></svg>}
-                                Payment Link
-                            </button>
-                        )}
-                        <MoreActionsMenu items={[
-                            canAttachCustomer && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z"/></svg>, id: "customer", label: "Add Customer Details", group: "Order management", onClick: () => setShowCustomerModal(true) },
-                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0110.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0l.229 2.523a1.125 1.125 0 01-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0021 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 00-1.913-.247M6.34 18H5.25A2.25 2.25 0 013 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.056 48.056 0 011.913-.247m10.5 0a48.536 48.536 0 00-10.5 0" /></svg>, id: "receipt", label: "View Receipt", group: "Documents", onClick: () => setShowReceiptModal(true) },
-                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>, id: "order-pdf", label: pdfLoading ? "Generating…" : "Download Order PDF", group: "Documents", onClick: () => downloadPdf("orders", order.id), disabled: pdfLoading },
-                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" /></svg>, id: "invoice-pdf", label: pdfLoading ? "Generating…" : "Download Invoice PDF", group: "Documents", onClick: () => downloadPdf("orders", order.id, "invoice"), disabled: pdfLoading },
-                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25zM6.75 12h.008v.008H6.75V12zm0 3h.008v.008H6.75V15zm0 3h.008v.008H6.75V18z"/></svg>, id: "audit", label: showAuditLog ? "Hide Audit Log" : "Audit Log", group: "Order activity", onClick: () => setShowAuditLog(v => !v) },
-                            order.order_type !== "pos" && canEditOrder && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75" /></svg>, id: "resend", label: "Resend Confirmation", group: "Order management", onClick: () => resendMutation.mutate(), disabled: resendMutation.isPending },
-                            canRefund && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3"/></svg>, id: "refund", label: "Record refund", group: "Order management", onClick: () => setShowRefundModal(true) },
-                            canEditOrder && nextStatuses.includes("refunded") && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-3-3v6m9-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>, id: "refunded-status", label: "Mark status as refunded", group: "Order management", onClick: () => openStatusModal("refunded") },
-                            canEditOrder && nextStatuses.includes("cancelled") && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>, id: "cancel-status", label: "Cancel order", group: "Order management", onClick: () => openStatusModal("cancelled"), danger: true },
-                            canVoid && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>, id: "void", label: "Void Order", group: "Order management", onClick: () => setShowVoidModal(true), danger: true },
-                        ].filter(Boolean) as MoreActionItem[]} />
-                    </div>
-                </div>
 
-                {/* Direct status actions use the same guards and API as the original status control. */}
-                <div className="px-4 sm:px-6 py-3 bg-white border-b border-line">
-                    <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-                        <span className="w-full sm:w-auto text-2xs font-bold uppercase tracking-widest text-surface-500 sm:mr-1">Order progress</span>
+                    <div className="receipt-toolbar-progress" role="group" aria-label="Order progress">
+                        {!progressStatuses.some(status => status === order.status) && <span className="receipt-status-current">
+                            {STATUS_FLOW[order.status]?.label ?? order.status}
+                        </span>}
                         {progressStatuses.map((target) => {
                             const current = order.status === target;
                             const allowed = canEditOrder && nextStatuses.includes(target);
@@ -4440,7 +4431,9 @@ export default function OrderDetailPage() {
                                     aria-current={current ? "step" : undefined}
                                     title={allowed ? `Mark order as ${label}` : unavailableReason}
                                     className={clsx(
-                                        "inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors",
+                                        "inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors",
+                                        current && target === "completed" ? "border-success/30 bg-success-light text-success-dark" :
+                                        target === "delivered" ? "receipt-delivered-chip" :
                                         current ? "border-success/30 bg-success-light text-success-dark" :
                                         allowed ? "border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100" :
                                         "border-surface-200 bg-surface-50 text-surface-400 cursor-not-allowed"
@@ -4452,14 +4445,42 @@ export default function OrderDetailPage() {
                             );
                         })}
                     </div>
-                    {!canEditOrder && <p className="mt-2 text-2xs text-surface-500">You don't have permission to update this order.</p>}
-                    {canEditOrder && order.status === "confirmed" && (
-                        <p className="mt-2 text-2xs text-surface-500">Delivered is available after the order is shipped.</p>
-                    )}
-                    {canEditOrder && !progressStatuses.some((target) => nextStatuses.includes(target)) && order.status !== "completed" && (
-                        <p className="mt-2 text-2xs text-surface-500">These actions are not available for the current order status.</p>
-                    )}
+                    <div className="receipt-toolbar-actions flex flex-wrap items-center gap-2 min-w-0 [&>*]:whitespace-nowrap">
+                        <button onClick={shareReceipt} disabled={pdfLoading} className="btn-secondary btn-sm gap-1.5 px-3 sm:px-5 min-h-[44px]" title={`Send the ${docLabel.toLowerCase()} PDF to the customer`}>
+                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M7.217 10.907a2.25 2.25 0 100 2.186m0-2.186c.18.324.283.696.283 1.093s-.103.77-.283 1.093m0-2.186l9.566-5.314m-9.566 7.5l9.566 5.314m0 0a2.25 2.25 0 103.935 2.186 2.25 2.25 0 00-3.935-2.186zm0-12.814a2.25 2.25 0 103.933-2.185 2.25 2.25 0 00-3.933 2.185z" /></svg>
+                            Share
+                        </button>
+                        <button onClick={downloadCustomerDoc} disabled={pdfLoading} className="btn-primary btn-sm gap-1.5 px-3 sm:px-5 min-h-[44px]"
+                            title={`Download the ${docLabel.toLowerCase()} PDF to print or save`}>
+                            {pdfLoading ? <Spinner size="xs" /> : <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>}
+                            {docLabel} PDF
+                        </button>
+                        <MoreActionsMenu items={[
+                            canSetDeposit && outstanding > 0 && !order.deposit_amount && order.payment_status === "pending" && !isDeadOrder
+                                && { id: "deposit-terms", label: "Set deposit terms", group: "Order management", onClick: () => setShowDepositModal(true) },
+                            outstanding > 0 && !isDeadOrder && { id: "payment-link", label: "Payment link", group: "Order management",
+                                onClick: () => handleGetPaymentLink(), disabled: paymentLinkLoading },
+                            workspace.data?.can_edit_billing && customerCaptured && { id: "edit-billing", label: "Edit customer details", group: "Order management", onClick: () => setShowBillingEdit(true) },
+                            canAttachCustomer && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z"/></svg>, id: "customer", label: "Add Customer Details", group: "Order management", onClick: () => setShowCustomerModal(true) },
+                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6.72 13.829c-.24.03-.48.062-.72.096m.72-.096a42.415 42.415 0 0110.56 0m-10.56 0L6.34 18m10.94-4.171c.24.03.48.062.72.096m-.72-.096L17.66 18m0 0l.229 2.523a1.125 1.125 0 01-1.12 1.227H7.231c-.662 0-1.18-.568-1.12-1.227L6.34 18m11.318 0h1.091A2.25 2.25 0 0021 15.75V9.456c0-1.081-.768-2.015-1.837-2.175a48.055 48.055 0 00-1.913-.247M6.34 18H5.25A2.25 2.25 0 013 15.75V9.456c0-1.081.768-2.015 1.837-2.175a48.056 48.056 0 011.913-.247m10.5 0a48.536 48.536 0 00-10.5 0" /></svg>, id: "receipt", label: "View Receipt", group: "Documents", onClick: () => setShowReceiptModal(true) },
+                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" /></svg>, id: "order-pdf", label: pdfLoading ? "Generating…" : "Download Order PDF", group: "Documents", onClick: () => downloadPdf("orders", order.id), disabled: pdfLoading },
+                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" /></svg>, id: "invoice-pdf", label: pdfLoading ? "Generating…" : "Download Invoice PDF", group: "Documents", onClick: () => downloadPdf("orders", order.id, "invoice"), disabled: pdfLoading },
+                            { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25zM6.75 12h.008v.008H6.75V12zm0 3h.008v.008H6.75V15zm0 3h.008v.008H6.75V18z"/></svg>, id: "audit", label: showAuditLog ? "Hide Audit Log" : "Audit Log", group: "Order activity", onClick: () => setShowAuditLog(v => !v) },
+                            order.order_type !== "pos" && canEditOrder && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75" /></svg>, id: "resend", label: "Resend Confirmation", group: "Order management", onClick: () => resendMutation.mutate(), disabled: resendMutation.isPending },
+                            canRefund && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3"/></svg>, id: "refund", label: "Record refund", group: "Order management", onClick: () => setShowRefundModal(true) },
+                            canEditOrder && nextStatuses.includes("refunded") && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-3-3v6m9-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>, id: "refunded-status", label: "Mark status as refunded", group: "Order management", onClick: () => openStatusModal("refunded") },
+                            canEditOrder && nextStatuses.includes("cancelled") && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>, id: "cancel-status", label: "Cancel order", group: "Order management", onClick: () => openStatusModal("cancelled"), danger: true },
+                            canVoid && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>, id: "void", label: "Void Order", group: "Order management", onClick: () => setShowVoidModal(true), danger: true },
+                        ].filter(Boolean) as MoreActionItem[]} />
+                    </div>
                 </div>
+
+                <dl className="receipt-order-summary" aria-label="Order and payment summary">
+                    <div><dt>Order</dt><dd><button type="button" onClick={copyOrderNumber} className="font-mono hover:underline" title="Copy order number">{order.order_number}</button></dd></div>
+                    <div><dt>Channel</dt><dd>{sourceChannel.label}</dd></div>
+                    <div><dt>Payment</dt><dd>{order.payment_method && `${receiptPaymentMethod(order.payment_method).label} · `}{paymentSummary}</dd></div>
+                    <div><dt>Status</dt><dd>{STATUS_FLOW[order.status]?.label ?? order.status}</dd></div>
+                </dl>
 
                 {/* ── Payment link banner ───────────────────────────────────── */}
                 {paymentLink && outstanding > 0 && (
@@ -4478,124 +4499,24 @@ export default function OrderDetailPage() {
                     </div>
                 )}
 
-                {/* ── Hero header ───────────────────────────────────────────── */}
-                <div className="receipt-hero px-4 py-4 sm:px-6 sm:py-5">
-                    <div className="receipt-hero-layout">
-                        <div className="min-w-0">
-                            <p className="text-2xs font-bold tracking-[0.18em] text-surface-400 uppercase mb-1.5">Bethany House</p>
-                            {/* Lead with WHO the order is for — a name reads faster than a
-                                SKU. The order number drops to a small mono caps line just
-                                beneath it. No customer attached → the number is the identity. */}
-                            {order.customer_name ? (
-                                <>
-                                    <h1 className="text-2xl sm:text-3xl font-bold text-surface-900 tracking-tight leading-none truncate">{order.customer_name}</h1>
-                                    <button type="button" onClick={copyOrderNumber} title="Copy order number"
-                                        className="group inline-flex items-center gap-1.5 mt-1.5 text-xs font-mono font-semibold text-surface-400 uppercase tracking-wider hover:text-surface-600 transition-colors">
-                                        {order.order_number}
-                                        <svg className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
-                                    </button>
-                                </>
-                            ) : (
-                                <h1 className="text-2xl sm:text-3xl font-bold font-mono text-surface-900 tracking-tight leading-none">{order.order_number}</h1>
-                            )}
-                            <div className="flex flex-wrap items-center gap-2 mt-3">
-                                <span className={clsx("inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border",
-                                    order.status === "completed"  ? "bg-success-light text-success-dark border-success/20" :
-                                    order.status === "shipped"    ? "bg-accent-50 text-accent-700 border-accent-200" :
-                                    order.status === "confirmed"  ? "bg-info-50 text-info-700 border-info-200" :
-                                    order.status === "processing" ? "bg-brand-50 text-brand-700 border-brand-200" :
-                                    order.status === "pending"    ? "bg-warning-light text-warning-dark border-warning/20" :
-                                    order.status === "cancelled"  ? "bg-danger-light text-danger border-danger/20" :
-                                    "bg-surface-100 text-surface-500 border-surface-200")}>
-                                    <span className={clsx("w-1.5 h-1.5 rounded-full",
-                                        order.status === "completed"  ? "bg-success" :
-                                        order.status === "shipped"    ? "bg-accent-500" :
-                                        order.status === "confirmed"  ? "bg-info-500" :
-                                        order.status === "processing" ? "bg-brand-500" :
-                                        order.status === "pending"    ? "bg-warning" :
-                                        order.status === "cancelled"  ? "bg-danger" : "bg-surface-400")} />
-                                    {STATUS_FLOW[order.status]?.label ?? order.status}
-                                </span>
-                                <span className="inline-flex items-center gap-1.5 text-xs text-surface-500 font-medium bg-surface-50 border border-line px-2.5 py-1.5 rounded-full">
-                                    <ReceiptChannelIcon kind={sourceChannel.kind} />
-                                    {sourceChannel.label}
-                                    {order.outlet_name && <><span className="text-surface-500">·</span><span>{order.outlet_name}</span></>}
-                                </span>
-                                {order.production_orders && order.production_orders.length > 0 && (
-                                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-full bg-accent-50 text-accent-700 border border-accent-200">
-                                        <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2V9M9 21H5a2 2 0 01-2-2V9m0 0h18"/></svg>
-                                        {order.production_orders.length} production order{order.production_orders.length !== 1 ? "s" : ""}
-                                    </span>
-                                )}
-                                {order.invoice_document && (
-                                    <button
-                                        type="button"
-                                        onClick={() => downloadPdf("orders", order.id, "invoice")}
-                                        disabled={pdfLoading}
-                                        className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200 hover:bg-brand-100 disabled:opacity-60"
-                                        title="Download the invoice PDF"
-                                    >
-                                        Invoice {order.invoice_document.number}
-                                    </button>
-                                )}
-                            </div>
-                        </div>
-                        <div className="receipt-hero-total">
-                            <p className="text-2xs text-surface-400 uppercase tracking-wide font-semibold mb-1">
-                                {outstanding > 0 ? "Amount Due" : "Total Charged"}
-                            </p>
-                            <p className={clsx("text-3xl sm:text-4xl font-bold tabular-nums tracking-tight",
-                                outstanding > 0 ? "text-danger" : "text-surface-900")}>
-                                {fmt(outstanding > 0 ? outstanding : order.total_amount, cc)}
-                            </p>
-                            <div className="flex items-center gap-2 mt-2.5 sm:justify-end flex-wrap">
-                                <span className={clsx("text-xs font-semibold px-3 py-1 rounded-full",
-                                    order.payment_status === "paid"    ? "bg-success-light text-success-dark" :
-                                    order.payment_status === "deposit" ? "bg-info-50 text-info-700" :
-                                    order.payment_status === "partial" ? "bg-warning-light text-warning-dark" :
-                                    "bg-surface-100 text-surface-500")}>
-                                    {order.payment_status === "deposit" ? "Deposit paid" :
-                                     order.payment_status === "partial" ? "Partially paid" :
-                                     order.payment_status === "paid"    ? "Paid in full" :
-                                     order.payment_status === "pending" ? "Unpaid" :
-                                     (order.payment_status?.replace(/_/g, " ") || "Status unavailable")}
-                                </span>
-                                <span className="font-mono text-xs text-surface-400 font-bold">{cc}</span>
-                            </div>
-                            <p className="text-2xs text-surface-400 mt-2">
-                                {new Date(order.created_at).toLocaleDateString("en-KE", { dateStyle: "long" })}
-                            </p>
-                        </div>
-                    </div>
-                </div>
-
-                {/* ── Body ─────────────────────────────────────────────────── */}
-                <div className="receipt-body">
-
-                    {/* ══ LEFT COLUMN ══════════════════════════════════════════ */}
-                    <div className={clsx("receipt-main p-3 sm:p-5 space-y-3 min-w-0", !order.status_history?.length && "receipt-main--no-history")}>
-
-                        {/* Bill To / Ship To */}
-                        <div className="receipt-card receipt-customer grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div>
+                <section className="receipt-hero receipt-party-header" aria-label="Customer and staff">
+                            <div className="receipt-billing">
+                                <p className="receipt-brand">Bethany House</p>
                                 <p className="text-2xs font-bold text-surface-400 uppercase tracking-widest mb-2.5 flex items-center gap-1.5">
                                     Bill To
-                                    {customerCaptured && (
-                                        <span className="inline-flex items-center gap-0.5 text-2xs font-semibold text-surface-400 normal-case tracking-normal" title="Customer details are captured and locked for this order.">
-                                            <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" /></svg>
-                                            Locked
-                                        </span>
+                                    {customerCaptured && workspace.data?.can_edit_billing && (
+                                        <button type="button" onClick={() => setShowBillingEdit(true)} className="text-2xs font-semibold normal-case tracking-normal text-brand-700 hover:underline">Edit</button>
                                     )}
                                 </p>
-                                {order.customer_name ? (
+                                {billingName ? (
                                     <div className="flex items-start gap-3">
                                         <div className="w-8 h-8 rounded-lg bg-surface-100 flex items-center justify-center shrink-0 text-surface-500 font-bold text-sm">
-                                            {order.customer_name.charAt(0).toUpperCase()}
+                                            {billingName.charAt(0).toUpperCase()}
                                         </div>
                                         <div className="space-y-0.5">
-                                            <p className="text-sm font-semibold text-surface-900">{order.customer_name}</p>
-                                            {order.customer_email && <p className="text-xs text-surface-500">{order.customer_email}</p>}
-                                            {(order.customer_phone || chatUrl) && (
+                                            <h1 className="receipt-customer-title">{billingName}</h1>
+                                            {billingEmail && <p className="text-xs text-surface-500">{billingEmail}</p>}
+                                            {(billingPhone || chatUrl) && (
                                                 <div className="flex items-center gap-2.5 pt-0.5 flex-wrap">
                                                     {/* Contact links route INTO Neema Agent, where the history and
                                                         the agent live — not the OS dialer or the staff member's own
@@ -4607,20 +4528,9 @@ export default function OrderDetailPage() {
                                                         a real Messenger buyer had a Central African Republic phone
                                                         and a 17-digit PSID thread, so a phone-keyed link could never
                                                         reach her. The order number resolves every time. */}
-                                                    {order.customer_phone && (
-                                                        chatUrl ? (
-                                                            <a href={chatUrl} target="_blank" rel="noopener noreferrer"
-                                                                title={`Open this customer's ${chatLabel} chat in Neema Agent`}
-                                                                className="inline-flex items-center gap-1 text-xs text-brand-600 hover:underline">
-                                                                <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" /></svg>
-                                                                {order.customer_phone}
-                                                            </a>
-                                                        ) : (
-                                                            <span className="inline-flex items-center gap-1 text-xs text-surface-500">
-                                                                {order.customer_phone}
-                                                            </span>
-                                                        )
-                                                    )}
+                                                    {billingPhone && <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-surface-800">
+                                                        {billingPhone}
+                                                    </span>}
                                                     {chatUrl && (
                                                         <a href={chatUrl} target="_blank" rel="noopener noreferrer"
                                                             title={`Open this customer's ${chatLabel} chat in Neema Agent`}
@@ -4663,30 +4573,53 @@ export default function OrderDetailPage() {
                                         </div>
                                     </div>
                                 )}
+                                {order.outlet_name && <p className="receipt-billing-outlet"><ReceiptChannelIcon kind={sourceChannel.kind} />{order.outlet_name}</p>}
+                            <div className="receipt-hero-metadata flex flex-wrap items-center gap-2">
+                                {order.production_orders && order.production_orders.length > 0 && (
+                                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-full bg-accent-50 text-accent-700 border border-accent-200">
+                                        <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2V9M9 21H5a2 2 0 01-2-2V9m0 0h18"/></svg>
+                                        {order.production_orders.length} production order{order.production_orders.length !== 1 ? "s" : ""}
+                                    </span>
+                                )}
+                                {order.invoice_document && (
+                                    <button
+                                        type="button"
+                                        onClick={() => downloadPdf("orders", order.id, "invoice")}
+                                        disabled={pdfLoading}
+                                        className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200 hover:bg-brand-100 disabled:opacity-60"
+                                        title="Download the invoice PDF"
+                                    >
+                                        Invoice {order.invoice_document.number}
+                                    </button>
+                                )}
                             </div>
-                            {order.shipping_address ? (
-                                <div>
-                                    <p className="text-2xs font-bold text-surface-400 uppercase tracking-widest mb-2.5">Ship To</p>
-                                    <div className="text-xs text-surface-600 space-y-0.5">
-                                        <p className="font-semibold text-surface-900">{order.shipping_address.name}</p>
-                                        <p>{order.shipping_address.address_line_1}</p>
-                                        {order.shipping_address.address_line_2 && <p>{order.shipping_address.address_line_2}</p>}
-                                        <p>{order.shipping_address.city}{order.shipping_address.state ? `, ${order.shipping_address.state}` : ""}</p>
-                                        <p>{order.shipping_address.country}</p>
-                                    </div>
-                                </div>
-                            ) : order.cashier_name ? (
-                                <div>
-                                    <p className="text-2xs font-bold text-surface-400 uppercase tracking-widest mb-2.5">Served By</p>
-                                    <div className="flex items-center gap-2">
-                                        <div className="w-8 h-8 rounded-lg bg-brand-50 flex items-center justify-center shrink-0 text-brand-600 font-bold text-sm">
-                                            {order.cashier_name.charAt(0).toUpperCase()}
-                                        </div>
-                                        <p className="text-sm font-medium text-surface-700">{order.cashier_name}</p>
-                                    </div>
-                                </div>
-                            ) : null}
-                        </div>
+                            </div>
+                    <div className="receipt-service">
+                        <p className="receipt-section-label">Last served by</p>
+                        {servedBy ? <div className="receipt-service-identity">
+                            <span aria-hidden="true">{servedBy.charAt(0).toUpperCase()}</span>
+                            <p>{servedBy}</p>
+                        </div> : <p className="text-xs text-surface-500">No staff recorded</p>}
+                        <p className="mt-2 text-xs text-surface-500">Placed {new Date(order.created_at).toLocaleDateString("en-KE", { dateStyle: "medium" })}</p>
+                    </div>
+                </section>
+
+                <div className="receipt-body">
+                    <div className="receipt-main receipt-order-content min-w-0">
+                        <section className="receipt-card receipt-balance-card" aria-label="Order balance">
+                            <div className="min-w-0">
+                                <p className="receipt-section-label">{outstanding > 0 ? "Amount due" : "Total charged"}</p>
+                                <p className={clsx("receipt-balance-value", outstanding > 0 ? "text-danger" : "text-surface-900")}>
+                                    {fmt(outstanding > 0 ? outstanding : order.total_amount, cc)}
+                                </p>
+                            </div>
+                            {canAddPayment && (
+                                <button type="button" className="receipt-action-tab receipt-action-payment" onClick={() => setShowPaymentModal(true)}>
+                                    <PaymentMethodIcon method="cash" className="h-4 w-4" />
+                                    Record payment
+                                </button>
+                            )}
+                        </section>
 
                         {/* Items */}
                         <div className="receipt-card receipt-items">
@@ -5047,20 +4980,17 @@ export default function OrderDetailPage() {
                                             <span className="tabular-nums">-{fmt(order.discount_amount ?? 0, cc)}</span>
                                         </div>
                                     )}
-                                    <div className="flex justify-between text-surface-500 py-1.5 border-b border-surface-50">
-                                        <span className="flex items-center gap-1.5">Shipping
-                                            {/* Shipping can be attached even after the receipt is paid —
-                                                made-to-order freight is only known after production. It
-                                                re-opens a balance without touching the goods or payments. */}
-                                            {canSetShippingFee && !["cancelled", "voided", "refunded"].includes(order.status) && (
-                                                <button onClick={() => setShowShippingModal(true)} className="text-brand-500 hover:underline text-2xs">{order.shipping_amount > 0 ? "edit" : "+ add"}</button>
-                                            )}
-                                        </span>
-                                        <span className="tabular-nums text-right">
-                                            {order.shipping_method && <span className="text-surface-400 mr-1.5 font-normal">{order.shipping_method}</span>}
-                                            {fmt(order.shipping_amount ?? 0, cc)}
-                                        </span>
-                                    </div>
+                                    {(order.shipping_amount > 0 || (canSetShippingFee && !isDeadOrder)) && (
+                                        <div className="flex justify-between gap-2 text-surface-500 py-1.5 border-b border-surface-50">
+                                            <span className="flex items-center gap-1.5">Shipping
+                                                {canSetShippingFee && !isDeadOrder && (
+                                                    <button type="button" onClick={() => setShowShippingModal(true)} className="text-brand-600 hover:underline text-2xs"
+                                                        aria-label={order.shipping_amount > 0 ? "Edit shipping" : "Add shipping"}>{order.shipping_amount > 0 ? "edit" : "+ add"}</button>
+                                                )}
+                                            </span>
+                                            <span className="text-right tabular-nums">{fmt(order.shipping_amount ?? 0, cc)}</span>
+                                        </div>
+                                    )}
                                     {order.tax_amount > 0 && (
                                         <div className="flex justify-between text-surface-500 py-1.5 border-b border-surface-50">
                                             <span className="flex items-center gap-1.5">Tax
@@ -5108,129 +5038,12 @@ export default function OrderDetailPage() {
                             </div>
                     {/* Order, payment and status details */}
                     <div className="receipt-sidebar receipt-metadata min-w-0">
-                        <div className="receipt-facts" aria-label="Order and payment summary">
-                            <span><b>Order</b> {order.order_number}</span><span><b>Channel</b> {sourceChannel.label}</span>
-                            <span><b>Payment</b> {receiptPaymentMethod(order.payment_method).label} · {order.payment_status === "paid" ? "Paid in full" : order.payment_status === "partial" || order.payment_status === "deposit" ? "Partially paid" : order.payment_status === "pending" ? "Pending" : (order.payment_status || "Status unavailable")}</span>
-                            <span><b>Status</b> {STATUS_FLOW[order.status]?.label ?? order.status}</span>
+                        <div className="receipt-details-actions">
+                            <button type="button" className="receipt-action-tab" onClick={() => setShowOrderDetails(true)}>More order and payment details</button>
+                            {canDo("shipment.view") && (
+                                <button type="button" className="receipt-action-tab" onClick={() => setShowTrackingDialog(true)}>Shipping &amp; tracking</button>
+                            )}
                         </div>
-                        <details className="receipt-more-details"><summary>More order and payment details</summary><div className="receipt-metadata-grid">
-
-                        {/* Order Details card */}
-                        <div className="bg-white rounded-xl border border-line overflow-hidden">
-                            <div className="px-4 py-2.5 border-b border-line bg-surface-50">
-                                <p className="text-2xs font-bold text-surface-500 uppercase tracking-widest">Order Details</p>
-                            </div>
-                            <div className="px-4 py-3 space-y-2.5 text-xs">
-                                <div className="flex justify-between items-baseline gap-2">
-                                    <span className="text-surface-400 shrink-0">Order #</span>
-                                    <span className="font-mono font-bold text-surface-900 text-right break-all">{order.order_number}</span>
-                                </div>
-                                <div className="flex justify-between gap-2">
-                                    <span className="text-surface-400 shrink-0">Channel</span>
-                                    <span className="text-surface-700 flex items-center gap-1">
-                                        <ReceiptChannelIcon kind={sourceChannel.kind} />
-                                        {sourceChannel.label}
-                                    </span>
-                                </div>
-                                {order.outlet_name && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Outlet</span><span className="text-surface-700 text-right">{order.outlet_name}</span></div>}
-                                {order.cashier_name && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Cashier</span><span className="text-surface-700">{order.cashier_name}</span></div>}
-                                <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Placed</span><span className="text-surface-700 text-right">{new Date(order.created_at).toLocaleString("en-KE", {dateStyle:"medium",timeStyle:"short"})}</span></div>
-                                {order.delivery_type && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Delivery</span><span className="text-surface-700 capitalize">{order.delivery_type}</span></div>}
-                                {order.tracking_number && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Tracking</span><span className="font-mono text-surface-700 text-right break-all">{order.tracking_number}</span></div>}
-                            </div>
-                        </div>
-
-                        {/* Payment card */}
-                        <div className="bg-white rounded-xl border border-line overflow-hidden">
-                            <div className="px-4 py-2.5 border-b border-line bg-surface-50">
-                                <p className="text-2xs font-bold text-surface-500 uppercase tracking-widest">Payment</p>
-                            </div>
-                            <div className="px-4 py-3 space-y-2.5 text-xs">
-                                <div className="flex justify-between gap-2">
-                                    <span className="text-surface-400 shrink-0">Method</span>
-                                    <span className="flex items-center gap-1.5 text-surface-700">
-                                        <PaymentMethodIcon method={order.payment_method} className="w-3.5 h-3.5 text-surface-500" />
-                                        {receiptPaymentMethod(order.payment_method).label}
-                                    </span>
-                                </div>
-                                <div className="flex justify-between gap-2">
-                                    <span className="text-surface-400 shrink-0">Status</span>
-                                    <span className={clsx("font-semibold px-2 py-0.5 rounded-full text-2xs",
-                                        order.payment_status === "paid"    ? "bg-success-light text-success-dark" :
-                                        order.payment_status === "deposit" || order.payment_status === "partial" ? "bg-warning-light text-warning-dark" :
-                                        "bg-surface-100 text-surface-500")}>
-                                        {order.payment_status === "deposit" ? "Deposit paid" : order.payment_status === "partial" ? "Partially paid" : order.payment_status === "paid" ? "Paid in full" : order.payment_status === "pending" ? "Pending" : (order.payment_status?.replace(/_/g, " ") || "Status unavailable")}
-                                    </span>
-                                </div>
-                                <div className="flex justify-between gap-2">
-                                    <span className="text-surface-400 shrink-0">Currency</span>
-                                    <span className="font-mono font-bold text-surface-700 flex items-center gap-1">{cc}{(order as any).is_international && <span className="text-info-600">🌐</span>}</span>
-                                </div>
-                                <BillCurrencyControl order={order} />
-                                {(order as any).customer_country_code && (
-                                    <div className="flex justify-between gap-2">
-                                        <span className="text-surface-400 shrink-0">Country</span>
-                                        <span className="text-surface-700 font-medium">{(order as any).customer_country_code}{(order as any).is_international && <span className="ml-1 text-2xs text-info-600">· International</span>}</span>
-                                    </div>
-                                )}
-                            </div>
-                            <div className="px-4 pb-4 pt-2 space-y-2 border-t border-surface-50">
-                                {canChangeCurrency && (
-                                    <button onClick={() => setShowCurrencyModal(true)}
-                                        className="w-full text-xs py-2 rounded-lg border border-info-200 bg-info-50 text-info-700 hover:bg-info-100 font-medium transition-colors flex items-center justify-center gap-1.5">
-                                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 21a9.004 9.004 0 008.716-6.747M12 21a9.004 9.004 0 01-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 017.843 4.582M12 3a8.997 8.997 0 00-7.843 4.582m15.686 0A11.953 11.953 0 0112 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0121 12c0 .778-.099 1.533-.284 2.253M3 12a8.96 8.96 0 01.284-2.253"/></svg>
-                                        Set Country / Currency
-                                    </button>
-                                )}
-                                {canAddPayment && (
-                                    <button onClick={() => setShowPaymentModal(true)}
-                                        className="w-full text-xs py-2 rounded-lg border border-success/30 bg-success-light text-success-dark hover:bg-success/20 font-semibold transition-colors">
-                                        + Record Payment
-                                    </button>
-                                )}
-                                {paymentsClosedReason && (
-                                    <p className="text-2xs text-surface-500 text-center">{paymentsClosedReason}</p>
-                                )}
-                                {canSetDeposit && outstanding > 0 && !order.deposit_amount && order.payment_status === "pending" && (
-                                    <button onClick={() => setShowDepositModal(true)}
-                                        className="w-full text-xs py-2 rounded-lg border border-brand-200 text-brand-600 bg-brand-50 hover:bg-brand-100 font-medium transition-colors">
-                                        Set Deposit Terms
-                                    </button>
-                                )}
-                                {canSetShippingFee && (
-                                    <button onClick={() => setShowShippingModal(true)}
-                                        className="w-full text-xs py-2 rounded-lg border border-surface-200 text-surface-600 hover:bg-surface-100 font-medium transition-colors">
-                                        {order.shipping_amount > 0 ? `Shipping: ${order.shipping_method ?? ""} ${fmt(order.shipping_amount, cc)} · Edit` : "Add Shipping"}
-                                    </button>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* Order Status card */}
-                        {canUpdateStatus && (
-                            <div className="bg-white rounded-xl border border-line overflow-hidden">
-                                <div className="px-4 py-2.5 border-b border-line bg-surface-50">
-                                    <p className="text-2xs font-bold text-surface-500 uppercase tracking-widest">Order Status</p>
-                                </div>
-                                <div className="px-4 py-3.5">
-                                    <div className="mb-3 flex items-center gap-2">
-                                        <span className={clsx("w-2 h-2 rounded-full shrink-0",
-                                            order.status === "completed"  ? "bg-success" :
-                                            order.status === "shipped"    ? "bg-accent-500" :
-                                            order.status === "confirmed"  ? "bg-info-500" :
-                                            order.status === "processing" ? "bg-brand-500" :
-                                            order.status === "pending"    ? "bg-warning" :
-                                            order.status === "cancelled"  ? "bg-danger" : "bg-surface-400")} />
-                                        <span className="text-xs font-semibold text-surface-900">{STATUS_FLOW[order.status]?.label ?? order.status}</span>
-                                    </div>
-                                    {STATUS_FLOW[order.status]?.description && (
-                                        <p className="text-2xs text-surface-400 mb-3">{STATUS_FLOW[order.status]?.description}</p>
-                                    )}
-                                </div>
-                            </div>
-                        )}
-
-                        </div></details>
                     </div>
                         </div>
 
@@ -5260,25 +5073,9 @@ export default function OrderDetailPage() {
                             );
                         })()}
 
-                        {/* Payments — green tinted band */}
-                        <div className="receipt-card receipt-payments">
-                            <div className="flex items-center justify-between mb-4">
-                                <div className="flex items-center gap-2">
-                                    <div className="w-6 h-6 rounded-lg bg-success-light flex items-center justify-center">
-                                        <svg className="w-3.5 h-3.5 text-success" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z"/></svg>
-                                    </div>
-                                    <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Payments</p>
-                                </div>
-                                {canAddPayment && (
-                                    <button onClick={() => setShowPaymentModal(true)}
-                                        className="inline-flex items-center gap-1 text-2xs bg-success-light text-success-dark border border-success/30 hover:bg-success/20 rounded-lg px-2.5 py-1 font-semibold transition-colors">
-                                        + Record Payment
-                                    </button>
-                                )}
-                                {paymentsClosedReason && (
-                                    <p className="text-2xs text-surface-500 text-right max-w-xs">{paymentsClosedReason}</p>
-                                )}
-                            </div>
+                        {Boolean(order.payments?.length) && (
+                        <section className="receipt-card receipt-payments" aria-label="Payments">
+                            <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-surface-800">Payments</h2>
                             {lateUnrefunded.length > 0 && (
                                 <div className="mb-4 rounded-xl border border-danger/30 bg-danger-light px-4 py-3 text-xs text-danger">
                                     <p className="font-semibold">Paid after cancel — refund needed</p>
@@ -5288,13 +5085,18 @@ export default function OrderDetailPage() {
                                     </p>
                                 </div>
                             )}
-                            {order.payments && order.payments.length > 0 ? (
                                 <div className="receipt-payment-list rounded-xl border border-line overflow-visible">
                                     {(order.payments as ReceiptOrderPayment[]).filter(p => showDeleted || !p.removed_at).map(p => (
                                         <div key={p.id} className={clsx("receipt-payment-row", p.removed_at && "receipt-payment-row--deleted")}>
                                             <button type="button" className="receipt-payment-detail" onClick={() => setViewingPaymentId(p.id)} aria-label={`View payment details: ${receiptPaymentMethod(p.payment_method).label}, ${p.payment_number ?? p.id}, ${paymentRowAccessibleStatus(p)}, ${(p.refund_amount ?? 0) > 0 || p.status === "refunded" ? "original payment " : ""}${fmt(p.amount, p.currency_code ?? cc)}${(p.refund_amount ?? 0) > 0 ? `, refund recorded ${fmt(p.refund_amount, p.currency_code ?? cc)}` : ""}`}>
                                                 <PaymentMethodIcon method={p.payment_method} className="w-4 h-4 text-success shrink-0" />
-                                                <span className="receipt-payment-identity"><strong>{receiptPaymentMethod(p.payment_method).label}</strong><span>{p.payment_number ?? "—"}<span className="sm:hidden"> · {paymentRowStatus(p)}</span>{(p.refund_amount ?? 0) > 0 && " · Refund recorded"}</span></span>
+                                                <span className="receipt-payment-identity">
+                                                    <strong>{receiptPaymentMethod(p.payment_method).label}</strong>
+                                                    <span title={p.provider_reference || p.payment_number || undefined}>{p.provider_reference || p.payment_number || "No reference"}</span>
+                                                </span>
+                                                <time dateTime={p.paid_at ?? p.created_at} className="receipt-payment-date">
+                                                    {new Date(p.paid_at ?? p.created_at).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Nairobi" })}
+                                                </time>
                                                 <span className="receipt-payment-status">{paymentRowStatus(p)}</span>
                                                 {p.removed_at && <span className="receipt-payment-deleted" aria-hidden="true">Deleted</span>}
                                                 <strong className="receipt-payment-value">{fmt(p.amount, p.currency_code ?? cc)}{((p.refund_amount ?? 0) > 0 || p.status === "refunded") && <span className="receipt-payment-original">Original payment</span>}</strong>
@@ -5313,12 +5115,6 @@ export default function OrderDetailPage() {
                                         </div>
                                     ))}
                                 </div>
-                            ) : (
-                                <div className="py-5 text-center border border-dashed border-line rounded-xl text-xs text-surface-500">
-                                    No payments recorded yet
-                                    {canAddPayment && <button onClick={() => setShowPaymentModal(true)} className="ml-2 text-brand-600 hover:underline font-semibold">Record first payment →</button>}
-                                </div>
-                            )}
                             {viewingPaymentId !== null && order.payments && (
                                 <Modal open title="Payment details" onClose={() => setViewingPaymentId(null)}>
                                     <div className="p-4">
@@ -5423,8 +5219,6 @@ export default function OrderDetailPage() {
                                     </div>
                                 </Modal>
                             )}
-                            <PendingChanges subjectType="order" subjectIds={[order.id]} className="mt-3" />
-                            <OrderDocumentHistory orderId={order.id} version={order.updated_at} />
                             {reversingPayment && (
                                 <ReversePaymentModal
                                     order={order}
@@ -5459,132 +5253,188 @@ export default function OrderDetailPage() {
                                     }}
                                 />
                             )}
-                            {canSetDeposit && outstanding > 0 && !order.deposit_amount && order.payment_status === "pending" && (
-                                <div className="mt-3 flex justify-end">
-                                    <button onClick={() => setShowDepositModal(true)}
-                                        className="text-2xs border border-brand-200 text-brand-600 bg-brand-50 hover:bg-brand-100 rounded-lg px-3 py-1.5 font-medium transition-colors">
-                                        Set Deposit Terms
-                                    </button>
-                                </div>
-                            )}
-                        </div>
-
-                        {/* Shipping & Tracking — blue tinted band */}
-                        <div className="receipt-card receipt-shipping">
-                            <div className="flex items-center gap-2 mb-4">
-                                <div className="w-6 h-6 rounded-lg bg-info-50 flex items-center justify-center">
-                                    <svg className="w-3.5 h-3.5 text-info-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M8.25 18.75a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 01-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 00-3.213-9.193 2.056 2.056 0 00-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 00-10.026 0 1.106 1.106 0 00-.987 1.106v7.635m12-6.677v6.677m0 4.5v-4.5m0 0h-12"/></svg>
-                                </div>
-                                <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Shipping & Tracking</p>
-                            </div>
-                            {hasPendingApproval ? (
-                                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
-                                    <p className="font-semibold">Shipment on hold</p>
-                                    <p className="mt-0.5">Shipment cannot be created until pending payments are approved.</p>
-                                </div>
-                            ) : !SHIPPABLE_STATUSES.includes(order.status) ? (
-                                <div className="rounded-xl border border-surface-200 bg-surface-50 px-4 py-3 text-xs text-surface-500">
-                                    <p className="font-semibold text-surface-700">Shipment not yet available</p>
-                                    <p className="mt-0.5">
-                                        {["pending","pending_payment"].includes(order.status) ? "Payment must be received before a shipment can be created."
-                                        : order.status === "processing" ? "This order must reach Confirmed status before a shipment can be created."
-                                        : ["completed","delivered"].includes(order.status) ? "This order has already been delivered or completed."
-                                        : "This order must reach Confirmed status before a shipment can be created."}
-                                    </p>
-                                </div>
-                            ) : (
-                                <ShipmentSection orderId={order.id} orderStatus={order.status} />
-                            )}
-                        </div>
-
-                        {/* Order History — subtle slate band */}
-                        {order.status_history && order.status_history.length > 0 && (
-                            <div className="receipt-card receipt-history">
-                                <div className="flex items-center gap-2 mb-4">
-                                    <div className="w-6 h-6 rounded-lg bg-surface-100 flex items-center justify-center">
-                                        <svg className="w-3.5 h-3.5 text-surface-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                                    </div>
-                                    <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Order History</p>
-                                    {order.status_history.length > 3 && (
-                                        <button type="button" className="ml-auto text-2xs font-semibold text-brand-600 hover:underline"
-                                            aria-expanded={showAllOrderHistory} onClick={() => setShowAllOrderHistory(value => !value)}>
-                                            {showAllOrderHistory ? "Show less" : `View all (${order.status_history.length})`}
-                                        </button>
-                                    )}
-                                </div>
-                                <div className="receipt-history-list relative pl-5" tabIndex={showAllOrderHistory ? 0 : undefined} aria-label="Order status events">
-                                    <div className="absolute left-[9px] top-2 bottom-2 w-px bg-surface-100" />
-                                    <div className="space-y-4">
-                                        {[...order.status_history].reverse().slice(0, showAllOrderHistory ? undefined : 3).map((h: OrderStatusHistory & { status?: string; created_by?: string }, i: number) => (
-                                            <div key={h.id ?? i} className="flex items-start gap-4 relative">
-                                                <div className={clsx("w-3.5 h-3.5 rounded-full border-2 shrink-0 mt-0.5 z-10 bg-white",
-                                                    i === 0 ? "border-brand-500" : "border-surface-300")} />
-                                                <div className="flex-1 min-w-0 -mt-0.5">
-                                                    <div className="flex items-center gap-2 flex-wrap">
-                                                        <span className="text-xs font-semibold text-surface-900">
-                                                            {STATUS_FLOW[h.new_status ?? h.status]?.label ?? (h.new_status ?? h.status)}
-                                                        </span>
-                                                        {(h.changed_by_name ?? h.created_by) && <span className="text-2xs text-surface-400">by {h.changed_by_name ?? h.created_by}</span>}
-                                                    </div>
-                                                    {h.notes && <p className="text-2xs text-surface-500 mt-0.5">{h.notes}</p>}
-                                                    <p className="text-2xs text-surface-500 mt-0.5">{new Date(h.created_at).toLocaleString("en-KE", {dateStyle:"medium",timeStyle:"short"})}</p>
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            </div>
+                        </section>
                         )}
+                        <PendingChanges subjectType="order" subjectIds={[order.id]} />
+                        <OrderDocumentHistory orderId={order.id} version={order.updated_at} />
 
-                        {/* Notes */}
-                        <div className="receipt-card receipt-notes">
-                            <div className="flex items-center gap-2 mb-4">
-                                <div className="w-6 h-6 rounded-lg bg-warning-light flex items-center justify-center">
-                                    <svg className="w-3.5 h-3.5 text-warning-dark" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10"/></svg>
-                                </div>
-                                <p className="text-xs font-bold text-surface-700 uppercase tracking-widest">Notes</p>
+                        <footer className="receipt-card receipt-notes">
+                            <div className="flex items-center justify-between gap-2">
+                                <h2 className="text-xs font-bold uppercase tracking-wider text-surface-800">Order notes</h2>
+                                {canEditOrder && <button type="button" className="btn-secondary btn-sm" onClick={() => setShowNoteModal(true)}>Add note</button>}
                             </div>
-                            <div className="space-y-3">
-                                {order.notes && (
-                                    <div className="rounded-xl p-4 bg-warning-light border border-warning/20">
-                                        <p className="text-xs font-semibold text-surface-900 flex items-center gap-2 mb-1.5">
-                                            Staff Notes
-                                            <span className="text-2xs font-semibold bg-warning text-white px-2 py-0.5 rounded-full">Internal</span>
-                                        </p>
-                                        <p className="text-xs text-surface-700 whitespace-pre-wrap">{order.notes}</p>
-                                    </div>
-                                )}
-                                {order.customer_notes && (
-                                    <div className="rounded-xl p-4 bg-surface-50 border border-line">
-                                        <p className="text-xs font-semibold text-surface-900 mb-1.5">Customer Notes</p>
-                                        <p className="text-xs text-surface-700 whitespace-pre-wrap">{order.customer_notes}</p>
-                                    </div>
-                                )}
-                                {!order.notes && !order.customer_notes && <p className="text-xs text-surface-500 italic">No notes on this order.</p>}
-                                {canEditOrder && (
-                                <div className="space-y-2 pt-1 border-t border-line">
-                                    <textarea value={noteText} onChange={e => setNoteText(e.target.value)}
-                                        placeholder="Add a note…" rows={2} className="input resize-none text-xs w-full" />
-                                    <div className="flex items-center justify-between">
-                                        <label className="flex items-center gap-2 text-xs text-surface-500 cursor-pointer select-none">
-                                            <input type="checkbox" checked={noteInternal} onChange={e => setNoteInternal(e.target.checked)} className="w-3.5 h-3.5 rounded border-surface-300" />
-                                            Internal only
-                                        </label>
-                                        <button onClick={() => noteMutation.mutate()} disabled={!noteText.trim() || noteMutation.isPending} className="btn-primary btn-sm text-xs">
-                                            {noteMutation.isPending ? "Saving…" : "Add Note"}
-                                        </button>
-                                    </div>
-                                </div>
-                                )}
-                            </div>
-                        </div>
+                            {order.notes && (
+                                <details className="receipt-note-details mt-1">
+                                    <summary className="cursor-pointer text-xs font-semibold text-surface-800">
+                                        Internal notes
+                                        <span className="receipt-note-preview text-xs font-normal text-surface-600">{order.notes.trim().split(/\n\s*\n/).filter(Boolean).slice(-1)[0]}</span>
+                                    </summary>
+                                    <p className="receipt-full-note mt-2 whitespace-pre-wrap text-xs text-surface-700">{order.notes}</p>
+                                </details>
+                            )}
+                            {order.customer_notes && (
+                                <details className="mt-2">
+                                    <summary className="cursor-pointer text-xs font-semibold text-surface-800">Customer notes</summary>
+                                    <p className="mt-2 whitespace-pre-wrap text-xs text-surface-700">{order.customer_notes}</p>
+                                </details>
+                            )}
+                            {!order.notes && !order.customer_notes && <p className="mt-1 text-xs text-surface-500">No notes on this order.</p>}
+                        </footer>
                     </div>
 
-
+                    <aside className="receipt-card receipt-history">
+                        <OrderTimeline key={order.id} isLoading={workspace.isLoading} onAudit={() => setShowAuditLog(true)}
+                            entries={[
+                                ...(workspace.data?.activity ?? []).filter(entry => !order.status_history?.length || entry.summary !== "Updated order status")
+                                    .map(entry => ({ key: `activity-${entry.id}`, actor: entry.actor ?? "System", action: entry.summary, date: entry.created_at })),
+                                ...(order.status_history ?? []).map((entry: OrderStatusHistory & { status?: string; created_by?: string }) => ({
+                                    key: `status-${entry.id}`, actor: entry.changed_by_name ?? entry.created_by ?? "System",
+                                    action: STATUS_FLOW[entry.new_status ?? entry.status]?.label ?? entry.new_status ?? entry.status,
+                                    date: entry.created_at, details: entry.notes,
+                                })),
+                            ]} />
+                        <CustomerPurchases purchases={canDo("customers.insights") ? workspace.data?.purchases : null}
+                            page={purchasePage} onPage={page => setPurchasePosition({orderId: id, page})}
+                            isLoading={workspace.isLoading} isError={workspace.isError} />
+                    </aside>
                 </div>
             </div>
 
             {/* Modals */}
+            {showOrderDetails && <Modal open title="Order and payment details" size="xl" onClose={() => setShowOrderDetails(false)}>
+                <div className="p-4">
+                    <div className="receipt-metadata-grid">
+                        {/* Order Details card */}
+                        <div className="bg-white rounded-xl border border-line overflow-hidden">
+                            <div className="px-4 py-2.5 border-b border-line bg-surface-50">
+                                <p className="text-2xs font-bold text-surface-500 uppercase tracking-widest">Order Details</p>
+                            </div>
+                            <div className="px-4 py-3 space-y-2.5 text-xs">
+                                <div className="flex justify-between items-baseline gap-2">
+                                    <span className="text-surface-400 shrink-0">Order #</span>
+                                    <span className="font-mono font-bold text-surface-900 text-right break-all">{order.order_number}</span>
+                                </div>
+                                <div className="flex justify-between gap-2">
+                                    <span className="text-surface-400 shrink-0">Channel</span>
+                                    <span className="text-surface-700 flex items-center gap-1">
+                                        <ReceiptChannelIcon kind={sourceChannel.kind} />
+                                        {sourceChannel.label}
+                                    </span>
+                                </div>
+                                {order.outlet_name && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Outlet</span><span className="text-surface-700 text-right">{order.outlet_name}</span></div>}
+                                {order.cashier_name && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Cashier</span><span className="text-surface-700">{order.cashier_name}</span></div>}
+                                <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Placed</span><span className="text-surface-700 text-right">{new Date(order.created_at).toLocaleString("en-KE", {dateStyle:"medium",timeStyle:"short"})}</span></div>
+                                {order.delivery_type && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Delivery</span><span className="text-surface-700 capitalize">{order.delivery_type}</span></div>}
+                                {order.tracking_number && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Tracking</span><span className="font-mono text-surface-700 text-right break-all">{order.tracking_number}</span></div>}
+                            </div>
+                        </div>
+
+                        {/* Payment card */}
+                        <div className="bg-white rounded-xl border border-line overflow-hidden">
+                            <div className="px-4 py-2.5 border-b border-line bg-surface-50">
+                                <p className="text-2xs font-bold text-surface-500 uppercase tracking-widest">Payment</p>
+                            </div>
+                            <div className="px-4 py-3 space-y-2.5 text-xs">
+                                <div className="flex justify-between gap-2">
+                                    <span className="text-surface-400 shrink-0">Method</span>
+                                    <span className="flex items-center gap-1.5 text-surface-700">
+                                        <PaymentMethodIcon method={order.payment_method} className="w-3.5 h-3.5 text-surface-500" />
+                                        {receiptPaymentMethod(order.payment_method).label}
+                                    </span>
+                                </div>
+                                <div className="flex justify-between gap-2">
+                                    <span className="text-surface-400 shrink-0">Status</span>
+                                    <span className={clsx("font-semibold px-2 py-0.5 rounded-full text-2xs",
+                                        order.payment_status === "paid"    ? "bg-success-light text-success-dark" :
+                                        order.payment_status === "deposit" || order.payment_status === "partial" ? "bg-warning-light text-warning-dark" :
+                                        "bg-surface-100 text-surface-500")}>
+                                        {order.payment_status === "deposit" ? "Deposit paid" : order.payment_status === "partial" ? "Partially paid" : order.payment_status === "paid" ? "Paid in full" : order.payment_status === "pending" ? "Pending" : (order.payment_status?.replace(/_/g, " ") || "Status unavailable")}
+                                    </span>
+                                </div>
+                                <div className="flex justify-between gap-2">
+                                    <span className="text-surface-400 shrink-0">Currency</span>
+                                    <span className="font-mono font-bold text-surface-700 flex items-center gap-1">{cc}{(order as any).is_international && <span className="text-info-600">🌐</span>}</span>
+                                </div>
+                                <BillCurrencyControl order={order} />
+                                {(order as any).customer_country_code && (
+                                    <div className="flex justify-between gap-2">
+                                        <span className="text-surface-400 shrink-0">Country</span>
+                                        <span className="text-surface-700 font-medium">{(order as any).customer_country_code}{(order as any).is_international && <span className="ml-1 text-2xs text-info-600">· International</span>}</span>
+                                    </div>
+                                )}
+                            </div>
+                            <div className="px-4 pb-4 pt-2 space-y-2 border-t border-surface-50">
+                                {canChangeCurrency && (
+                                    <button onClick={() => { setShowOrderDetails(false); setShowCurrencyModal(true); }}
+                                        className="w-full text-xs py-2 rounded-lg border border-info-200 bg-info-50 text-info-700 hover:bg-info-100 font-medium transition-colors flex items-center justify-center gap-1.5">
+                                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 21a9.004 9.004 0 008.716-6.747M12 21a9.004 9.004 0 01-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 017.843 4.582M12 3a8.997 8.997 0 00-7.843 4.582m15.686 0A11.953 11.953 0 0112 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0121 12c0 .778-.099 1.533-.284 2.253M3 12a8.96 8.96 0 01.284-2.253"/></svg>
+                                        Set Country / Currency
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Order Status card */}
+                        {canUpdateStatus && (
+                            <div className="bg-white rounded-xl border border-line overflow-hidden">
+                                <div className="px-4 py-2.5 border-b border-line bg-surface-50">
+                                    <p className="text-2xs font-bold text-surface-500 uppercase tracking-widest">Order Status</p>
+                                </div>
+                                <div className="px-4 py-3.5">
+                                    <div className="mb-3 flex items-center gap-2">
+                                        <span className={clsx("w-2 h-2 rounded-full shrink-0",
+                                            order.status === "completed"  ? "bg-success" :
+                                            order.status === "shipped"    ? "bg-accent-500" :
+                                            order.status === "confirmed"  ? "bg-info-500" :
+                                            order.status === "processing" ? "bg-brand-500" :
+                                            order.status === "pending"    ? "bg-warning" :
+                                            order.status === "cancelled"  ? "bg-danger" : "bg-surface-400")} />
+                                        <span className="text-xs font-semibold text-surface-900">{STATUS_FLOW[order.status]?.label ?? order.status}</span>
+                                    </div>
+                                    {STATUS_FLOW[order.status]?.description && (
+                                        <p className="text-2xs text-surface-400 mb-3">{STATUS_FLOW[order.status]?.description}</p>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+
+                            {order.shipping_address ? (
+                                <div>
+                                    <p className="text-2xs font-bold text-surface-400 uppercase tracking-widest mb-2.5">Ship To</p>
+                                    <div className="text-xs text-surface-600 space-y-0.5">
+                                        <p className="font-semibold text-surface-900">{order.shipping_address.name}</p>
+                                        <p>{order.shipping_address.address_line_1}</p>
+                                        {order.shipping_address.address_line_2 && <p>{order.shipping_address.address_line_2}</p>}
+                                        <p>{order.shipping_address.city}{order.shipping_address.state ? `, ${order.shipping_address.state}` : ""}</p>
+                                        <p>{order.shipping_address.country}</p>
+                                    </div>
+                                </div>
+                            ) : null}
+                    </div>
+                    <div className="mt-3"><RecordHistory type="order" id={order.id} /></div>
+                </div>
+            </Modal>}
+            {showTrackingDialog && (hasPendingApproval ? (
+                <Modal open title="Shipping & tracking" onClose={() => setShowTrackingDialog(false)}>
+                    <p className="p-5 text-sm text-warning-dark">Shipment is on hold until pending payments are approved.</p>
+                </Modal>
+            ) : (
+                <ShipmentSection orderId={order.id} orderStatus={order.status}
+                    readOnly={!SHIPPABLE_STATUSES.includes(order.status)} onCloseDialog={() => setShowTrackingDialog(false)} />
+            ))}
+            {showBillingEdit && workspace.data && <CorrectBillingModal key={order.id} orderId={order.id} workspace={workspace.data}
+                onClose={() => setShowBillingEdit(false)} onSaved={message => { setShowBillingEdit(false); toast.success(message); refresh(); }} />}
+            {showNoteModal && <Modal open title="Add note" onClose={() => setShowNoteModal(false)}>
+                <form className="space-y-4 p-5" onSubmit={event => {event.preventDefault(); if (noteText.trim() && !noteMutation.isPending) noteMutation.mutate();}}>
+                    <label className="block text-sm font-semibold">Note<textarea autoFocus required value={noteText} onChange={e => setNoteText(e.target.value)}
+                        maxLength={5000} rows={4} className="input mt-1 resize-y w-full" /></label>
+                    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={noteInternal} onChange={e => setNoteInternal(e.target.checked)} />Internal only</label>
+                    <div className="flex justify-end gap-2">
+                        <button type="button" onClick={() => setShowNoteModal(false)} className="btn-secondary">Cancel</button>
+                        <button type="submit" disabled={!noteText.trim() || noteMutation.isPending} className="btn-primary">{noteMutation.isPending ? "Saving…" : "Save note"}</button>
+                    </div>
+                </form>
+            </Modal>}
             {showStatusModal && statusTarget && <StatusUpdateModal order={order} targetStatus={statusTarget} onClose={() => setShowStatusModal(false)} onUpdated={refresh} />}
             {currencyCheck && (
                 <Modal open title="Check the currency before sending" onClose={() => setCurrencyCheck(null)}>
@@ -5749,10 +5599,9 @@ export default function OrderDetailPage() {
                 </Modal>
             )}
 
-            {showCurrencyModal && <ChangeCurrencyModal order={order} onClose={() => setShowCurrencyModal(false)} onDone={refresh} />}
+            {showCurrencyModal && <ChangeCurrencyModal order={order} suggestedCountry={phoneCountryCode} onClose={() => setShowCurrencyModal(false)} onDone={refresh} />}
 
             {/* Every change to this order, who made it and when (super admins) */}
-            <RecordHistory type="order" id={order?.id} />
         </div>
     );
 }

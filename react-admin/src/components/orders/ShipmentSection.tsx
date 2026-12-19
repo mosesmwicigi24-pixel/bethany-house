@@ -10,7 +10,7 @@
  *   <ShipmentSection orderId={order.id} orderStatus={order.status} />
  */
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { clsx } from "clsx";
 import { shipmentsApi, SHIPMENT_STATUS_LABELS, TRACKING_MILESTONES } from "@/api/shipments";
@@ -853,9 +853,13 @@ function EditShipmentModal({
 export function ShipmentSection({
     orderId,
     orderStatus,
+    readOnly = false,
+    onCloseDialog,
 }: {
     orderId: number;
     orderStatus: string;
+    readOnly?: boolean;
+    onCloseDialog?: () => void;
 }) {
     const toast = useToastStore();
     const qc    = useQueryClient();
@@ -889,7 +893,7 @@ export function ShipmentSection({
     // "confirmed" = fully paid, all approvals cleared - ready to fulfil.
     // "processing" = partial/deposit/pending-approval - NOT ready to ship yet.
     // "shipped" is included so staff can create a second shipment if needed (e.g. split delivery).
-    const canShip = ["confirmed", "shipped"].includes(orderStatus);
+    const canShip = !readOnly && ["confirmed", "shipped"].includes(orderStatus);
 
     const copyTrackingUrl = () => {
         if (!detail?.tracking_url) return;
@@ -907,9 +911,17 @@ export function ShipmentSection({
         window.open(`mailto:?subject=${subject}&body=${body}`, "_blank");
     };
 
+    const panel = (content: ReactNode) => {
+        if (!onCloseDialog) return content;
+        if (showCreateModal || showTrackingModal || showEditModal) return null;
+        return <Modal open title="Shipping & tracking" size="xl" onClose={onCloseDialog}>
+            <div className="p-4">{content}</div>
+        </Modal>;
+    };
+
     // ── No shipment yet ───────────────────────────────────────────────────────
     if (isLoading) {
-        return (
+        return panel(
             <div className="card p-4 flex items-center justify-center h-24">
                 <Spinner />
             </div>
@@ -919,7 +931,7 @@ export function ShipmentSection({
     // A failed or forbidden shipment lookup is not proof that no shipment
     // exists. Do not offer creation based on an unknown result.
     if (isError) {
-        return (
+        return panel(
             <div className="card p-4 text-xs text-surface-500" role="status">
                 Shipment details could not be loaded. Check your access or try again.
             </div>
@@ -929,7 +941,7 @@ export function ShipmentSection({
     if (!data) {
         return (
             <>
-                <div className="card p-4 space-y-3">
+                {panel(<div className="card p-4 space-y-3">
                     <div className="card-header flex items-center justify-between gap-3">
                         <h3 className="font-semibold text-sm text-surface-900">Shipment</h3>
                         {canShip && can("shipment.create") && (
@@ -946,13 +958,15 @@ export function ShipmentSection({
                     <div className="card-body">
                         {canShip ? (
                             <p className="text-xs text-surface-400">No shipment created yet.</p>
+                        ) : readOnly ? (
+                            <p className="text-xs text-surface-500">No shipment or tracking was recorded.</p>
                         ) : (
                             <p className="text-xs text-surface-400">
                                 Shipping will be available once the order is Confirmed (fully paid).
                             </p>
                         )}
                     </div>
-                </div>
+                </div>)}
                 {showCreateModal && (
                     <CreateShipmentModal
                         orderId={orderId}
@@ -970,10 +984,11 @@ export function ShipmentSection({
         .slice(-1)[0];
 
     const isTerminal = ["delivered", "cancelled"].includes(data.status);
-    const canEdit    = can("shipment.edit") && !isTerminal;
+    const canEdit    = !readOnly && can("shipment.edit") && !isTerminal;
 
     return (
         <>
+            {panel(
             <div className="card overflow-hidden">
                 <div className="card-header flex items-center justify-between">
                     <h3 className="font-semibold text-sm text-surface-900">Shipment</h3>
@@ -984,7 +999,7 @@ export function ShipmentSection({
                                 Edit
                             </button>
                         )}
-                        {!isTerminal && can("shipment.manage_tracking") && (
+                        {!readOnly && !isTerminal && can("shipment.manage_tracking") && (
                             <button type="button" onClick={() => setShowTrackingModal(true)}
                                 aria-label="Add tracking event"
                                 className="btn-sm text-xs border border-brand-200 text-brand-600 bg-brand-50 hover:bg-brand-100 rounded-lg px-2.5 py-1 font-medium">
@@ -1133,6 +1148,7 @@ export function ShipmentSection({
                     )}
                 </div>
             </div>
+            )}
 
             {showTrackingModal && (
                 <AddTrackingModal
