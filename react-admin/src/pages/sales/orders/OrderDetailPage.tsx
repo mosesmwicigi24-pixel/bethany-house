@@ -1077,8 +1077,8 @@ function SetShippingFeeModal({ order, onClose, onDone }: {
 // Lets staff pick the customer's country; the backend derives the currency and
 // sets the is_international flag automatically.
 
-function ChangeCurrencyModal({ order, onClose, onDone }: {
-    order: Order; onClose: () => void; onDone: () => void;
+function ChangeCurrencyModal({ order, suggestedCountry, onClose, onDone }: {
+    order: Order; suggestedCountry?: string | null; onClose: () => void; onDone: () => void;
 }) {
     const toast = useToastStore();
 
@@ -1102,8 +1102,8 @@ function ChangeCurrencyModal({ order, onClose, onDone }: {
     const countries        = (countryData?.data ?? []).filter((c: any) => c.is_active);
 
     // Derive the currently-stored country code from the order (may be null on old orders)
-    const currentCountry   = (order as any).customer_country_code ?? "";
-    const [countryCode, setCountryCode] = useState<string>(currentCountry);
+    const currentCountry = order.customer_country_code ?? "";
+    const [countryCode, setCountryCode] = useState<string>(currentCountry || suggestedCountry || "");
     const [search, setSearch] = useState("");
 
     // The server's own answer for this country (sale_currency — the one rule:
@@ -3920,6 +3920,7 @@ export default function OrderDetailPage() {
     });
 
     const [showTrackingDialog, setShowTrackingDialog] = useState(false);
+    const [showOrderDetails, setShowOrderDetails] = useState(false);
     const [showCurrencyModal, setShowCurrencyModal]  = useState(false);
     const [noteText,          setNoteText]           = useState("");
     const [noteInternal,      setNoteInternal]       = useState(true);
@@ -4191,10 +4192,19 @@ export default function OrderDetailPage() {
         : order.customer_name;
     const billingEmail = billing ? billing.customer_email : order.customer_email;
     const billingPhone = billing ? billing.customer_phone : order.customer_phone;
-    const countryCode = workspace.data?.billing_phone_country;
-    const phoneFlag = countryCode && /^[A-Z]{2}$/.test(countryCode)
+    const phoneCountryCode = workspace.data?.billing_phone_country;
+    const countryCode = order.customer_country_code || phoneCountryCode;
+    const countryFlag = countryCode && /^[A-Z]{2}$/.test(countryCode)
         ? String.fromCodePoint(...Array.from(countryCode, char => 127397 + char.charCodeAt(0)))
         : null;
+    const countryName = countryFlag && countryCode
+        ? new Intl.DisplayNames(["en-KE"], { type: "region" }).of(countryCode)
+        : null;
+    const paymentSummary = order.payment_status === "paid" ? "Paid in full"
+        : order.payment_status === "partial" ? "Partially paid"
+        : order.payment_status === "deposit" ? "Deposit paid"
+        : order.payment_status === "pending" ? "Pending"
+        : order.payment_status?.replace(/_/g, " ") || "Status unavailable";
     const servedBy = workspace.data?.last_served_by ?? order.cashier_name;
     const chatUrl   = neemaChatUrl(order.customer_phone, order.order_number);
     const chatLabel = chatChannelLabel(order.source_channel);
@@ -4389,26 +4399,15 @@ export default function OrderDetailPage() {
                             </svg>
                             All Orders
                         </button>
-                        {(order as any).is_international && (
-                            <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-info-50 text-info-700 border border-info-200 shrink-0">
-                                🌐 International ({order.currency_code})
-                            </span>
-                        )}
-                        {canChangeCurrency && (
-                            <button onClick={() => setShowCurrencyModal(true)}
-                                className="inline-flex items-center gap-1 text-xs text-surface-500 hover:text-brand-600 font-medium transition-colors shrink-0 px-2 py-1 rounded-lg hover:bg-surface-100"
-                                title="Change country / currency">
-                                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 21a9.004 9.004 0 008.716-6.747M12 21a9.004 9.004 0 01-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 017.843 4.582M12 3a8.997 8.997 0 00-7.843 4.582m15.686 0A11.953 11.953 0 0112 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0121 12c0 .778-.099 1.533-.284 2.253M3 12a8.96 8.96 0 01.284-2.253"/>
-                                </svg>
-                                {(order as any).is_international ? "Change country" : `${order.currency_code} · Set country`}
+                        {canChangeCurrency ? (
+                            <button type="button" className="receipt-country-chip" onClick={() => setShowCurrencyModal(true)}
+                                title={countryName && !order.customer_country_code ? "Suggested from the phone’s country calling code" : "Change country or currency"}>
+                                {countryFlag && <span aria-hidden="true">{countryFlag}</span>}
+                                {countryName ?? "Set country"}
                             </button>
+                        ) : countryName && (
+                            <span className="receipt-country-chip">{countryFlag && <span aria-hidden="true">{countryFlag}</span>}{countryName}</span>
                         )}
-                        <span className="inline-flex items-center gap-1.5 text-xs text-surface-500 font-medium bg-surface-50 border border-line px-2.5 py-1.5 rounded-full">
-                                    <ReceiptChannelIcon kind={sourceChannel.kind} />
-                                    {sourceChannel.label}
-                                    {order.outlet_name && <><span className="text-surface-500">·</span><span>{order.outlet_name}</span></>}
-                                </span>
                     </div>
 
                     <div className="receipt-toolbar-progress" role="group" aria-label="Order progress">
@@ -4433,6 +4432,8 @@ export default function OrderDetailPage() {
                                     title={allowed ? `Mark order as ${label}` : unavailableReason}
                                     className={clsx(
                                         "inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors",
+                                        current && target === "completed" ? "border-success/30 bg-success-light text-success-dark" :
+                                        target === "delivered" ? "receipt-delivered-chip" :
                                         current ? "border-success/30 bg-success-light text-success-dark" :
                                         allowed ? "border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100" :
                                         "border-surface-200 bg-surface-50 text-surface-400 cursor-not-allowed"
@@ -4474,6 +4475,13 @@ export default function OrderDetailPage() {
                     </div>
                 </div>
 
+                <dl className="receipt-order-summary" aria-label="Order and payment summary">
+                    <div><dt>Order</dt><dd><button type="button" onClick={copyOrderNumber} className="font-mono hover:underline" title="Copy order number">{order.order_number}</button></dd></div>
+                    <div><dt>Channel</dt><dd>{sourceChannel.label}</dd></div>
+                    <div><dt>Payment</dt><dd>{order.payment_method && `${receiptPaymentMethod(order.payment_method).label} · `}{paymentSummary}</dd></div>
+                    <div><dt>Status</dt><dd>{STATUS_FLOW[order.status]?.label ?? order.status}</dd></div>
+                </dl>
+
                 {/* ── Payment link banner ───────────────────────────────────── */}
                 {paymentLink && outstanding > 0 && (
                     <div className="mx-6 mt-4 flex items-center gap-3 bg-info-50 border border-info-200 rounded-xl px-4 py-3">
@@ -4491,84 +4499,9 @@ export default function OrderDetailPage() {
                     </div>
                 )}
 
-                {/* ── Hero header ───────────────────────────────────────────── */}
-                <div className="receipt-hero px-4 py-4 sm:px-6 sm:py-5">
-                    <div className="receipt-hero-layout">
-                        <div className="min-w-0">
-                            <p className="text-2xs font-bold tracking-[0.18em] text-surface-400 uppercase mb-1.5">Bethany House</p>
-                            {/* Lead with WHO the order is for — a name reads faster than a
-                                SKU. The order number drops to a small mono caps line just
-                                beneath it. No customer attached → the number is the identity. */}
-                            {billingName ? (
-                                <>
-                                    <h1 className="text-2xl sm:text-3xl font-bold text-surface-900 tracking-tight leading-none truncate">{billingName}</h1>
-                                    <button type="button" onClick={copyOrderNumber} title="Copy order number"
-                                        className="group inline-flex items-center gap-1.5 mt-1.5 text-sm sm:text-base font-mono font-semibold text-surface-400 uppercase tracking-wider hover:text-surface-600 transition-colors">
-                                        {order.order_number}
-                                        <svg className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
-                                    </button>
-                                </>
-                            ) : (
-                                <h1 className="text-2xl sm:text-3xl font-bold font-mono text-surface-900 tracking-tight leading-none">{order.order_number}</h1>
-                            )}
-                            <div className="receipt-hero-metadata flex flex-wrap items-center gap-2">
-                                {order.production_orders && order.production_orders.length > 0 && (
-                                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-full bg-accent-50 text-accent-700 border border-accent-200">
-                                        <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2V9M9 21H5a2 2 0 01-2-2V9m0 0h18"/></svg>
-                                        {order.production_orders.length} production order{order.production_orders.length !== 1 ? "s" : ""}
-                                    </span>
-                                )}
-                                {order.invoice_document && (
-                                    <button
-                                        type="button"
-                                        onClick={() => downloadPdf("orders", order.id, "invoice")}
-                                        disabled={pdfLoading}
-                                        className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200 hover:bg-brand-100 disabled:opacity-60"
-                                        title="Download the invoice PDF"
-                                    >
-                                        Invoice {order.invoice_document.number}
-                                    </button>
-                                )}
-                            </div>
-                        </div>
-                        <div className="receipt-hero-total">
-                            <p className="text-2xs text-surface-400 uppercase tracking-wide font-semibold mb-1">
-                                {outstanding > 0 ? "Amount Due" : "Total Charged"}
-                            </p>
-                            <p className={clsx("text-3xl sm:text-4xl font-bold tabular-nums tracking-tight",
-                                outstanding > 0 ? "text-danger" : "text-surface-900")}>
-                                {fmt(outstanding > 0 ? outstanding : order.total_amount, cc)}
-                            </p>
-                            <div className="flex items-center gap-2 mt-2.5 sm:justify-end flex-wrap">
-                                <span className={clsx("text-xs font-semibold px-3 py-1 rounded-full",
-                                    order.payment_status === "paid"    ? "bg-success-light text-success-dark" :
-                                    order.payment_status === "deposit" ? "bg-info-50 text-info-700" :
-                                    order.payment_status === "partial" ? "bg-warning-light text-warning-dark" :
-                                    "bg-surface-100 text-surface-500")}>
-                                    {order.payment_status === "deposit" ? "Deposit paid" :
-                                     order.payment_status === "partial" ? "Partially paid" :
-                                     order.payment_status === "paid"    ? "Paid in full" :
-                                     order.payment_status === "pending" ? "Unpaid" :
-                                     (order.payment_status?.replace(/_/g, " ") || "Status unavailable")}
-                                </span>
-                                <span className="font-mono text-xs text-surface-400 font-bold">{cc}</span>
-                            </div>
-                            <p className="text-2xs text-surface-400 mt-2">
-                                {new Date(order.created_at).toLocaleDateString("en-KE", { dateStyle: "long" })}
-                            </p>
-                        </div>
-                    </div>
-                </div>
-
-                {/* ── Body ─────────────────────────────────────────────────── */}
-                <div className="receipt-body">
-
-                    {/* ══ LEFT COLUMN ══════════════════════════════════════════ */}
-                    <div className="receipt-main receipt-order-content min-w-0">
-
-                        {/* Bill To / Ship To */}
-                        <div className="receipt-card receipt-customer">
-                            <div>
+                <section className="receipt-hero receipt-party-header" aria-label="Customer and staff">
+                            <div className="receipt-billing">
+                                <p className="receipt-brand">Bethany House</p>
                                 <p className="text-2xs font-bold text-surface-400 uppercase tracking-widest mb-2.5 flex items-center gap-1.5">
                                     Bill To
                                     {customerCaptured && workspace.data?.can_edit_billing && (
@@ -4581,7 +4514,7 @@ export default function OrderDetailPage() {
                                             {billingName.charAt(0).toUpperCase()}
                                         </div>
                                         <div className="space-y-0.5">
-                                            <p className="text-sm font-semibold text-surface-900">{billingName}</p>
+                                            <h1 className="receipt-customer-title">{billingName}</h1>
                                             {billingEmail && <p className="text-xs text-surface-500">{billingEmail}</p>}
                                             {(billingPhone || chatUrl) && (
                                                 <div className="flex items-center gap-2.5 pt-0.5 flex-wrap">
@@ -4596,7 +4529,6 @@ export default function OrderDetailPage() {
                                                         and a 17-digit PSID thread, so a phone-keyed link could never
                                                         reach her. The order number resolves every time. */}
                                                     {billingPhone && <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-surface-800">
-                                                        {phoneFlag && <span role="img" aria-label={`Phone country ${countryCode}`} title={`Country from phone prefix · ${countryCode}`}>{phoneFlag}</span>}
                                                         {billingPhone}
                                                     </span>}
                                                     {chatUrl && (
@@ -4641,39 +4573,53 @@ export default function OrderDetailPage() {
                                         </div>
                                     </div>
                                 )}
-                            </div>
-                            {servedBy && (
-                                <div>
-                                    <p className="text-2xs font-bold text-surface-400 uppercase tracking-widest mb-2.5">Last served by</p>
-                                    <div className="flex items-center gap-2">
-                                        <div className="w-8 h-8 rounded-lg bg-brand-50 flex items-center justify-center shrink-0 text-brand-600 font-bold text-sm">
-                                            {servedBy.charAt(0).toUpperCase()}
-                                        </div>
-                                        <p className="text-sm font-medium text-surface-700">{servedBy}</p>
-                                    </div>
-                                </div>
-                            )}
-                            {canAddPayment && (
-                                <div className="receipt-customer-payment">
-                                    <button type="button" className="receipt-action-tab receipt-action-payment" onClick={() => setShowPaymentModal(true)}>
-                                        <PaymentMethodIcon method="cash" className="h-4 w-4" />
-                                        Record payment
+                                {order.outlet_name && <p className="receipt-billing-outlet"><ReceiptChannelIcon kind={sourceChannel.kind} />{order.outlet_name}</p>}
+                            <div className="receipt-hero-metadata flex flex-wrap items-center gap-2">
+                                {order.production_orders && order.production_orders.length > 0 && (
+                                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-full bg-accent-50 text-accent-700 border border-accent-200">
+                                        <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2V9M9 21H5a2 2 0 01-2-2V9m0 0h18"/></svg>
+                                        {order.production_orders.length} production order{order.production_orders.length !== 1 ? "s" : ""}
+                                    </span>
+                                )}
+                                {order.invoice_document && (
+                                    <button
+                                        type="button"
+                                        onClick={() => downloadPdf("orders", order.id, "invoice")}
+                                        disabled={pdfLoading}
+                                        className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200 hover:bg-brand-100 disabled:opacity-60"
+                                        title="Download the invoice PDF"
+                                    >
+                                        Invoice {order.invoice_document.number}
                                     </button>
-                                </div>
+                                )}
+                            </div>
+                            </div>
+                    <div className="receipt-service">
+                        <p className="receipt-section-label">Last served by</p>
+                        {servedBy ? <div className="receipt-service-identity">
+                            <span aria-hidden="true">{servedBy.charAt(0).toUpperCase()}</span>
+                            <p>{servedBy}</p>
+                        </div> : <p className="text-xs text-surface-500">No staff recorded</p>}
+                        <p className="mt-2 text-xs text-surface-500">Placed {new Date(order.created_at).toLocaleDateString("en-KE", { dateStyle: "medium" })}</p>
+                    </div>
+                </section>
+
+                <div className="receipt-body">
+                    <div className="receipt-main receipt-order-content min-w-0">
+                        <section className="receipt-card receipt-balance-card" aria-label="Order balance">
+                            <div className="min-w-0">
+                                <p className="receipt-section-label">{outstanding > 0 ? "Amount due" : "Total charged"}</p>
+                                <p className={clsx("receipt-balance-value", outstanding > 0 ? "text-danger" : "text-surface-900")}>
+                                    {fmt(outstanding > 0 ? outstanding : order.total_amount, cc)}
+                                </p>
+                            </div>
+                            {canAddPayment && (
+                                <button type="button" className="receipt-action-tab receipt-action-payment" onClick={() => setShowPaymentModal(true)}>
+                                    <PaymentMethodIcon method="cash" className="h-4 w-4" />
+                                    Record payment
+                                </button>
                             )}
-                            {order.shipping_address ? (
-                                <div>
-                                    <p className="text-2xs font-bold text-surface-400 uppercase tracking-widest mb-2.5">Ship To</p>
-                                    <div className="text-xs text-surface-600 space-y-0.5">
-                                        <p className="font-semibold text-surface-900">{order.shipping_address.name}</p>
-                                        <p>{order.shipping_address.address_line_1}</p>
-                                        {order.shipping_address.address_line_2 && <p>{order.shipping_address.address_line_2}</p>}
-                                        <p>{order.shipping_address.city}{order.shipping_address.state ? `, ${order.shipping_address.state}` : ""}</p>
-                                        <p>{order.shipping_address.country}</p>
-                                    </div>
-                                </div>
-                            ) : null}
-                        </div>
+                        </section>
 
                         {/* Items */}
                         <div className="receipt-card receipt-items">
@@ -5019,26 +4965,6 @@ export default function OrderDetailPage() {
                                     <div className="flex justify-between text-surface-500 py-1.5 border-b border-surface-50">
                                         <span>Subtotal</span><span className="tabular-nums font-medium text-surface-700">{fmt(order.subtotal, cc)}</span>
                                     </div>
-                                    <div className="receipt-shipping-summary">
-                                        {order.shipping_amount > 0 && (
-                                            <div className="flex justify-between gap-2 text-surface-600">
-                                                <span>{order.shipping_method || "Shipping"}</span>
-                                                <span className="tabular-nums font-medium">{fmt(order.shipping_amount, cc)}</span>
-                                            </div>
-                                        )}
-                                        <div className="receipt-shipping-tabs">
-                                            {canSetShippingFee && !isDeadOrder && (
-                                                <button type="button" className="receipt-action-tab" onClick={() => setShowShippingModal(true)}>
-                                                    {order.shipping_amount > 0 ? "Edit shipping" : "Add shipping"}
-                                                </button>
-                                            )}
-                                            {canDo("shipment.view") && (
-                                                <button type="button" className="receipt-action-tab" onClick={() => setShowTrackingDialog(true)}>
-                                                    Shipping &amp; tracking
-                                                </button>
-                                            )}
-                                        </div>
-                                    </div>
                                     {(order.discount_amount > 0 || canEditItems) && (
                                         <div className="flex justify-between text-warning-dark py-1.5 border-b border-surface-50">
                                             <span className="flex items-center gap-1.5">Discount
@@ -5052,6 +4978,17 @@ export default function OrderDetailPage() {
                                                 )}
                                             </span>
                                             <span className="tabular-nums">-{fmt(order.discount_amount ?? 0, cc)}</span>
+                                        </div>
+                                    )}
+                                    {(order.shipping_amount > 0 || (canSetShippingFee && !isDeadOrder)) && (
+                                        <div className="flex justify-between gap-2 text-surface-500 py-1.5 border-b border-surface-50">
+                                            <span className="flex items-center gap-1.5">Shipping
+                                                {canSetShippingFee && !isDeadOrder && (
+                                                    <button type="button" onClick={() => setShowShippingModal(true)} className="text-brand-600 hover:underline text-2xs"
+                                                        aria-label={order.shipping_amount > 0 ? "Edit shipping" : "Add shipping"}>{order.shipping_amount > 0 ? "edit" : "+ add"}</button>
+                                                )}
+                                            </span>
+                                            <span className="text-right tabular-nums">{fmt(order.shipping_amount ?? 0, cc)}</span>
                                         </div>
                                     )}
                                     {order.tax_amount > 0 && (
@@ -5101,108 +5038,12 @@ export default function OrderDetailPage() {
                             </div>
                     {/* Order, payment and status details */}
                     <div className="receipt-sidebar receipt-metadata min-w-0">
-                        <div className="receipt-facts" aria-label="Order and payment summary">
-                            <span><b>Order</b> {order.order_number}</span><span><b>Channel</b> {sourceChannel.label}</span>
-                            <span><b>Payment</b> {receiptPaymentMethod(order.payment_method).label} · {order.payment_status === "paid" ? "Paid in full" : order.payment_status === "partial" || order.payment_status === "deposit" ? "Partially paid" : order.payment_status === "pending" ? "Pending" : (order.payment_status || "Status unavailable")}</span>
-                            <span><b>Status</b> {STATUS_FLOW[order.status]?.label ?? order.status}</span>
+                        <div className="receipt-details-actions">
+                            <button type="button" className="receipt-action-tab" onClick={() => setShowOrderDetails(true)}>More order and payment details</button>
+                            {canDo("shipment.view") && (
+                                <button type="button" className="receipt-action-tab" onClick={() => setShowTrackingDialog(true)}>Shipping &amp; tracking</button>
+                            )}
                         </div>
-                        <details className="receipt-more-details"><summary>More order and payment details</summary><div className="receipt-metadata-grid">
-
-                        {/* Order Details card */}
-                        <div className="bg-white rounded-xl border border-line overflow-hidden">
-                            <div className="px-4 py-2.5 border-b border-line bg-surface-50">
-                                <p className="text-2xs font-bold text-surface-500 uppercase tracking-widest">Order Details</p>
-                            </div>
-                            <div className="px-4 py-3 space-y-2.5 text-xs">
-                                <div className="flex justify-between items-baseline gap-2">
-                                    <span className="text-surface-400 shrink-0">Order #</span>
-                                    <span className="font-mono font-bold text-surface-900 text-right break-all">{order.order_number}</span>
-                                </div>
-                                <div className="flex justify-between gap-2">
-                                    <span className="text-surface-400 shrink-0">Channel</span>
-                                    <span className="text-surface-700 flex items-center gap-1">
-                                        <ReceiptChannelIcon kind={sourceChannel.kind} />
-                                        {sourceChannel.label}
-                                    </span>
-                                </div>
-                                {order.outlet_name && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Outlet</span><span className="text-surface-700 text-right">{order.outlet_name}</span></div>}
-                                {order.cashier_name && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Cashier</span><span className="text-surface-700">{order.cashier_name}</span></div>}
-                                <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Placed</span><span className="text-surface-700 text-right">{new Date(order.created_at).toLocaleString("en-KE", {dateStyle:"medium",timeStyle:"short"})}</span></div>
-                                {order.delivery_type && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Delivery</span><span className="text-surface-700 capitalize">{order.delivery_type}</span></div>}
-                                {order.tracking_number && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Tracking</span><span className="font-mono text-surface-700 text-right break-all">{order.tracking_number}</span></div>}
-                            </div>
-                        </div>
-
-                        {/* Payment card */}
-                        <div className="bg-white rounded-xl border border-line overflow-hidden">
-                            <div className="px-4 py-2.5 border-b border-line bg-surface-50">
-                                <p className="text-2xs font-bold text-surface-500 uppercase tracking-widest">Payment</p>
-                            </div>
-                            <div className="px-4 py-3 space-y-2.5 text-xs">
-                                <div className="flex justify-between gap-2">
-                                    <span className="text-surface-400 shrink-0">Method</span>
-                                    <span className="flex items-center gap-1.5 text-surface-700">
-                                        <PaymentMethodIcon method={order.payment_method} className="w-3.5 h-3.5 text-surface-500" />
-                                        {receiptPaymentMethod(order.payment_method).label}
-                                    </span>
-                                </div>
-                                <div className="flex justify-between gap-2">
-                                    <span className="text-surface-400 shrink-0">Status</span>
-                                    <span className={clsx("font-semibold px-2 py-0.5 rounded-full text-2xs",
-                                        order.payment_status === "paid"    ? "bg-success-light text-success-dark" :
-                                        order.payment_status === "deposit" || order.payment_status === "partial" ? "bg-warning-light text-warning-dark" :
-                                        "bg-surface-100 text-surface-500")}>
-                                        {order.payment_status === "deposit" ? "Deposit paid" : order.payment_status === "partial" ? "Partially paid" : order.payment_status === "paid" ? "Paid in full" : order.payment_status === "pending" ? "Pending" : (order.payment_status?.replace(/_/g, " ") || "Status unavailable")}
-                                    </span>
-                                </div>
-                                <div className="flex justify-between gap-2">
-                                    <span className="text-surface-400 shrink-0">Currency</span>
-                                    <span className="font-mono font-bold text-surface-700 flex items-center gap-1">{cc}{(order as any).is_international && <span className="text-info-600">🌐</span>}</span>
-                                </div>
-                                <BillCurrencyControl order={order} />
-                                {(order as any).customer_country_code && (
-                                    <div className="flex justify-between gap-2">
-                                        <span className="text-surface-400 shrink-0">Country</span>
-                                        <span className="text-surface-700 font-medium">{(order as any).customer_country_code}{(order as any).is_international && <span className="ml-1 text-2xs text-info-600">· International</span>}</span>
-                                    </div>
-                                )}
-                            </div>
-                            <div className="px-4 pb-4 pt-2 space-y-2 border-t border-surface-50">
-                                {canChangeCurrency && (
-                                    <button onClick={() => setShowCurrencyModal(true)}
-                                        className="w-full text-xs py-2 rounded-lg border border-info-200 bg-info-50 text-info-700 hover:bg-info-100 font-medium transition-colors flex items-center justify-center gap-1.5">
-                                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 21a9.004 9.004 0 008.716-6.747M12 21a9.004 9.004 0 01-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 017.843 4.582M12 3a8.997 8.997 0 00-7.843 4.582m15.686 0A11.953 11.953 0 0112 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0121 12c0 .778-.099 1.533-.284 2.253M3 12a8.96 8.96 0 01.284-2.253"/></svg>
-                                        Set Country / Currency
-                                    </button>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* Order Status card */}
-                        {canUpdateStatus && (
-                            <div className="bg-white rounded-xl border border-line overflow-hidden">
-                                <div className="px-4 py-2.5 border-b border-line bg-surface-50">
-                                    <p className="text-2xs font-bold text-surface-500 uppercase tracking-widest">Order Status</p>
-                                </div>
-                                <div className="px-4 py-3.5">
-                                    <div className="mb-3 flex items-center gap-2">
-                                        <span className={clsx("w-2 h-2 rounded-full shrink-0",
-                                            order.status === "completed"  ? "bg-success" :
-                                            order.status === "shipped"    ? "bg-accent-500" :
-                                            order.status === "confirmed"  ? "bg-info-500" :
-                                            order.status === "processing" ? "bg-brand-500" :
-                                            order.status === "pending"    ? "bg-warning" :
-                                            order.status === "cancelled"  ? "bg-danger" : "bg-surface-400")} />
-                                        <span className="text-xs font-semibold text-surface-900">{STATUS_FLOW[order.status]?.label ?? order.status}</span>
-                                    </div>
-                                    {STATUS_FLOW[order.status]?.description && (
-                                        <p className="text-2xs text-surface-400 mb-3">{STATUS_FLOW[order.status]?.description}</p>
-                                    )}
-                                </div>
-                            </div>
-                        )}
-
-                        </div></details>
                     </div>
                         </div>
 
@@ -5455,12 +5296,124 @@ export default function OrderDetailPage() {
                         <CustomerPurchases purchases={canDo("customers.insights") ? workspace.data?.purchases : null}
                             page={purchasePage} onPage={page => setPurchasePosition({orderId: id, page})}
                             isLoading={workspace.isLoading} isError={workspace.isError} />
-                        <div className="mt-3"><RecordHistory type="order" id={order.id} /></div>
                     </aside>
                 </div>
             </div>
 
             {/* Modals */}
+            {showOrderDetails && <Modal open title="Order and payment details" size="xl" onClose={() => setShowOrderDetails(false)}>
+                <div className="p-4">
+                    <div className="receipt-metadata-grid">
+                        {/* Order Details card */}
+                        <div className="bg-white rounded-xl border border-line overflow-hidden">
+                            <div className="px-4 py-2.5 border-b border-line bg-surface-50">
+                                <p className="text-2xs font-bold text-surface-500 uppercase tracking-widest">Order Details</p>
+                            </div>
+                            <div className="px-4 py-3 space-y-2.5 text-xs">
+                                <div className="flex justify-between items-baseline gap-2">
+                                    <span className="text-surface-400 shrink-0">Order #</span>
+                                    <span className="font-mono font-bold text-surface-900 text-right break-all">{order.order_number}</span>
+                                </div>
+                                <div className="flex justify-between gap-2">
+                                    <span className="text-surface-400 shrink-0">Channel</span>
+                                    <span className="text-surface-700 flex items-center gap-1">
+                                        <ReceiptChannelIcon kind={sourceChannel.kind} />
+                                        {sourceChannel.label}
+                                    </span>
+                                </div>
+                                {order.outlet_name && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Outlet</span><span className="text-surface-700 text-right">{order.outlet_name}</span></div>}
+                                {order.cashier_name && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Cashier</span><span className="text-surface-700">{order.cashier_name}</span></div>}
+                                <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Placed</span><span className="text-surface-700 text-right">{new Date(order.created_at).toLocaleString("en-KE", {dateStyle:"medium",timeStyle:"short"})}</span></div>
+                                {order.delivery_type && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Delivery</span><span className="text-surface-700 capitalize">{order.delivery_type}</span></div>}
+                                {order.tracking_number && <div className="flex justify-between gap-2"><span className="text-surface-400 shrink-0">Tracking</span><span className="font-mono text-surface-700 text-right break-all">{order.tracking_number}</span></div>}
+                            </div>
+                        </div>
+
+                        {/* Payment card */}
+                        <div className="bg-white rounded-xl border border-line overflow-hidden">
+                            <div className="px-4 py-2.5 border-b border-line bg-surface-50">
+                                <p className="text-2xs font-bold text-surface-500 uppercase tracking-widest">Payment</p>
+                            </div>
+                            <div className="px-4 py-3 space-y-2.5 text-xs">
+                                <div className="flex justify-between gap-2">
+                                    <span className="text-surface-400 shrink-0">Method</span>
+                                    <span className="flex items-center gap-1.5 text-surface-700">
+                                        <PaymentMethodIcon method={order.payment_method} className="w-3.5 h-3.5 text-surface-500" />
+                                        {receiptPaymentMethod(order.payment_method).label}
+                                    </span>
+                                </div>
+                                <div className="flex justify-between gap-2">
+                                    <span className="text-surface-400 shrink-0">Status</span>
+                                    <span className={clsx("font-semibold px-2 py-0.5 rounded-full text-2xs",
+                                        order.payment_status === "paid"    ? "bg-success-light text-success-dark" :
+                                        order.payment_status === "deposit" || order.payment_status === "partial" ? "bg-warning-light text-warning-dark" :
+                                        "bg-surface-100 text-surface-500")}>
+                                        {order.payment_status === "deposit" ? "Deposit paid" : order.payment_status === "partial" ? "Partially paid" : order.payment_status === "paid" ? "Paid in full" : order.payment_status === "pending" ? "Pending" : (order.payment_status?.replace(/_/g, " ") || "Status unavailable")}
+                                    </span>
+                                </div>
+                                <div className="flex justify-between gap-2">
+                                    <span className="text-surface-400 shrink-0">Currency</span>
+                                    <span className="font-mono font-bold text-surface-700 flex items-center gap-1">{cc}{(order as any).is_international && <span className="text-info-600">🌐</span>}</span>
+                                </div>
+                                <BillCurrencyControl order={order} />
+                                {(order as any).customer_country_code && (
+                                    <div className="flex justify-between gap-2">
+                                        <span className="text-surface-400 shrink-0">Country</span>
+                                        <span className="text-surface-700 font-medium">{(order as any).customer_country_code}{(order as any).is_international && <span className="ml-1 text-2xs text-info-600">· International</span>}</span>
+                                    </div>
+                                )}
+                            </div>
+                            <div className="px-4 pb-4 pt-2 space-y-2 border-t border-surface-50">
+                                {canChangeCurrency && (
+                                    <button onClick={() => { setShowOrderDetails(false); setShowCurrencyModal(true); }}
+                                        className="w-full text-xs py-2 rounded-lg border border-info-200 bg-info-50 text-info-700 hover:bg-info-100 font-medium transition-colors flex items-center justify-center gap-1.5">
+                                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 21a9.004 9.004 0 008.716-6.747M12 21a9.004 9.004 0 01-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 017.843 4.582M12 3a8.997 8.997 0 00-7.843 4.582m15.686 0A11.953 11.953 0 0112 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0121 12c0 .778-.099 1.533-.284 2.253M3 12a8.96 8.96 0 01.284-2.253"/></svg>
+                                        Set Country / Currency
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Order Status card */}
+                        {canUpdateStatus && (
+                            <div className="bg-white rounded-xl border border-line overflow-hidden">
+                                <div className="px-4 py-2.5 border-b border-line bg-surface-50">
+                                    <p className="text-2xs font-bold text-surface-500 uppercase tracking-widest">Order Status</p>
+                                </div>
+                                <div className="px-4 py-3.5">
+                                    <div className="mb-3 flex items-center gap-2">
+                                        <span className={clsx("w-2 h-2 rounded-full shrink-0",
+                                            order.status === "completed"  ? "bg-success" :
+                                            order.status === "shipped"    ? "bg-accent-500" :
+                                            order.status === "confirmed"  ? "bg-info-500" :
+                                            order.status === "processing" ? "bg-brand-500" :
+                                            order.status === "pending"    ? "bg-warning" :
+                                            order.status === "cancelled"  ? "bg-danger" : "bg-surface-400")} />
+                                        <span className="text-xs font-semibold text-surface-900">{STATUS_FLOW[order.status]?.label ?? order.status}</span>
+                                    </div>
+                                    {STATUS_FLOW[order.status]?.description && (
+                                        <p className="text-2xs text-surface-400 mb-3">{STATUS_FLOW[order.status]?.description}</p>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+
+                            {order.shipping_address ? (
+                                <div>
+                                    <p className="text-2xs font-bold text-surface-400 uppercase tracking-widest mb-2.5">Ship To</p>
+                                    <div className="text-xs text-surface-600 space-y-0.5">
+                                        <p className="font-semibold text-surface-900">{order.shipping_address.name}</p>
+                                        <p>{order.shipping_address.address_line_1}</p>
+                                        {order.shipping_address.address_line_2 && <p>{order.shipping_address.address_line_2}</p>}
+                                        <p>{order.shipping_address.city}{order.shipping_address.state ? `, ${order.shipping_address.state}` : ""}</p>
+                                        <p>{order.shipping_address.country}</p>
+                                    </div>
+                                </div>
+                            ) : null}
+                    </div>
+                    <div className="mt-3"><RecordHistory type="order" id={order.id} /></div>
+                </div>
+            </Modal>}
             {showTrackingDialog && (hasPendingApproval ? (
                 <Modal open title="Shipping & tracking" onClose={() => setShowTrackingDialog(false)}>
                     <p className="p-5 text-sm text-warning-dark">Shipment is on hold until pending payments are approved.</p>
@@ -5646,7 +5599,7 @@ export default function OrderDetailPage() {
                 </Modal>
             )}
 
-            {showCurrencyModal && <ChangeCurrencyModal order={order} onClose={() => setShowCurrencyModal(false)} onDone={refresh} />}
+            {showCurrencyModal && <ChangeCurrencyModal order={order} suggestedCountry={phoneCountryCode} onClose={() => setShowCurrencyModal(false)} onDone={refresh} />}
 
             {/* Every change to this order, who made it and when (super admins) */}
         </div>

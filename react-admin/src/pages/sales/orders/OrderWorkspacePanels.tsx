@@ -52,7 +52,7 @@ export function CorrectBillingModal({ orderId, workspace, onClose, onSaved }: {
 type TimelineEntry = { key: string; actor: string; action: string; date: string; details?: string | null };
 
 const timelineDay = new Intl.DateTimeFormat("en-KE", { dateStyle: "medium", timeZone: "Africa/Nairobi" });
-const timelineTime = new Intl.DateTimeFormat("en-KE", { hour: "numeric", minute: "2-digit", timeZone: "Africa/Nairobi" });
+const timelineTime = new Intl.DateTimeFormat("en-KE", { hour: "numeric", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone: "Africa/Nairobi" });
 
 export function OrderTimeline({ entries, isLoading, onAudit }: {
     entries: TimelineEntry[]; isLoading: boolean; onAudit: () => void;
@@ -78,10 +78,15 @@ export function OrderTimeline({ entries, isLoading, onAudit }: {
             {!groups.size && <p className="mt-3 text-xs text-surface-500">{isLoading ? "Loading order history…" : "No activity recorded."}</p>}
             {[...groups].map(([day, group]) => (
                 <div className="mt-4" key={day}>
-                    <p className="mb-2 text-xs font-semibold text-surface-600">{day === today ? "Today" : day}</p>
+                    <p className="mb-2 text-xs font-semibold text-surface-600">{day === today ? `Today · ${day}` : day}</p>
                     <ol className="receipt-timeline">
                         {group.map(entry => (
-                            <li className="receipt-timeline-event" key={entry.key}>
+                            <li className="receipt-timeline-event" key={entry.key} data-tone={
+                                entry.key.startsWith("status-") ? "status"
+                                    : /payment|refund|deposit/i.test(entry.action) ? "payment"
+                                    : /customer|billing/i.test(entry.action) ? "customer"
+                                    : entry.actor === "System" ? "system" : "note"
+                            }>
                                 <time dateTime={entry.date} title={day} className="receipt-timeline-time">{timelineTime.format(new Date(entry.date))}</time>
                                 <span className="receipt-timeline-node" aria-hidden="true">{entry.actor.charAt(0).toUpperCase()}</span>
                                 <div className="min-w-0">
