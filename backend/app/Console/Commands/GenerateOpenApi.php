@@ -251,6 +251,36 @@ class GenerateOpenApi extends Command
 
     /** Hand-written contracts for what a native client needs on day one. */
     private const OPERATIONS = [
+        'PUT /api/v1/admin/neema/quotations/{key}' => [
+            'description' => 'Draft, issue or revise a catalogue-priced quote tied to a verified Neema conversation.',
+            'requestBody' => ['required' => true, 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/NeemaQuotationWrite']]]],
+            'responses' => self::NEEMA_QUOTATION_RESPONSES,
+        ],
+        'POST /api/v1/admin/neema/quotations/{key}/state' => [
+            'description' => 'Read the bound quotation, invoice and issued receipts without changing them.',
+            'requestBody' => ['required' => true, 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/NeemaQuotationIdentity']]]],
+            'responses' => self::NEEMA_QUOTATION_RESPONSES,
+        ],
+        'POST /api/v1/admin/neema/quotations/{key}/accept' => [
+            'description' => 'Accept the specified revision and return its invoice. Replays return the existing invoice.',
+            'requestBody' => ['required' => true, 'content' => ['application/json' => ['schema' => ['allOf' => [
+                ['$ref' => '#/components/schemas/NeemaQuotationIdentity'],
+                ['type' => 'object', 'required' => ['expected_revision'], 'properties' => [
+                    'expected_revision' => ['type' => 'integer', 'minimum' => 0],
+                ]],
+            ]]]]],
+            'responses' => self::NEEMA_QUOTATION_RESPONSES,
+        ],
+        'POST /api/v1/quote/{token}/accept' => [
+            'description' => 'Accept a customer quotation. Neema-issued quotations require the revision shown to the customer.',
+            'requestBody' => ['content' => ['application/json' => ['schema' => ['type' => 'object', 'properties' => [
+                'expected_revision' => ['type' => 'integer', 'minimum' => 0],
+            ]]]]],
+            'responses' => [
+                '200' => ['description' => 'Invoice payment link'],
+                '409' => ['description' => 'The quotation revision changed or expired'],
+            ],
+        ],
         'PUT /api/v1/neema/contacts/{person}' => [
             'security' => [['neemaContactBridge' => []]],
             'description' => 'Link a verified Neema person to a Hub customer or return a staff review status.',
@@ -472,7 +502,66 @@ class GenerateOpenApi extends Command
         ],
     ];
 
+    private const NEEMA_QUOTATION_RESPONSES = [
+        '200' => ['description' => 'Scoped Hub quotation and linked documents', 'content' => [
+            'application/json' => ['schema' => ['$ref' => '#/components/schemas/NeemaQuotationState']],
+        ]],
+        '404' => ['description' => 'No quotation under this binding'],
+        '409' => ['description' => 'Contact, draft, revision or document state prevents this operation'],
+    ];
+
     private const SCHEMAS = [
+        'NeemaQuotationIdentity' => [
+            'type' => 'object',
+            'required' => ['conversation_id', 'person_id', 'phone'],
+            'properties' => [
+                'conversation_id' => ['type' => 'string', 'format' => 'uuid'],
+                'person_id' => ['type' => 'string', 'format' => 'uuid'],
+                'phone' => ['type' => 'string', 'pattern' => '^\+[1-9][0-9]{8,14}$'],
+            ],
+        ],
+        'NeemaQuotationItem' => [
+            'type' => 'object',
+            'required' => ['sku', 'quantity'],
+            'additionalProperties' => false,
+            'properties' => [
+                'sku' => ['type' => 'string', 'maxLength' => 100],
+                'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 10000],
+            ],
+        ],
+        'NeemaQuotationWrite' => ['allOf' => [
+            ['$ref' => '#/components/schemas/NeemaQuotationIdentity'],
+            ['type' => 'object', 'required' => ['outlet_id', 'currency', 'fulfillment', 'issue', 'items'], 'properties' => [
+                'expected_revision' => ['type' => ['integer', 'null'], 'minimum' => 0],
+                'expected_draft_version' => ['type' => ['integer', 'null'], 'minimum' => 1],
+                'outlet_id' => ['type' => 'integer', 'minimum' => 1],
+                'currency' => ['type' => 'string', 'minLength' => 3, 'maxLength' => 3],
+                'fulfillment' => ['enum' => ['collection', 'requires_review']],
+                'issue' => ['type' => 'boolean', 'description' => 'Issuance requires collection.'],
+                'items' => ['type' => 'array', 'minItems' => 1, 'maxItems' => 30,
+                    'items' => ['$ref' => '#/components/schemas/NeemaQuotationItem']],
+            ]],
+        ]],
+        'NeemaQuotationState' => [
+            'type' => 'object',
+            'required' => ['quotation_id', 'status', 'items', 'receipt_numbers'],
+            'properties' => [
+                'quotation_id' => ['type' => 'integer'],
+                'quote_number' => ['type' => ['string', 'null']],
+                'status' => ['type' => 'string'],
+                'revision' => ['type' => ['integer', 'null']],
+                'draft_version' => ['type' => ['integer', 'null']],
+                'outlet_id' => ['type' => ['integer', 'null']],
+                'currency' => ['type' => 'string'],
+                'items' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/NeemaQuotationItem']],
+                'quote_token' => ['type' => ['string', 'null']],
+                'invoice_number' => ['type' => ['string', 'null']],
+                'invoice_status' => ['type' => ['string', 'null']],
+                'pay_token' => ['type' => ['string', 'null']],
+                'receipt_numbers' => ['type' => 'array', 'items' => ['type' => 'string']],
+                'receipt_url' => ['type' => ['string', 'null'], 'format' => 'uri'],
+            ],
+        ],
         'Message' => ['type' => 'object', 'required' => ['message'], 'properties' => ['message' => ['type' => 'string']]],
         'Error'   => ['type' => 'object', 'required' => ['message'], 'properties' => [
             'message' => ['type' => 'string'],

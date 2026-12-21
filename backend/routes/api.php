@@ -1174,6 +1174,15 @@ Route::prefix('v1')->group(function () {
                 Route::post('/{id}/process-refund', [ReturnController::class, 'processRefund']);
             });
 
+            Route::middleware(['permission:quotations.view,sanctum'])->prefix('neema/quotations')->group(function () {
+                Route::put('/{key}', [\App\Http\Controllers\Api\NeemaQuotationController::class, 'write'])
+                    ->whereUuid('key')->middleware('permission:quotations.neema_manage,sanctum');
+                Route::post('/{key}/state', [\App\Http\Controllers\Api\NeemaQuotationController::class, 'state'])
+                    ->whereUuid('key')->middleware('permission:quotations.neema_manage,sanctum');
+                Route::post('/{key}/accept', [\App\Http\Controllers\Api\NeemaQuotationController::class, 'accept'])
+                    ->whereUuid('key')->middleware('permission:quotations.neema_accept,sanctum');
+            });
+
             // ── Quotations ───────────────────────────────────────────────────
             // Front of the quotation → invoice → receipt flow.
             Route::middleware(['permission:quotations.view,sanctum', 'contacts.mask:quotations.view'])->prefix('quotations')->group(function () {

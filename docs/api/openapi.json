@@ -20041,6 +20041,253 @@
                 }
             }
         },
+        "/api/v1/admin/neema/quotations/{key}": {
+            "put": {
+                "operationId": "put_v1_admin_neema_quotations_by_key",
+                "summary": "Write (NeemaQuotation)",
+                "tags": [
+                    "neema"
+                ],
+                "parameters": [
+                    {
+                        "name": "key",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "bearer": []
+                    }
+                ],
+                "x-permissions": [
+                    "quotations.view",
+                    "quotations.neema_manage"
+                ],
+                "x-staff-only": true,
+                "x-throttle": [
+                    "api",
+                    "admin-api"
+                ],
+                "description": "Draft, issue or revise a catalogue-priced quote tied to a verified Neema conversation.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/NeemaQuotationWrite"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Scoped Hub quotation and linked documents",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NeemaQuotationState"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthenticated"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/Forbidden"
+                    },
+                    "404": {
+                        "description": "No quotation under this binding"
+                    },
+                    "409": {
+                        "description": "Contact, draft, revision or document state prevents this operation"
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/ValidationError"
+                    },
+                    "423": {
+                        "$ref": "#/components/responses/Locked"
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/RateLimited"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/neema/quotations/{key}/accept": {
+            "post": {
+                "operationId": "post_v1_admin_neema_quotations_by_key_accept",
+                "summary": "Accept (NeemaQuotation)",
+                "tags": [
+                    "neema"
+                ],
+                "parameters": [
+                    {
+                        "name": "key",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "bearer": []
+                    }
+                ],
+                "x-permissions": [
+                    "quotations.view",
+                    "quotations.neema_accept"
+                ],
+                "x-staff-only": true,
+                "x-throttle": [
+                    "api",
+                    "admin-api"
+                ],
+                "description": "Accept the specified revision and return its invoice. Replays return the existing invoice.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "allOf": [
+                                    {
+                                        "$ref": "#/components/schemas/NeemaQuotationIdentity"
+                                    },
+                                    {
+                                        "type": "object",
+                                        "required": [
+                                            "expected_revision"
+                                        ],
+                                        "properties": {
+                                            "expected_revision": {
+                                                "type": "integer",
+                                                "minimum": 0
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Scoped Hub quotation and linked documents",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NeemaQuotationState"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthenticated"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/Forbidden"
+                    },
+                    "404": {
+                        "description": "No quotation under this binding"
+                    },
+                    "409": {
+                        "description": "Contact, draft, revision or document state prevents this operation"
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/ValidationError"
+                    },
+                    "423": {
+                        "$ref": "#/components/responses/Locked"
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/RateLimited"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/neema/quotations/{key}/state": {
+            "post": {
+                "operationId": "post_v1_admin_neema_quotations_by_key_state",
+                "summary": "State (NeemaQuotation)",
+                "tags": [
+                    "neema"
+                ],
+                "parameters": [
+                    {
+                        "name": "key",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "security": [
+                    {
+                        "bearer": []
+                    }
+                ],
+                "x-permissions": [
+                    "quotations.view",
+                    "quotations.neema_manage"
+                ],
+                "x-staff-only": true,
+                "x-throttle": [
+                    "api",
+                    "admin-api"
+                ],
+                "description": "Read the bound quotation, invoice and issued receipts without changing them.",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/NeemaQuotationIdentity"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Scoped Hub quotation and linked documents",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/NeemaQuotationState"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthenticated"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/Forbidden"
+                    },
+                    "404": {
+                        "description": "No quotation under this binding"
+                    },
+                    "409": {
+                        "description": "Contact, draft, revision or document state prevents this operation"
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/ValidationError"
+                    },
+                    "423": {
+                        "$ref": "#/components/responses/Locked"
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/RateLimited"
+                    }
+                }
+            }
+        },
         "/api/v1/admin/notifications": {
             "get": {
                 "operationId": "get_v1_admin_notifications",
@@ -55786,27 +56033,28 @@
                 "x-throttle": [
                     "60,1"
                 ],
+                "description": "Accept a customer quotation. Neema-issued quotations require the revision shown to the customer.",
                 "requestBody": {
                     "content": {
                         "application/json": {
                             "schema": {
                                 "type": "object",
-                                "additionalProperties": true
+                                "properties": {
+                                    "expected_revision": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                    }
+                                }
                             }
                         }
                     }
                 },
                 "responses": {
                     "200": {
-                        "description": "OK",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "type": "object",
-                                    "additionalProperties": true
-                                }
-                            }
-                        }
+                        "description": "Invoice payment link"
+                    },
+                    "409": {
+                        "description": "The quotation revision changed or expired"
                     },
                     "422": {
                         "$ref": "#/components/responses/ValidationError"
@@ -57762,6 +58010,194 @@
             }
         },
         "schemas": {
+            "NeemaQuotationIdentity": {
+                "type": "object",
+                "required": [
+                    "conversation_id",
+                    "person_id",
+                    "phone"
+                ],
+                "properties": {
+                    "conversation_id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "person_id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "phone": {
+                        "type": "string",
+                        "pattern": "^\\+[1-9][0-9]{8,14}$"
+                    }
+                }
+            },
+            "NeemaQuotationItem": {
+                "type": "object",
+                "required": [
+                    "sku",
+                    "quantity"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                    "sku": {
+                        "type": "string",
+                        "maxLength": 100
+                    },
+                    "quantity": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 10000
+                    }
+                }
+            },
+            "NeemaQuotationWrite": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/NeemaQuotationIdentity"
+                    },
+                    {
+                        "type": "object",
+                        "required": [
+                            "outlet_id",
+                            "currency",
+                            "fulfillment",
+                            "issue",
+                            "items"
+                        ],
+                        "properties": {
+                            "expected_revision": {
+                                "type": [
+                                    "integer",
+                                    "null"
+                                ],
+                                "minimum": 0
+                            },
+                            "expected_draft_version": {
+                                "type": [
+                                    "integer",
+                                    "null"
+                                ],
+                                "minimum": 1
+                            },
+                            "outlet_id": {
+                                "type": "integer",
+                                "minimum": 1
+                            },
+                            "currency": {
+                                "type": "string",
+                                "minLength": 3,
+                                "maxLength": 3
+                            },
+                            "fulfillment": {
+                                "enum": [
+                                    "collection",
+                                    "requires_review"
+                                ]
+                            },
+                            "issue": {
+                                "type": "boolean",
+                                "description": "Issuance requires collection."
+                            },
+                            "items": {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 30,
+                                "items": {
+                                    "$ref": "#/components/schemas/NeemaQuotationItem"
+                                }
+                            }
+                        }
+                    }
+                ]
+            },
+            "NeemaQuotationState": {
+                "type": "object",
+                "required": [
+                    "quotation_id",
+                    "status",
+                    "items",
+                    "receipt_numbers"
+                ],
+                "properties": {
+                    "quotation_id": {
+                        "type": "integer"
+                    },
+                    "quote_number": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "revision": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "draft_version": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "outlet_id": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/NeemaQuotationItem"
+                        }
+                    },
+                    "quote_token": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "invoice_number": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "invoice_status": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "pay_token": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "receipt_numbers": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "receipt_url": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "format": "uri"
+                    }
+                }
+            },
             "Message": {
                 "type": "object",
                 "required": [

@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Models\Quotation;
+use App\Models\SalesDocument;
 use App\Services\QuotationService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -31,10 +33,17 @@ class PublicQuotationController extends Controller
             return response()->json(['message' => 'Quotation link not found or expired.'], 404);
         }
 
-        return response()->json(['quotation' => $this->publicView($quotation)]);
+        return DB::transaction(function () use ($quotation) {
+            $current = Quotation::withoutViewerScope()->whereKey($quotation->id)->lockForUpdate()->firstOrFail();
+            if ($current->status === Quotation::VOID) {
+                return response()->json(['message' => self::VOID_MESSAGE, 'status' => Quotation::VOID], 410);
+            }
+            abort_if($current->quote_token_expires_at?->isPast(), 404);
+            return response()->json(['quotation' => $this->publicView($current->load('items'))]);
+        });
     }
 
-    public function accept(string $token): JsonResponse
+    public function accept(Request $request, string $token): JsonResponse
     {
         // Before anything else: a void quotation still points at its
         // (cancelled) order, and the branch below would hand back its pay-link.
@@ -69,7 +78,11 @@ class PublicQuotationController extends Controller
             return response()->json(['message' => 'This quotation has no items to accept.'], 422);
         }
 
-        $result = QuotationService::convertToInvoice($quotation);
+        $input = $request->validate([
+            'expected_revision' => [$quotation->neema_key ? 'required' : 'nullable', 'integer', 'min:0'],
+        ]);
+        $expected = isset($input['expected_revision']) ? (int) $input['expected_revision'] : null;
+        $result = QuotationService::convertToInvoice($quotation, expectedRevision: $expected);
 
         return response()->json([
             'message'   => 'Quotation accepted. You can now pay your invoice.',
@@ -116,6 +129,7 @@ class PublicQuotationController extends Controller
 
         return [
             'quote_number'  => $quotation->quote_number,
+            'revision'      => $quotation->documents()->where('type', SalesDocument::QUOTATION)->value('revision'),
             'status'        => $quotation->status,
             'currency_code' => $quotation->currency_code,
             'issued_at'     => optional($quotation->issued_at)->toIso8601String(),

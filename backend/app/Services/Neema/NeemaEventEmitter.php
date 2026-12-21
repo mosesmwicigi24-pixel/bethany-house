@@ -4,6 +4,8 @@ namespace App\Services\Neema;
 
 use App\Jobs\DeliverNeemaEvent;
 use App\Models\Order;
+use App\Models\Quotation;
+use App\Models\SalesDocument;
 use App\Services\PaymentLinkService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -46,6 +48,27 @@ class NeemaEventEmitter
                 'fulfillment_status' => $order->fulfillment_status,
                 'public_url' => $order->public_token ? PaymentLinkService::publicUrl($order) : null,
             ];
+
+            $managedQuote = $type === 'order.paid' && $order->sales_bucket === 'quoted'
+                ? Quotation::withoutViewerScope()->where('converted_order_id', $order->id)
+                    ->whereNotNull('neema_key')->first()
+                : null;
+            if ($managedQuote) {
+                $invoice = SalesDocument::where('type', SalesDocument::INVOICE)
+                    ->where('documentable_type', Order::class)->where('documentable_id', $order->id)->first();
+                $receipt = $invoice ? SalesDocument::where('parent_document_id', $invoice->id)
+                    ->where('type', SalesDocument::RECEIPT)->where('status', 'issued')->latest('id')->first() : null;
+                // The quotation settlement service emits after both documents
+                // are ready. An early order observer event must not win.
+                if ($invoice?->status !== 'paid' || ! $receipt) {
+                    return;
+                }
+                $event['invoice_number'] = $invoice->number;
+                $event['receipt_number'] = $receipt->number;
+                $event['quotation_conversation_id'] = $managedQuote->neema_conversation;
+                $event['quotation_person_id'] = $managedQuote->neema_person;
+                $event['payment_status'] = 'paid';
+            }
 
             if ($type === 'order.shipped') {
                 $shipment = $order->shipments()->whereNotIn('status', ['cancelled', 'failed'])

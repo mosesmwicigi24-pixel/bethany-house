@@ -27,6 +27,7 @@ const fmt = (n: number, cc = "KES") => formatMoney(n, cc);
 interface QItem { product_name: string; variant_name: string | null; quantity: number; unit_price: number; total_price: number }
 interface QuoteView {
     quote_number: string;
+    revision: number | null;
     status: string;
     currency_code: string;
     issued_at: string | null;
@@ -67,7 +68,10 @@ export default function PublicQuotationPage() {
         setAccepting(true);
         setError("");
         try {
-            const res = await api<{ pay_token: string | null }>(`/v1/quote/${token}/accept`, { method: "POST" });
+            const res = await api<{ pay_token: string | null }>(`/v1/quote/${token}/accept`, {
+                method: "POST",
+                body: JSON.stringify({expected_revision: quote?.revision}),
+            });
             if (res.pay_token) {
                 window.location.assign(`/pay/${res.pay_token}`);
             } else {
@@ -110,7 +114,7 @@ export default function PublicQuotationPage() {
                         </div>
                         <div className="text-right">
                             <div className="text-xl font-bold text-surface-900">Quotation</div>
-                            <div className="text-sm text-surface-600">{quote.quote_number}</div>
+                            <div className="text-sm text-surface-600">{quote.quote_number}{quote.revision ? ` · Rev ${quote.revision}` : ""}</div>
                             {quote.valid_until && <div className="mt-1 text-xs text-surface-500">Valid until {quote.valid_until}</div>}
                         </div>
                     </div>
@@ -122,25 +126,25 @@ export default function PublicQuotationPage() {
 
                     {/* Items */}
                     <div className="overflow-x-auto">
-                    <table className="w-full text-sm min-w-[520px]">
+                    <table className="w-full text-xs sm:text-sm">
                         <thead>
                             <tr className="border-b text-left text-xs uppercase tracking-wide text-surface-500">
                                 <th className="py-2">Description</th>
-                                <th className="py-2 text-right">Qty</th>
-                                <th className="py-2 text-right">Unit Price</th>
-                                <th className="py-2 text-right">Amount</th>
+                                <th className="py-2 pl-2 text-right">Qty</th>
+                                <th className="py-2 pl-2 text-right">Unit Price</th>
+                                <th className="py-2 pl-2 text-right">Amount</th>
                             </tr>
                         </thead>
                         <tbody>
                             {quote.items.map((it, i) => (
                                 <tr key={i} className="border-b border-surface-100">
-                                    <td className="py-2">
+                                    <td className="py-2 break-words">
                                         {it.product_name}
                                         {it.variant_name && <span className="text-xs text-surface-400"> — {it.variant_name}</span>}
                                     </td>
-                                    <td className="py-2 text-right tabular-nums">{it.quantity}</td>
-                                    <td className="py-2 text-right tabular-nums">{fmt(it.unit_price, cc)}</td>
-                                    <td className="py-2 text-right tabular-nums">{fmt(it.total_price, cc)}</td>
+                                    <td className="py-2 pl-2 text-right tabular-nums whitespace-nowrap">{it.quantity}</td>
+                                    <td className="py-2 pl-2 text-right tabular-nums whitespace-nowrap">{fmt(it.unit_price, cc)}</td>
+                                    <td className="py-2 pl-2 text-right tabular-nums whitespace-nowrap">{fmt(it.total_price, cc)}</td>
                                 </tr>
                             ))}
                         </tbody>
@@ -148,7 +152,7 @@ export default function PublicQuotationPage() {
                     </div>
 
                     {/* Totals */}
-                    <div className="mt-4 ml-auto w-64 space-y-1 text-sm">
+                    <div className="mt-4 ml-auto w-64 max-w-full space-y-1 text-sm">
                         <div className="flex justify-between text-surface-600"><span>Subtotal</span><span className="tabular-nums">{fmt(quote.totals.subtotal, cc)}</span></div>
                         <div className="flex justify-between text-surface-600"><span>Tax</span><span className="tabular-nums">{fmt(quote.totals.tax_amount, cc)}</span></div>
                         {quote.totals.shipping_amount > 0 && (

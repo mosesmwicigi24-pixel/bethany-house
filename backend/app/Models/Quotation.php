@@ -99,6 +99,11 @@ class Quotation extends Model
         'void_reason',
     ];
 
+    protected $hidden = [
+        'neema_key', 'neema_conversation', 'neema_person',
+        'neema_customer_id', 'neema_write_fingerprint', 'neema_draft_version',
+    ];
+
     protected $casts = [
         'subtotal'        => 'decimal:2',
         'discount_amount' => 'decimal:2',

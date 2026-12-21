@@ -34,6 +34,8 @@ class SyncPermissions extends Command
         'dashboard.view'           => ['View Dashboard',           'Access the main admin dashboard',            'Dashboard'],
 
         // ── Orders ──────────────────────────────────────────────────────────
+        'quotations.neema_manage'  => ['Manage Neema quotations', 'Draft, issue and revise scoped Neema quotations', 'Quotations'],
+        'quotations.neema_accept'  => ['Accept Neema quotations', 'Convert a verified revision of a scoped Neema quotation', 'Quotations'],
         'orders.receipt_lookup'    => ['Exact receipt lookup', 'Resolve a receipt against a verified phone and scoped orders', 'Orders'],
         'orders.view'              => ['View Orders',              'List and view order details',                'Orders'],
         'orders.create'            => ['Create Orders',            'Place new orders (admin side)',              'Orders'],
@@ -873,6 +875,8 @@ class SyncPermissions extends Command
             // bypass, exactly as it did while they were undeclared.
             $wildcardExcluded = [
                 'orders.receipt_lookup', // Explicit integration grant only.
+                'quotations.neema_manage',
+                'quotations.neema_accept',
                 'settings.manage_database',
                 'settings.manage',
                 'production.delete_order',

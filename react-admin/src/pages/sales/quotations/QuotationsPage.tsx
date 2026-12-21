@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post } from "@/api/client";
 import {
@@ -64,6 +64,9 @@ export default function QuotationsPage() {
     const qc = useQueryClient();
 
     const location = useLocation();
+    const navigate = useNavigate();
+    const requestedId = new URLSearchParams(location.search).get("quotation_id");
+    const quotationId = requestedId && /^[1-9]\d{0,14}$/.test(requestedId) ? Number(requestedId) : undefined;
     const [page, setPage] = useState(1);
     const [search, setSearch] = useState(() => typeof location.state?.salesSearch === "string" ? location.state.salesSearch : "");
     const [statusFilter, setStatusFilter] = useState("");
@@ -77,11 +80,12 @@ export default function QuotationsPage() {
     const params = useMemo(() => ({
         page,
         per_page: 20,
+        ...(quotationId ? { quotation_id: quotationId } : {}),
         ...(debouncedSearch ? { search: debouncedSearch } : {}),
         ...(statusFilter ? { status: statusFilter } : {}),
         ...(startDate ? { start_date: startDate } : {}),
         ...(endDate ? { end_date: endDate } : {}),
-    }), [page, debouncedSearch, statusFilter, startDate, endDate]);
+    }), [page, debouncedSearch, statusFilter, startDate, endDate, quotationId]);
 
     const { data, isLoading, isFetching, isError, refetch } = useQuery({
         queryKey: ["quotations", params],
@@ -143,6 +147,8 @@ export default function QuotationsPage() {
                 )}
             </div>
 
+            {quotationId && <button type="button" className="btn-ghost btn-sm"
+                onClick={() => navigate(location.pathname)}>Show all quotations</button>}
             <DocumentSearchFilters search={search} setSearch={(v) => { setSearch(v); setPage(1); }}
                 status={statusFilter} setStatus={(v) => { setStatusFilter(v); setPage(1); }}
                 start={startDate} setStart={(v) => { setStartDate(v); setPage(1); }}

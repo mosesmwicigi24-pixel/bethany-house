@@ -9,7 +9,6 @@ use App\Models\QuotationItem;
 use App\Services\ActivityLogService;
 use App\Support\DiscountRule;
 use App\Services\QuotationService;
-use App\Services\TaxCalculationService;
 use Illuminate\Http\JsonResponse;
 use App\Services\CurrencyPricing;
 use Illuminate\Http\Request;
@@ -24,9 +23,15 @@ class QuotationController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $request->validate(['start_date' => 'nullable|date_format:Y-m-d', 'end_date' => 'nullable|date_format:Y-m-d']);
+        $request->validate([
+            'start_date' => 'nullable|date_format:Y-m-d', 'end_date' => 'nullable|date_format:Y-m-d',
+            'quotation_id' => 'nullable|integer|min:1',
+        ]);
         $query = Quotation::query()->with(['items', 'invoiceDocument:id,number,documentable_id,status', 'voider:id,first_name,last_name'])->latest('id');
 
+        if ($request->filled('quotation_id')) {
+            $query->whereKey($request->integer('quotation_id'));
+        }
         if ($request->filled('status')) {
             $query->where('status', $request->string('status'));
         }
@@ -130,7 +135,7 @@ class QuotationController extends Controller
                 'created_by'          => $request->user()?->id,
             ]);
 
-            $this->syncItemsAndTotals($quotation, $validated['items']);
+            QuotationService::syncItemsAndTotals($quotation, $validated['items']);
 
             return $quotation;
         });
@@ -191,7 +196,7 @@ class QuotationController extends Controller
             ]);
 
             QuotationItem::where('quotation_id', $quotation->id)->delete();
-            $this->syncItemsAndTotals($quotation, $validated['items']);
+            QuotationService::syncItemsAndTotals($quotation, $validated['items']);
         });
 
     }
@@ -462,53 +467,5 @@ class QuotationController extends Controller
         // The quotation as a whole: at most 5% of its gross (it has no
         // order-level discount, so this is the lines together).
         $tally->assert($request->user());
-    }
-
-    /**
-     * Build the quotation's line items and roll up its totals, deriving tax from
-     * TaxCalculationService (same engine orders use), then persist both.
-     */
-    private function syncItemsAndTotals(Quotation $quotation, array $items): void
-    {
-        // A typed unit price keeps its cents (owner, 2026-11-16); discounts
-        // are whole (CustomerMoney). The discount limits were checked on the
-        // figures as typed.
-        $items = array_map(fn ($i) => ['unit_price' => \App\Support\CustomerMoney::price((float) $i['unit_price']),
-            'discount_amount' => \App\Support\CustomerMoney::whole((float) ($i['discount_amount'] ?? 0))] + $i, $items);
-
-        $lines = collect($items)->map(fn ($i) => [
-            'product_id'      => (int) ($i['product_id'] ?? 0),
-            'unit_price'      => (float) $i['unit_price'],
-            'quantity'        => (int) $i['quantity'],
-            'discount_amount' => (float) ($i['discount_amount'] ?? 0),
-        ])->all();
-
-        $calc = TaxCalculationService::calculateOrder($lines);
-
-        foreach ($items as $idx => $item) {
-            $line      = $calc['lines'][$idx];
-            $productId = $item['product_id'] ?? null;
-            QuotationItem::create([
-                'quotation_id'       => $quotation->id,
-                'product_id'         => $productId,
-                'product_variant_id' => $item['product_variant_id'] ?? null,
-                'sku'                => $item['sku'] ?? ($productId ? Product::find($productId)?->sku : null),
-                'product_name'       => $item['product_name'],
-                'variant_name'       => $item['variant_name'] ?? null,
-                'quantity'           => (int) $item['quantity'],
-                'unit_price'         => (float) $item['unit_price'],
-                'discount_amount'    => (float) ($item['discount_amount'] ?? 0),
-                'tax_amount'         => round((float) $line['tax_amount'], 2),
-                'total_price'        => round((float) $line['subtotal_gross'], 2),
-            ]);
-        }
-
-        $quotation->update([
-            'subtotal'        => $calc['subtotal'],
-            'discount_amount' => round(collect($items)->sum(fn ($i) => (float) ($i['discount_amount'] ?? 0)), 2),
-            'tax_amount'      => $calc['total_tax'],
-            // Grand total includes the shipping charge (already persisted on the row).
-            'total_amount'    => round($calc['total_gross'] + (float) $quotation->shipping_amount, 2),
-        ]);
     }
 }

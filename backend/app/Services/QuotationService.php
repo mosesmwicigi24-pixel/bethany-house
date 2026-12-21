@@ -4,7 +4,9 @@ namespace App\Services;
 
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\Product;
 use App\Models\Quotation;
+use App\Models\QuotationItem;
 use App\Models\SalesDocument;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -20,7 +22,8 @@ class QuotationService
     public static function issue(Quotation $quotation, ?int $userId = null): SalesDocument
     {
         return DB::transaction(function () use ($quotation, $userId) {
-            $quotation->loadMissing('items');
+            $quotation = Quotation::withoutViewerScope()->whereKey($quotation->id)->lockForUpdate()->firstOrFail();
+            $quotation->load('items');
 
             // Already issued → return the existing artifact (idempotent).
             $existing = SalesDocument::where('type', SalesDocument::QUOTATION)
@@ -30,6 +33,9 @@ class QuotationService
             if ($existing) {
                 return $existing;
             }
+
+            abort_unless(in_array($quotation->status, [Quotation::DRAFT, Quotation::SENT], true)
+                && $quotation->items->isNotEmpty(), 422, 'This quotation cannot be issued.');
 
             if (!$quotation->quote_number) {
                 $quotation->quote_number = DocumentNumberService::next('quotation');
@@ -116,33 +122,46 @@ class QuotationService
      *
      * @return array{order: Order, invoice: SalesDocument, already: bool}
      */
-    public static function convertToInvoice(Quotation $quotation, ?int $userId = null, int $dueInDays = 14): array
+    public static function convertToInvoice(Quotation $quotation, ?int $userId = null, int $dueInDays = 14, ?int $expectedRevision = null): array
     {
-        $quotation->loadMissing('items');
+        return DB::transaction(function () use ($quotation, $userId, $dueInDays, $expectedRevision) {
+            // All acceptance paths (public, staff and Neema) share this lock.
+            // Read the revision and conversion state after taking it.
+            $quotation = Quotation::withoutViewerScope()->whereKey($quotation->id)->lockForUpdate()->firstOrFail();
+            $quotation->load('items');
+            if ($expectedRevision !== null) {
+                $revision = $quotation->documents()->where('type', SalesDocument::QUOTATION)->value('revision');
+                abort_if($revision === null || (int) $revision !== $expectedRevision, 409, 'The quotation has changed. Review the latest revision.');
+                abort_if(! $quotation->converted_order_id && $quotation->quote_token_expires_at?->isPast(), 409, 'The quotation has expired.');
+            }
 
-        // A void quotation is never converted again, nor does it hand back the
-        // (cancelled) order it once became. Callers refuse it first; this is
-        // the backstop.
-        if ($quotation->status === Quotation::VOID) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                'status' => ['This quotation was voided and can no longer be accepted.'],
-            ]);
-        }
+            // A void quotation is never converted again, nor does it hand back the
+            // (cancelled) order it once became. Callers refuse it first; this is
+            // the backstop.
+            if ($quotation->status === Quotation::VOID) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'status' => ['This quotation was voided and can no longer be accepted.'],
+                ]);
+            }
 
-        if ($quotation->converted_order_id) {
-            // "Which order did this quotation already become" is a fact about
-            // the table, not about the caller — and the public accept path
-            // creates that order with no created_by at all, so a scoped clerk
-            // asking would get null and dereference it one line later.
-            $order   = Order::withoutViewerScope()->with('items')->find($quotation->converted_order_id);
-            $invoice = SalesDocument::where('type', SalesDocument::INVOICE)
-                ->where('documentable_type', Order::class)
-                ->where('documentable_id', $quotation->converted_order_id)
-                ->first();
-            return ['order' => $order, 'invoice' => $invoice, 'already' => true];
-        }
+            if ($quotation->converted_order_id) {
+                // "Which order did this quotation already become" is a fact about
+                // the table, not about the caller — and the public accept path
+                // creates that order with no created_by at all, so a scoped clerk
+                // asking would get null and dereference it one line later.
+                $order   = Order::withoutViewerScope()->with('items')->find($quotation->converted_order_id);
+                $invoice = SalesDocument::where('type', SalesDocument::INVOICE)
+                    ->where('documentable_type', Order::class)
+                    ->where('documentable_id', $quotation->converted_order_id)
+                    ->first();
+                return ['order' => $order, 'invoice' => $invoice, 'already' => true];
+            }
 
-        return DB::transaction(function () use ($quotation, $userId, $dueInDays) {
+            // Recheck here because a competing edit or withdrawal could have
+            // completed after either controller's preflight.
+            abort_unless(in_array($quotation->status, [Quotation::SENT, Quotation::ACCEPTED], true)
+                && $quotation->items->isNotEmpty(), 422, 'Issue the quotation before accepting it.');
+
             // Order number (settings prefix + random, uniqueness-checked — same as
             // OrderController) and an HMAC pay-link token.
             $prefix      = DB::table('settings')->where('key', 'order_prefix')->value('value') ?? 'ORD-';
@@ -175,7 +194,11 @@ class QuotationService
                 'payment_token'            => $paymentToken,
                 'payment_token_expires_at' => now()->addDays(max($dueInDays, 30)),
                 'created_by'               => $userId,
-            ]);
+            ] + ($quotation->neema_key ? [
+                'customer_id' => $quotation->neema_customer_id,
+                'source_channel' => 'whatsapp',
+                'delivery_type' => 'pickup',
+            ] : []));
 
             foreach ($quotation->items as $qi) {
                 OrderItem::create([
@@ -266,5 +289,53 @@ class QuotationService
                 'total_amount'    => (float) $order->total_amount,
             ],
         ];
+    }
+
+    /**
+     * Build the quotation's line items and roll up its totals, deriving tax from
+     * TaxCalculationService (same engine orders use), then persist both.
+     */
+    public static function syncItemsAndTotals(Quotation $quotation, array $items): void
+    {
+        // A typed unit price keeps its cents (owner, 2026-11-16); discounts
+        // are whole (CustomerMoney). The discount limits were checked on the
+        // figures as typed.
+        $items = array_map(fn ($i) => ['unit_price' => \App\Support\CustomerMoney::price((float) $i['unit_price']),
+            'discount_amount' => \App\Support\CustomerMoney::whole((float) ($i['discount_amount'] ?? 0))] + $i, $items);
+
+        $lines = collect($items)->map(fn ($i) => [
+            'product_id'      => (int) ($i['product_id'] ?? 0),
+            'unit_price'      => (float) $i['unit_price'],
+            'quantity'        => (int) $i['quantity'],
+            'discount_amount' => (float) ($i['discount_amount'] ?? 0),
+        ])->all();
+
+        $calc = TaxCalculationService::calculateOrder($lines);
+
+        foreach ($items as $idx => $item) {
+            $line      = $calc['lines'][$idx];
+            $productId = $item['product_id'] ?? null;
+            QuotationItem::create([
+                'quotation_id'       => $quotation->id,
+                'product_id'         => $productId,
+                'product_variant_id' => $item['product_variant_id'] ?? null,
+                'sku'                => $item['sku'] ?? ($productId ? Product::find($productId)?->sku : null),
+                'product_name'       => $item['product_name'],
+                'variant_name'       => $item['variant_name'] ?? null,
+                'quantity'           => (int) $item['quantity'],
+                'unit_price'         => (float) $item['unit_price'],
+                'discount_amount'    => (float) ($item['discount_amount'] ?? 0),
+                'tax_amount'         => round((float) $line['tax_amount'], 2),
+                'total_price'        => round((float) $line['subtotal_gross'], 2),
+            ]);
+        }
+
+        $quotation->update([
+            'subtotal'        => $calc['subtotal'],
+            'discount_amount' => round(collect($items)->sum(fn ($i) => (float) ($i['discount_amount'] ?? 0)), 2),
+            'tax_amount'      => $calc['total_tax'],
+            // Grand total includes the shipping charge (already persisted on the row).
+            'total_amount'    => round($calc['total_gross'] + (float) $quotation->shipping_amount, 2),
+        ]);
     }
 }
