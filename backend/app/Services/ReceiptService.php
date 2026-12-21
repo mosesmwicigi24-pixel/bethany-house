@@ -106,6 +106,10 @@ class ReceiptService
                 ProductSerialService::syncSoldForOrder($order);
                 if ($invoiceDoc->status !== 'paid') {
                     $invoiceDoc->update(['status' => 'paid']);
+                    if (\App\Models\Quotation::withoutViewerScope()->where('converted_order_id', $order->id)
+                        ->whereNotNull('neema_key')->exists()) {
+                        \App\Services\Neema\NeemaEventEmitter::emit($order, 'order.paid');
+                    }
                 }
             }
 
