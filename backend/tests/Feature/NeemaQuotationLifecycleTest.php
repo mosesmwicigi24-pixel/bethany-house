@@ -104,6 +104,11 @@ class NeemaQuotationLifecycleTest extends TestCase
                 'payment_number' => 'FIXTURE-QUOTE-PAY-' . $index,
                 'payment_method' => 'cash', 'currency_code' => 'KES', 'amount' => $amount, 'status' => 'paid',
             ]);
+            // Paystack commits the order before creating the receipt, so an
+            // after-commit invoice refresh can mark it paid first.
+            if ($index === 1) {
+                \App\Services\Documents\SalesDocumentRevisions::refreshInvoice($order->fresh());
+            }
             $receipt = ReceiptService::onPaymentSettled($order->fresh(), $payment);
             $this->assertNotNull($receipt);
             $state = $this->postJson($this->quotePath . '/state', $this->identity)->assertOk()->json();
@@ -117,6 +122,7 @@ class NeemaQuotationLifecycleTest extends TestCase
                         && $job->event['invoice_number'] === $accepted['invoice_number']
                         && $job->event['quotation_conversation_id'] === $this->identity['conversation_id'];
                 });
+                ReceiptService::onPaymentSettled($order->fresh(), $payment);
                 Queue::assertPushed(DeliverNeemaEvent::class, 1);
             }
         }

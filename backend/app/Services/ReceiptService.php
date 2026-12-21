@@ -78,8 +78,9 @@ class ReceiptService
             $receipt = SalesDocument::where('type', SalesDocument::RECEIPT)
                 ->where('payment_id', $payment->id)
                 ->first();
+            $createdReceipt = $receipt === null;
 
-            if (!$receipt) {
+            if ($createdReceipt) {
                 $number  = DocumentNumberService::next('receipt');
                 $receipt = SalesDocument::create([
                     'type'               => SalesDocument::RECEIPT,
@@ -104,12 +105,17 @@ class ReceiptService
             if ($order->totalPaid() + 0.01 >= (float) $order->total_amount) {
                 PosInventoryService::commitForOrder($order, $userId);
                 ProductSerialService::syncSoldForOrder($order);
-                if ($invoiceDoc->status !== 'paid') {
+                $invoiceBecamePaid = $invoiceDoc->status !== 'paid';
+                if ($invoiceBecamePaid) {
                     $invoiceDoc->update(['status' => 'paid']);
-                    if (\App\Models\Quotation::withoutViewerScope()->where('converted_order_id', $order->id)
+                }
+                // A gateway can refresh the invoice on commit before it
+                // writes the receipt. Queue the paid update at either seam,
+                // once both documents actually exist.
+                if (($createdReceipt || $invoiceBecamePaid)
+                    && \App\Models\Quotation::withoutViewerScope()->where('converted_order_id', $order->id)
                         ->whereNotNull('neema_key')->exists()) {
-                        \App\Services\Neema\NeemaEventEmitter::emit($order, 'order.paid');
-                    }
+                    \App\Services\Neema\NeemaEventEmitter::emit($order, 'order.paid');
                 }
             }
 
