@@ -30,6 +30,9 @@ final class CustomerDirectoryController extends Controller
         return DB::transaction(function () use ($request, $input) {
             if (DB::transactionLevel() === 1) {
                 DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+                // PostgreSQL's JIT compilation dominates this short, multi-source read.
+                // Limit the setting to this request's transaction.
+                DB::statement('SET LOCAL jit = off');
             }
             $query = CustomerDirectory::query();
             $searching = $request->filled('search');
