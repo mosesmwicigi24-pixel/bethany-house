@@ -151,7 +151,7 @@ jobs:
 
       - name: Typecheck and build console
         working-directory: react-admin
-        run: npm run type-check && npm run build
+        run: npm run type-check && VITE_BASE_PATH=/admin/ npm run build
 
   api-contract:
     name: API contract
