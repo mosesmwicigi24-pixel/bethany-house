@@ -31,6 +31,10 @@ Schedule::command(\App\Console\Commands\SyncChannelTouchpoints::class)
     ->timezone('Africa/Nairobi')
     ->withoutOverlapping()
     ->runInBackground();
+Schedule::command(\App\Console\Commands\SyncNeemaCustomerDirectory::class)
+    ->everyTenMinutes()
+    ->withoutOverlapping(10)
+    ->runInBackground();
 // ── Replenishment pings — daily at 10:00 Nairobi ─────────────────────────────
 // WhatsApp reorder reminders for customers the Replenishment Radar says are
 // due. Marketing sends are a CONSCIOUS OPT-IN: the closure no-ops silently

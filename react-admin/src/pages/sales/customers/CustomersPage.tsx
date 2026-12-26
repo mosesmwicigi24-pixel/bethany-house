@@ -13,6 +13,7 @@ import { useToastStore } from "@/store/toast.store";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useAuthStore } from "@/store/auth.store";
 import { saveFile } from "@/hooks/usePdfDownload";
+import CustomerDirectoryView from "./CustomerDirectoryView";
 import { useCustomerSearchTerm } from "@/hooks/useCustomerSearchTerm";
 import { Spinner } from "@/components/ui/Spinner";
 import { Modal } from "@/components/ui/Modal";
@@ -438,6 +439,7 @@ export default function CustomersPage() {
     const toast = useToastStore();
     const qc = useQueryClient();
     const [page, setPage] = useState(1);
+    const [recordsOnly, setRecordsOnly] = useState(false);
 
     const [filters, setFilters] = useState<CustomerFilters>({
         sort_by: "created_at",
@@ -521,6 +523,18 @@ export default function CustomersPage() {
     const fmt = (n: number) =>
         n.toLocaleString("en-KE", { minimumFractionDigits: 2 });
 
+    if (data?.directory_available && !recordsOnly) {
+        return <>
+            <CustomerDirectoryView
+                onRecords={() => setRecordsOnly(true)}
+                onNew={can("customers.create") ? () => setShowCreate(true) : undefined}
+                onExport={canExportContacts ? () => setShowContactsExport(true) : undefined}
+            />
+            {showContactsExport && <GoogleContactsExportModal onClose={() => setShowContactsExport(false)} />}
+            {showCreate && <CustomerFormModal onClose={() => setShowCreate(false)} onSaved={() => qc.invalidateQueries({ queryKey: ["customers"] })} />}
+        </>;
+    }
+
     return (
         <div className="flex flex-col gap-5 animate-fade-in">
             {/* ── Header ──────────────────────────────────────────────────── */}
@@ -538,7 +552,8 @@ export default function CustomersPage() {
                         )}
                     </p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                {data?.directory_available && <button className="btn-secondary" onClick={() => setRecordsOnly(false)}>All contacts</button>}
                 {canExportContacts && (
                     <button
                         onClick={() => setShowContactsExport(true)}
