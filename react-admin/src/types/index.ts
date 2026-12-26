@@ -202,6 +202,7 @@ export interface ActivityItem {
 
 /** The gate fields (permission / anyOfPermissions / allOfPermissions / superAdminOnly) — see lib/navGate. */
 export interface NavItem extends NavGate {
+  subcategory?: string
   label: string
   href: string
   icon: string
