@@ -21,7 +21,7 @@ class CustomerController extends Controller
 {
     /**
      * Columns a client may sort the customers list by. 'name' is handled
-     * specially below — it maps to the linked user's first/last name.
+     * specially below — it maps to the names displayed on the customer list.
      */
     private const SORTABLE_COLUMNS = [
         'name', 'created_at', 'updated_at', 'customer_number', 'customer_type',
@@ -143,13 +143,13 @@ class CustomerController extends Controller
         );
 
         if ($sortBy === 'name') {
-            $query->join('users', 'customers.user_id', '=', 'users.id')
-                ->orderBy('users.first_name', $sortOrder)
-                ->orderBy('users.last_name',  $sortOrder)
-                ->select('customers.*');
+            $query->orderBy('customers.first_name', $sortOrder)
+                ->orderBy('customers.last_name', $sortOrder);
         } else {
             $query->orderBy($sortBy, $sortOrder);
         }
+        // Stable page boundaries when multiple customers share a sort value.
+        $query->orderBy('customers.id', $sortOrder);
 
         if ($rich && $request->user()?->can('orders.view')) {
             // The list links only to history records the caller can also open

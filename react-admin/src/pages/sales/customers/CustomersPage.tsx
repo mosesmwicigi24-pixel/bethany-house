@@ -468,7 +468,7 @@ export default function CustomersPage() {
         setPage(1);
     }, [searchTerm]);
 
-    const { data, isLoading, isFetching } = useQuery({
+    const { data, isLoading, isFetching, isPlaceholderData, isError } = useQuery({
         queryKey: ["customers", filters, page],
         queryFn: () => customersApi.list({ ...filters, page }),
         placeholderData: (prev) => prev,
@@ -477,6 +477,14 @@ export default function CustomersPage() {
     const customers = data?.data ?? [];
     const meta = data?.meta;
     const summary = data?.summary;
+    const hasFilters = !!(filters.search || filters.status || filters.type);
+    const countLabel = hasFilters ? "matching customers" : "total customers";
+
+    useEffect(() => {
+        if (!isPlaceholderData && meta && page > meta.last_page) {
+            setPage(Math.max(1, meta.last_page));
+        }
+    }, [isPlaceholderData, meta, page]);
 
     const statusMutation = useMutation({
         mutationFn: ({
@@ -519,8 +527,10 @@ export default function CustomersPage() {
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                     <h1 className="page-title">Customers</h1>
-                    <p className="page-subtitle">
-                        {meta ? `${meta.total.toLocaleString()} customers` : ""}
+                    <p className="page-subtitle" aria-live="polite">
+                        {meta && !isPlaceholderData && !isError
+                            ? `${meta.total.toLocaleString("en-KE")} ${countLabel} · Page ${meta.current_page} of ${meta.last_page}`
+                            : isLoading || isPlaceholderData ? "Loading customer count…" : "Customer count unavailable"}
                         {isFetching && !isLoading && (
                             <span className="ml-2 text-brand-500 text-xs">
                                 Refreshing…
@@ -642,6 +652,7 @@ export default function CustomersPage() {
                             sort_by: by,
                             sort_order: order as "asc" | "desc",
                         }));
+                        setPage(1);
                     }}
                 >
                     <option value="created_at:desc">Newest first</option>
@@ -1102,25 +1113,24 @@ export default function CustomersPage() {
                 )}
 
                 {/* Pagination */}
-                {meta && meta.last_page > 1 && (
+                {meta && !isError && (
                     <div className="px-4 py-3 border-t border-line flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                         <p className="text-xs text-surface-500">
-                            Page {meta.current_page} of {meta.last_page} ·{" "}
-                            {meta.total.toLocaleString()} customers
+                            {isPlaceholderData ? "Loading page…" : `Page ${meta.current_page} of ${meta.last_page} · ${meta.total.toLocaleString("en-KE")} ${countLabel}`}
                         </p>
                         <div className="flex gap-1">
                             <button
-                                onClick={() => setPage(Math.max(1, page - 1))}
-                                disabled={page <= 1}
+                                onClick={() => setPage(Math.max(1, meta.current_page - 1))}
+                                disabled={isPlaceholderData || meta.current_page <= 1}
                                 className="btn-secondary btn-sm"
                             >
                                 ← Prev
                             </button>
                             <button
                                 onClick={() =>
-                                    setPage(Math.min(meta.last_page, page + 1))
+                                    setPage(Math.min(meta.last_page, meta.current_page + 1))
                                 }
-                                disabled={page >= meta.last_page}
+                                disabled={isPlaceholderData || meta.current_page >= meta.last_page}
                                 className="btn-secondary btn-sm"
                             >
                                 Next →
