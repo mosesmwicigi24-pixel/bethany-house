@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Customer;
 use App\Models\InventoryItem;
 use App\Models\Material;
 use App\Models\User;
@@ -228,10 +229,24 @@ class SortInjectionGuardTest extends TestCase
     {
         $this->actingWithPermissions(['customers.view']);
 
-        // `name` is the one allowed sort key that maps to a join rather than a
-        // customers column; the fix must keep that branch working.
-        $res = $this->getJson('/api/v1/admin/customers?sort_by=name&sort_order=asc');
+        $walkIn = Customer::create([
+            'customer_number' => 'CUST-SORT-1',
+            'first_name' => 'Fictional', 'last_name' => 'Walk-in',
+            'phone' => '+254700000001',
+        ]);
+        $portalUser = User::factory()->create(['first_name' => 'Fictional', 'last_name' => 'Portal']);
+        $portal = Customer::create([
+            'customer_number' => 'CUST-SORT-2', 'user_id' => $portalUser->id,
+            'first_name' => 'Fictional', 'last_name' => 'Portal',
+        ]);
 
-        $res->assertOk();
+        $base = '/api/v1/admin/customers?search=Fictional&per_page=1';
+        $this->getJson($base)->assertOk()->assertJsonPath('total', 2);
+        $this->getJson($base . '&sort_by=name&sort_order=asc')
+            ->assertOk()->assertJsonPath('total', 2)->assertJsonPath('last_page', 2)
+            ->assertJsonPath('data.0.id', $portal->id);
+        $this->getJson($base . '&sort_by=name&sort_order=asc&page=2')
+            ->assertOk()->assertJsonPath('total', 2)->assertJsonPath('current_page', 2)
+            ->assertJsonPath('data.0.id', $walkIn->id);
     }
 }

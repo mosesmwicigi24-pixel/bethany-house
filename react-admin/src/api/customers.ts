@@ -1,4 +1,5 @@
 import { api, get, post, put, del } from "./client";
+import { paginationMeta, type PaginationMeta } from "./pagination";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -116,17 +117,19 @@ export interface CustomerFilters {
 // ── API ───────────────────────────────────────────────────────────────────────
 
 export const customersApi = {
-    list: (params?: CustomerFilters) =>
-        get<{
+    list: async (params?: CustomerFilters) => {
+        const result = await get<{
             data: Customer[];
-            meta: { total: number; current_page: number; last_page: number };
-            summary: {
+            meta?: PaginationMeta;
+            summary?: {
                 total: number;
                 active: number;
                 inactive: number;
                 new_this_month: number;
             };
-        }>("/v1/admin/customers", { params: params as Record<string, string> }),
+        } & Partial<PaginationMeta>>("/v1/admin/customers", { params: params as Record<string, string> });
+        return { ...result, meta: paginationMeta(result) };
+    },
 
     get: (id: number) =>
         get<{ customer: Customer; stats: CustomerStats }>(
