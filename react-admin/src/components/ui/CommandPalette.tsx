@@ -22,12 +22,13 @@
  *   Returns: { results: SearchResult[] }
  */
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { clsx } from "clsx";
 import { get } from "@/api/client";
 import { usePermissions } from "@/hooks/usePermissions";
 import { gateAllows, type NavGate } from "@/lib/navGate";
+import { NAV } from "@/components/layout/Sidebar";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -201,7 +202,24 @@ export function CommandPalette() {
     const navigate = useNavigate();
     const { can, isSuperAdmin } = usePermissions();
     // Only the shortcuts this user may open — same rule as Sidebar and routes.
-    const shortcuts = NAV_SHORTCUTS.filter((n) => gateAllows(n, { can, isSuperAdmin }));
+    const shortcuts = [
+        ...NAV_SHORTCUTS.map((shortcut) => {
+            const group = NAV.find((entry) => entry.items.some((item) => item.href === shortcut.href));
+            const item = group?.items.find((entry) => entry.href === shortcut.href);
+            return item && group ? {
+                ...item,
+                label: shortcut.label,
+                icon: shortcut.icon,
+                keywords: [...shortcut.keywords, item.label.toLowerCase(), group.label.toLowerCase(), item.subcategory?.toLowerCase() ?? ""],
+            } : shortcut;
+        }),
+        ...NAV.flatMap((group) => group.items
+            .filter((item) => !NAV_SHORTCUTS.some((shortcut) => shortcut.href === item.href))
+            .map((item) => ({
+                ...item,
+                keywords: [group.label.toLowerCase(), item.subcategory?.toLowerCase() ?? ""],
+            }))),
+    ].filter((n) => gateAllows(n, { can, isSuperAdmin }));
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState("");
     const [results, setResults] = useState<SearchResult[]>([]);
@@ -294,7 +312,7 @@ export function CommandPalette() {
     }
 
     // Keyboard navigation
-    const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    const handleKeyDown = (e: React.KeyboardEvent) => {
         if (e.key === "ArrowDown") {
             e.preventDefault();
             setActiveIndex((i) => Math.min(i + 1, allItems.length - 1));
@@ -306,7 +324,7 @@ export function CommandPalette() {
             const href = "href" in item ? item.href : "";
             if (href) { navigate(href); trackRecentPage(href); setOpen(false); }
         }
-    }, [allItems, activeIndex, navigate]);
+    };
 
     const selectItem = (item: AnyItem) => {
         const href = "href" in item ? item.href : "";

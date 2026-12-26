@@ -774,7 +774,7 @@ class SyncPermissions extends Command
         'outlet_manager'      => ['inventory.approve', 'expenses.delete', 'outlets.edit',
                                   // No report files (Phase 3A).
                                   'reports.export', 'reports.export_supply'],
-        'pos_clerk'           => ['expenses.view', 'expenses.create'],
+        'pos_clerk'           => ['expenses.view', 'expenses.create', 'expenses.approve', 'expenses.budgets'],
     ];
 
     /**

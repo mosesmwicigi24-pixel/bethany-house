@@ -23,20 +23,18 @@ function formatRoleName(raw: string): string {
 
 // ─── Navigation definition ────────────────────────────────────────────────────
 export const NAV: NavGroup[] = [
-    // ── Workspace ────────────────────────────────────────────────────────────
-    // Personal / at-a-glance items. Dashboard is the true "overview"; Approvals
-    // sits here because it spans procurement AND payment workflows and needs
-    // visibility for all roles that action it daily.
     {
         label: "Workspace",
         items: [
             {
+                subcategory: "Overview & Approvals",
                 label: "Dashboard",
                 href: "/dashboard",
                 icon: "dashboard",
                 permission: "dashboard.view",
             },
             {
+                subcategory: "Overview & Approvals",
                 label: "Approvals",
                 href: "/approvals",
                 icon: "approvals",
@@ -48,12 +46,14 @@ export const NAV: NavGroup[] = [
                 anyOfPermissions: ["procurement.approve", "inventory.approve", "expenses.approve", "approvals.finance_sign", "payments.void", "payments.reassign", "payments.approve_international", "payments.request_void", "payments.request_reassign", "procurement.create", "inventory.adjust", "inventory.transfer", "expenses.create", "products.edit", "products.edit_cost", "orders.set_deposit", "settings.financial_propose", "settings.pricing_rate_propose"],
             },
             {
+                subcategory: "Communication & Staff Directory",
                 label: "Notifications",
                 href: "/notifications",
                 icon: "notifications",
                 permission: "notifications.view",
             },
             {
+                subcategory: "Communication & Staff Directory",
                 label: "Messages",
                 href: "/comms",
                 icon: "messages",
@@ -61,149 +61,139 @@ export const NAV: NavGroup[] = [
                 // (every staff account messages; threads are as private as
                 // their record). A slug here would be one the API never checks.
             },
+            { subcategory: "Communication & Staff Directory", label: "Colleagues", href: "/colleagues", icon: "people" },
         ],
     },
-
-    // ── My Workday (People C1; renamed from "Me", owner 2026-11-14) ───────────
-    // Every staff member's own things. All ungated: each API is the person's
-    // own record (time clock, roster, leave, timesheet, payslips, advances).
     {
         label: "My Workday",
         items: [
-            { label: "Today", href: "/me", icon: "clock" },
-            { label: "Updates", href: "/updates", icon: "notifications" },
-            { label: "Checklists", href: "/forms", icon: "approvals" },
-            { label: "Handbook", href: "/handbook", icon: "people" },
-            { label: "Training", href: "/courses", icon: "approvals" },
-            { label: "To sign", href: "/me/sign", icon: "people" },
-            { label: "To-dos", href: "/todos", icon: "approvals" },
-            { label: "Colleagues", href: "/colleagues", icon: "people" },
-            { label: "Clock in", href: "/me/clock", icon: "clock" },
-            { label: "My shifts", href: "/me/shifts", icon: "calendar" },
-            { label: "My leave", href: "/me/leave", icon: "calendar" },
-            { label: "My hours", href: "/me/timesheet", icon: "clock" },
-            { label: "My payslips", href: "/me/payslips", icon: "expenses" },
-            { label: "My advances", href: "/me/advances", icon: "imprest" },
+            { subcategory: "My Day & Tasks", label: "Today", href: "/me", icon: "clock" },
+            { subcategory: "My Day & Tasks", label: "Updates", href: "/updates", icon: "notifications" },
+            { subcategory: "My Day & Tasks", label: "Checklists", href: "/forms", icon: "approvals" },
+            { subcategory: "My Day & Tasks", label: "To-dos", href: "/todos", icon: "approvals" },
+            {
+                subcategory: "My Day & Tasks",
+                label: "My Tasks",
+                href: "/production/my-tasks",
+                icon: "tasks",
+                permission: "production.worker",
+            },
+            { subcategory: "Learning & Sign-offs", label: "Handbook", href: "/handbook", icon: "people" },
+            { subcategory: "Learning & Sign-offs", label: "Training", href: "/courses", icon: "approvals" },
+            { subcategory: "Learning & Sign-offs", label: "To sign", href: "/me/sign", icon: "people" },
         ],
     },
-
-    // ── People (People C1) ────────────────────────────────────────────────────
-    // The manager's, HR's and finance's screens, out of Setup. Permissions as
-    // before: attendance.view_team reads the team, hr.view the files,
-    // payroll.view the pay; each page hides its buttons without the write key.
     {
-        label: "People",
+        label: "Employee Self-Service",
         items: [
-            { label: "Overview", href: "/people/overview", icon: "dashboard", permission: "attendance.view_team" },
-            { label: "Requests", href: "/people/requests", icon: "approvals", permission: "attendance.view_team" },
-            { label: "Attendance", href: "/settings/attendance", icon: "attendance", permission: "attendance.view_team" },
-            { label: "Checklists", href: "/people/forms", icon: "approvals", permission: "forms.manage" },
-            { label: "Roster", href: "/roster", icon: "calendar", permission: "attendance.view_team" },
-            { label: "Timesheets", href: "/timesheets", icon: "clock", anyOfPermissions: ["attendance.view_team", "timesheets.lock"] },
-            { label: "Leave", href: "/leave", icon: "calendar", permission: "attendance.view_team" },
-            { label: "Employee files", href: "/people", icon: "people", permission: "hr.view" },
-            { label: "Payroll", href: "/payroll", icon: "expenses", permission: "payroll.view" },
+            { subcategory: "Time & Leave", label: "Clock in", href: "/me/clock", icon: "clock" },
+            { subcategory: "Time & Leave", label: "My shifts", href: "/me/shifts", icon: "calendar" },
+            { subcategory: "Time & Leave", label: "My leave", href: "/me/leave", icon: "calendar" },
+            { subcategory: "Time & Leave", label: "My hours", href: "/me/timesheet", icon: "clock" },
+            { subcategory: "Pay & Advances", label: "My payslips", href: "/me/payslips", icon: "expenses" },
+            { subcategory: "Pay & Advances", label: "My advances", href: "/me/advances", icon: "imprest" },
         ],
     },
-
-    // ── Catalog ───────────────────────────────────────────────────────────────
     {
-        label: "Catalog",
+        label: "Human Resources",
         items: [
-            {
-                label: "Products",
-                href: "/catalogue/products",
-                icon: "products",
-                permission: "products.view",
-            },
-            {
-                label: "Product clips",
-                href: "/catalogue/products/clips",
-                icon: "products",
-                permission: "products.edit_any",
-            },
-            {
-                label: "Categories",
-                href: "/catalogue/categories",
-                icon: "categories",
-                permission: "products.view",
-            },
+            { subcategory: "Team Management", label: "Overview", href: "/people/overview", icon: "dashboard", permission: "attendance.view_team" },
+            { subcategory: "Team Management", label: "Requests", href: "/people/requests", icon: "approvals", permission: "attendance.view_team" },
+            { subcategory: "Team Management", label: "Attendance", href: "/settings/attendance", icon: "attendance", permission: "attendance.view_team" },
+            { subcategory: "Team Management", label: "Checklists", href: "/people/forms", icon: "approvals", permission: "forms.manage" },
+            { subcategory: "Team Management", label: "Roster", href: "/roster", icon: "calendar", permission: "attendance.view_team" },
+            { subcategory: "Team Management", label: "Timesheets", href: "/timesheets", icon: "clock", anyOfPermissions: ["attendance.view_team", "timesheets.lock"] },
+            { subcategory: "Team Management", label: "Leave", href: "/leave", icon: "calendar", permission: "attendance.view_team" },
+            { subcategory: "Employee Records", label: "Employee files", href: "/people", icon: "people", permission: "hr.view" },
         ],
     },
-
-    // ── Sales ─────────────────────────────────────────────────────────────────
     {
-        label: "Sales",
+        label: "Retail Operations",
         items: [
             {
+                subcategory: "Point of Sale",
                 label: "POS",
                 href: "/pos",
                 icon: "pos",
                 permission: "pos.access",
             },
             {
-                label: "Search all sales",
-                href: "/sales/search",
-                icon: "sales-search",
-                anyOfPermissions: ["orders.view", "quotations.view"],
-            },
-            {
+                subcategory: "Point of Sale",
                 label: "Till Sales",
                 href: "/sales/pos-orders",
                 icon: "orders",
                 permission: "orders.view",
             },
             {
+                subcategory: "Till Management",
+                label: "Tills",
+                href: "/pos/tills",
+                icon: "eod-reports",
+                // Count, verify, reconcile, correct (Phase 4B). Same gate as
+                // the API's tills group; each step inside has its own key.
+                anyOfPermissions: ["pos.access", "pos.tills_view_all", "pos.reconcile", "pos.till_correction"],
+            },
+        ],
+    },
+    {
+        label: "Sales & Order Management",
+        items: [
+            {
+                subcategory: "Sales Orders",
+                label: "Search all sales",
+                href: "/sales/search",
+                icon: "sales-search",
+                anyOfPermissions: ["orders.view", "quotations.view"],
+            },
+            {
+                subcategory: "Sales Orders",
                 label: "Web Orders",
                 href: "/sales/online-orders",
                 icon: "orders",
                 permission: "orders.view",
             },
             {
+                subcategory: "Sales Orders",
                 label: "Chat Orders",
                 href: "/sales/whatsapp-orders",
                 icon: "orders",
                 permission: "orders.view",
             },
             {
+                subcategory: "Sales Orders",
                 label: "Quoted Sales",
                 href: "/sales/quoted-orders",
                 icon: "orders",
                 permission: "orders.view",
             },
             {
+                subcategory: "Sales Orders",
                 label: "Pending Queue",
                 href: "/sales/pending-queue",
                 icon: "orders",
                 permission: "orders.view",
             },
             {
+                subcategory: "Quotations & Invoices",
                 label: "Quotations",
                 href: "/sales/quotations",
                 icon: "orders",
                 permission: "quotations.view",
             },
             {
+                subcategory: "Quotations & Invoices",
                 label: "Invoices",
                 href: "/sales/invoices",
                 icon: "orders",
                 permission: "orders.view",
             },
+        ],
+    },
+    {
+        label: "Customer Management",
+        items: [
             {
-                label: "Interest Carts",
-                href: "/sales/interest-carts",
-                icon: "orders",
-                // Pipeline lookup for Neema's "cart BH-…" WhatsApp handoffs —
-                // whoever answers the till answers the handoff.
-                permission: "orders.view",
-            },
-            {
-                label: "Shipments",
-                href: "/sales/shipments",
-                icon: "shipments",
-                permission: "shipment.view",
-            },
-            {
+                subcategory: "Customer Directory",
                 label: "Customers",
                 href: "/sales/customers",
                 icon: "customers",
@@ -215,67 +205,70 @@ export const NAV: NavGroup[] = [
                 permission: "customers.view",
             },
             {
-                label: "Balances",
-                href: "/pos/outstanding-balances",
-                icon: "eod-reports",
-                // Chasing what customers owe is a manager's job, not a
-                // cashier's.
-                permission: "receivables.view",
-            },
-            {
-                label: "Tills",
-                href: "/pos/tills",
-                icon: "eod-reports",
-                // Count, verify, reconcile, correct (Phase 4B). Same gate as
-                // the API's tills group; each step inside has its own key.
-                anyOfPermissions: ["pos.access", "pos.tills_view_all", "pos.reconcile", "pos.till_correction"],
-            },
-            {
-                label: "EoD Reports",
-                href: "/pos/eod-reports",
-                icon: "eod-reports",
-                // Its own key since Phase 1C — was settings.view, which tied
-                // reviewing takings to reading Setup. Finance holds it too.
-                permission: "pos.eod_review",
-            },
-            {
-                label: "EoD Settings",
-                href: "/pos/eod-settings",
-                icon: "eod-settings",
-                // The settings API sits inside the till group (pos.access)
-                // and saving is settings.edit.
-                allOfPermissions: ["pos.access", "settings.edit"],
+                subcategory: "Enquiry Pipeline",
+                label: "Interest Carts",
+                href: "/sales/interest-carts",
+                icon: "orders",
+                // Pipeline lookup for Neema's "cart BH-…" WhatsApp handoffs —
+                // whoever answers the till answers the handoff.
+                permission: "orders.view",
             },
         ],
     },
-
-    // ── Production ────────────────────────────────────────────────────────────
-    // Ordered to mirror the production workflow:
-    //   Bill of Materials → Orders → WIP → QC → My Tasks
-    // Auto-Assignees and Production Stages are configuration items and have
-    // been moved to Setup where they belong.
     {
-        label: "Production",
+        label: "Product Catalog",
         items: [
             {
-                label: "My Tasks",
-                href: "/production/my-tasks",
-                icon: "tasks",
-                permission: "production.worker",
+                subcategory: "Products & Categories",
+                label: "Products",
+                href: "/catalogue/products",
+                icon: "products",
+                permission: "products.view",
             },
             {
+                subcategory: "Products & Categories",
+                label: "Categories",
+                href: "/catalogue/categories",
+                icon: "categories",
+                permission: "products.view",
+            },
+            {
+                subcategory: "Product Media",
+                label: "Product clips",
+                href: "/catalogue/products/clips",
+                icon: "products",
+                permission: "products.edit_any",
+            },
+        ],
+    },
+    {
+        label: "Production & Fulfilment",
+        items: [
+            {
+                subcategory: "Production Planning & Progress",
                 label: "Production Orders",
                 href: "/production/orders",
                 icon: "production",
                 permission: "production.view",
             },
             {
+                subcategory: "Production Planning & Progress",
                 label: "Work In Progress",
                 href: "/production/wip",
                 icon: "wip",
                 permission: "production.view",
             },
             {
+                subcategory: "Production Planning & Progress",
+                label: "Calendar",
+                href: "/production/calendar",
+                icon: "calendar",
+                // /admin/production/schedule is production.view, which every
+                // raise_order holder also has (PermissionDependencyService).
+                permission: "production.view",
+            },
+            {
+                subcategory: "Quality & Materials",
                 label: "Quality Control",
                 href: "/production/qc",
                 icon: "qc",
@@ -285,14 +278,7 @@ export const NAV: NavGroup[] = [
                 anyOfPermissions: ["production.submit_qc", "production.approve_qc"],
             },
             {
-                label: "Calendar",
-                href: "/production/calendar",
-                icon: "calendar",
-                // /admin/production/schedule is production.view, which every
-                // raise_order holder also has (PermissionDependencyService).
-                permission: "production.view",
-            },
-            {
+                subcategory: "Quality & Materials",
                 label: "Bill of Materials",
                 href: "/production/bom",
                 icon: "bom",
@@ -300,71 +286,81 @@ export const NAV: NavGroup[] = [
                 // which handed the costing page to every till clerk.
                 permission: "production.view_bom",
             },
+            {
+                subcategory: "Dispatch & Delivery",
+                label: "Shipments",
+                href: "/sales/shipments",
+                icon: "shipments",
+                permission: "shipment.view",
+            },
         ],
     },
-
-    // ── Inventory ─────────────────────────────────────────────────────────────
     {
         label: "Inventory",
         items: [
             {
+                subcategory: "Stock Overview",
                 label: "Stock Levels",
                 href: "/inventory/stock-levels",
                 icon: "stock",
                 permission: "inventory.view",
             },
             {
+                subcategory: "Stock Overview",
                 label: "Product Serials",
                 href: "/inventory/serials",
                 icon: "stock",
                 permission: "inventory.view",
             },
             {
-                label: "Stock Adjustments",
-                href: "/inventory/adjustments",
-                icon: "adjustments",
-                permission: "inventory.view",
-            },
-            {
-                label: "Stock Transfers",
-                href: "/inventory/transfers",
-                icon: "transfers",
-                permission: "inventory.view",
-            },
-            {
+                subcategory: "Stock Overview",
                 label: "Raw Materials",
                 href: "/inventory/materials",
                 icon: "materials",
                 permission: "inventory.view",
             },
             {
+                subcategory: "Stock Overview",
                 label: "Low Stock Alerts",
                 href: "/inventory/low-stock",
                 icon: "alerts",
                 permission: "inventory.view",
             },
+            {
+                subcategory: "Stock Movements",
+                label: "Stock Adjustments",
+                href: "/inventory/adjustments",
+                icon: "adjustments",
+                permission: "inventory.view",
+            },
+            {
+                subcategory: "Stock Movements",
+                label: "Stock Transfers",
+                href: "/inventory/transfers",
+                icon: "transfers",
+                permission: "inventory.view",
+            },
         ],
     },
-
-    // ── Procurement ───────────────────────────────────────────────────────────
-    // Approvals removed from here - promoted to Workspace so finance staff
-    // who only have payments.approve_international can find it.
     {
         label: "Procurement",
         items: [
             {
-                label: "Purchase Orders",
-                href: "/procurement/purchase-orders",
-                icon: "purchase-orders",
-                permission: "procurement.view",
-            },
-            {
+                subcategory: "Suppliers & Purchasing",
                 label: "Suppliers",
                 href: "/procurement/suppliers",
                 icon: "suppliers",
                 permission: "procurement.view",
             },
             {
+                subcategory: "Suppliers & Purchasing",
+                label: "Purchase Orders",
+                href: "/procurement/purchase-orders",
+                icon: "purchase-orders",
+                permission: "procurement.view",
+            },
+            {
+                subcategory: "Receiving & Returns",
                 label: "Goods Receipt",
                 href: "/procurement/goods-receipt",
                 icon: "grn",
@@ -373,6 +369,7 @@ export const NAV: NavGroup[] = [
                 permission: "procurement.view",
             },
             {
+                subcategory: "Receiving & Returns",
                 label: "Purchase Returns",
                 href: "/procurement/returns",
                 icon: "returns",
@@ -380,48 +377,50 @@ export const NAV: NavGroup[] = [
             },
         ],
     },
-
-    // ── Expenses ──────────────────────────────────────────────────────────────
-    // Renamed from "Finance" to match actual scope (expenses only).
-    // "Categories & Budgets" is configuration and has been moved to Setup.
     {
-        label: "Expenses",
+        label: "Finance",
         items: [
             {
+                subcategory: "Payments & Receivables",
+                label: "Payment Transactions",
+                href: "/finance/transactions",
+                icon: "transactions",
+                // NOT payments.view — every cashier holds that so they can
+                // record a takings. The ledger has its own permission.
+                permission: "payments.transactions",
+            },
+            {
+                subcategory: "Payments & Receivables",
+                label: "Balances",
+                href: "/pos/outstanding-balances",
+                icon: "eod-reports",
+                // Chasing what customers owe is a manager's job, not a
+                // cashier's.
+                permission: "receivables.view",
+            },
+            {
+                subcategory: "Expenses & Imprest",
                 label: "Expenses",
                 href: "/expenses",
                 icon: "expenses",
                 permission: "expenses.view",
             },
             {
+                subcategory: "Expenses & Imprest",
                 // The petty-cash float: balance, top-ups, cash counts.
                 label: "Imprest",
                 href: "/expenses/imprest",
                 icon: "imprest",
                 permission: "expenses.view",
             },
-            {
-                label: "Categories",
-                href: "/expenses/settings",
-                icon: "budget",
-                permission: "expenses.budgets",
-            },
-            {
-                label: "Analytics",
-                href: "/expenses/analytics",
-                icon: "reports",
-                // /admin/expenses/summary is expenses.view. (Clerks no
-                // longer hold expenses at all since Phase 2.)
-                permission: "expenses.view",
-            },
+            { subcategory: "Payroll", label: "Payroll", href: "/payroll", icon: "expenses", permission: "payroll.view" },
         ],
     },
-
-    // ── Marketing ─────────────────────────────────────────────────────────────
     {
-        label: "Marketing",
+        label: "Marketing & Storefront",
         items: [
             {
+                subcategory: "Campaigns & Seasons",
                 label: "Seasons",
                 href: "/marketing/seasons",
                 icon: "calendar",
@@ -430,19 +429,14 @@ export const NAV: NavGroup[] = [
                 permission: "marketing.view",
             },
             {
+                subcategory: "Campaigns & Seasons",
                 label: "Campaigns",
                 href: "/marketing/campaigns",
                 icon: "taxes",
                 permission: "marketing.view",
             },
-        ],
-    },
-
-    // ── Home Front Customization ────────────────────────────────────────────────
-    {
-        label: "Home Front Customization",
-        items: [
             {
+                subcategory: "Storefront Content",
                 label: "Home Page",
                 href: "/home-front/home",
                 icon: "dashboard",
@@ -451,6 +445,7 @@ export const NAV: NavGroup[] = [
                 permission: "marketing.view",
             },
             {
+                subcategory: "Storefront Content",
                 label: "Product Pages",
                 href: "/home-front/products",
                 icon: "products",
@@ -458,12 +453,42 @@ export const NAV: NavGroup[] = [
             },
         ],
     },
-
-    // ── Insights ───────────────────────────────────────────────────────────────
     {
-        label: "Insights",
+        label: "Reports",
         items: [
+            { subcategory: "Sales Reports", label: "Sales & Orders",          href: "/reports/sales",       icon: "orders",          permission: "reports.sales" },
+            { subcategory: "Financial Reports", label: "Finance & Cash",          href: "/reports/finance",     icon: "expenses",        permission: "reports.financial" },
             {
+                subcategory: "Financial Reports",
+                label: "EoD Reports",
+                href: "/pos/eod-reports",
+                icon: "eod-reports",
+                // Its own key since Phase 1C — was settings.view, which tied
+                // reviewing takings to reading Setup. Finance holds it too.
+                permission: "pos.eod_review",
+            },
+            {
+                subcategory: "Financial Reports",
+                label: "Analytics",
+                href: "/expenses/analytics",
+                icon: "reports",
+                // /admin/expenses/summary is expenses.view. (Clerks no
+                // longer hold expenses at all since Phase 2.)
+                permission: "expenses.view",
+            },
+            { subcategory: "Operations & Staff Reports", label: "Production & Fulfilment", href: "/reports/production",  icon: "production",      permission: "reports.production" },
+            { subcategory: "Operations & Staff Reports", label: "Inventory",               href: "/reports/inventory",   icon: "stock",           permission: "reports.inventory" },
+            { subcategory: "Operations & Staff Reports", label: "Procurement & Suppliers", href: "/reports/procurement", icon: "purchase-orders", permission: "reports.procurement" },
+            { subcategory: "Operations & Staff Reports", label: "Staff, Outlets & Performance", href: "/reports/performance", icon: "outlets", permission: "reports.performance" },
+        ],
+    },
+    {
+        label: "Analytics & Audit",
+        items: [
+            { subcategory: "Executive & Customer Analytics", label: "Executive Overview",      href: "/reports",             icon: "reports",         permission: "reports.executive" },
+            { subcategory: "Executive & Customer Analytics", label: "Customers & Neema",       href: "/reports/customers",   icon: "customers",       permission: "reports.customers" },
+            {
+                subcategory: "Executive & Customer Analytics",
                 label: "Storefront Insights",
                 href: "/insights",
                 icon: "countries",
@@ -471,73 +496,23 @@ export const NAV: NavGroup[] = [
                 // Customers & Neema (was reports.view; Phase 3A).
                 permission: "reports.customers",
             },
+            { subcategory: "Business Intelligence", label: "Signals",                 href: "/reports/signals",     icon: "intelligence",    permission: "reports.signals" },
+            { subcategory: "Business Intelligence", label: "Business Explorer",       href: "/reports/explorer",    icon: "layers",          permission: "reports.explorer" },
+            { subcategory: "Audit & Data Quality", label: "Audit & Data Quality",    href: "/reports/data-quality", icon: "qc",             permission: "reports.data_quality" },
         ],
     },
-
-    // ── Finance ───────────────────────────────────────────────────────────────
-    // Both money views live together: the raw payment ledger and the analytical
-    // Financial Report (P&L / expenses / tax / cash flow — was "Finance" under
-    // Reports, which read as a confusing duplicate of this section).
     {
-        label: "Finance",
+        label: "Business Settings",
         items: [
             {
-                label: "Payment Transactions",
-                href: "/finance/transactions",
-                icon: "transactions",
-                // NOT payments.view — every cashier holds that so they can
-                // record a takings. The ledger has its own permission.
-                permission: "payments.transactions",
-            },
-            // The Financial Report moved into Reports as "Finance & Cash"
-            // (reports consolidation, 2026-10-01).
-        ],
-    },
-
-    // ── Reports ───────────────────────────────────────────────────────────────
-    // The consolidated Reports module (owner brief, 2026-10-01): a few deep
-    // pages, each answering one management question, instead of many shallow
-    // ones. Unconfirmed Orders is a tab of Sales & Orders; Neema, Channels and
-    // Geography are tabs of Customers & Neema; the Intelligence group's Signals
-    // is a Reports page. The Business Explorer and Data Quality join this list
-    // when they are built — never as empty pages.
-    {
-        label: "Reports",
-        items: [
-            // One permission per page (Role Hardening Plan §6, Phase 3A) — the
-            // same slug each page's API checks (report.page:<page>).
-            { label: "Executive Overview",      href: "/reports",             icon: "reports",         permission: "reports.executive" },
-            { label: "Sales & Orders",          href: "/reports/sales",       icon: "orders",          permission: "reports.sales" },
-            { label: "Customers & Neema",       href: "/reports/customers",   icon: "customers",       permission: "reports.customers" },
-            { label: "Finance & Cash",          href: "/reports/finance",     icon: "expenses",        permission: "reports.financial" },
-            { label: "Production & Fulfilment", href: "/reports/production",  icon: "production",      permission: "reports.production" },
-            { label: "Inventory",               href: "/reports/inventory",   icon: "stock",           permission: "reports.inventory" },
-            { label: "Procurement & Suppliers", href: "/reports/procurement", icon: "purchase-orders", permission: "reports.procurement" },
-            { label: "Staff, Outlets & Performance", href: "/reports/performance", icon: "outlets", permission: "reports.performance" },
-            // Signals' feeds (/admin/intelligence/*) check reports.signals on
-            // top of each card's module permission.
-            { label: "Signals",                 href: "/reports/signals",     icon: "intelligence",    permission: "reports.signals" },
-            { label: "Business Explorer",       href: "/reports/explorer",    icon: "layers",          permission: "reports.explorer" },
-            { label: "Audit & Data Quality",    href: "/reports/data-quality", icon: "qc",             permission: "reports.data_quality" },
-        ],
-    },
-
-    // ── Setup ─────────────────────────────────────────────────────────────────
-    // Ordered broad-to-specific, with logical clusters:
-    //   Identity → Locations → Access control →
-    //   Localisation → Transactional config → Production config → Audit
-    {
-        label: "Setup",
-        items: [
-            // Identity
-            {
+                subcategory: "Business & Locations",
                 label: "Business",
                 href: "/settings/business",
                 icon: "business",
                 permission: "settings.view",
             },
-            // Locations
             {
+                subcategory: "Business & Locations",
                 label: "Outlets",
                 href: "/settings/outlets",
                 icon: "outlets",
@@ -547,6 +522,7 @@ export const NAV: NavGroup[] = [
                 permission: "outlets.view",
             },
             {
+                subcategory: "Workforce Settings",
                 label: "Attendance rules",
                 href: "/settings/attendance-rules",
                 icon: "attendance",
@@ -554,6 +530,7 @@ export const NAV: NavGroup[] = [
                 permission: "attendance.view_team",
             },
             {
+                subcategory: "Workforce Settings",
                 label: "Automations",
                 href: "/settings/automations",
                 icon: "notifications",
@@ -561,36 +538,22 @@ export const NAV: NavGroup[] = [
                 permission: "attendance.view_team",
             },
             {
+                subcategory: "Workforce Settings",
                 label: "Holidays",
                 href: "/settings/holidays",
                 icon: "calendar",
                 // Ungated like Messages: /holidays is read by every staff
                 // member; the page hides its buttons without hr.edit.
             },
-            // Access control (grouped together)
             {
-                label: "Roles",
-                href: "/settings/roles",
-                icon: "roles",
-                permission: "roles.view",
-            },
-            {
-                label: "Users",
-                href: "/settings/users",
-                icon: "users",
-                permission: "users.view",
-            },
-            // Localisation cluster
-            // Countries, Languages and Shipping are technical reference data:
-            // the platform head edits them with setup.technical; settings.view
-            // still reads them (Phase 2).
-            {
+                subcategory: "Regional Settings",
                 label: "Countries",
                 href: "/settings/countries",
                 icon: "countries",
                 anyOfPermissions: ["settings.view", "setup.technical"],
             },
             {
+                subcategory: "Regional Settings",
                 label: "Currencies",
                 href: "/settings/currencies",
                 icon: "currencies",
@@ -598,13 +561,45 @@ export const NAV: NavGroup[] = [
                 anyOfPermissions: ["settings.view", "settings.financial_propose", "settings.pricing_rate_propose"],
             },
             {
+                subcategory: "Regional Settings",
                 label: "Languages",
                 href: "/settings/languages",
                 icon: "languages",
                 anyOfPermissions: ["settings.view", "setup.technical"],
             },
-            // Transactional config cluster
+        ],
+    },
+    {
+        label: "Operations Settings",
+        items: [
             {
+                subcategory: "Shipping Settings",
+                label: "Shipping",
+                href: "/settings/shipping",
+                icon: "shipping",
+                anyOfPermissions: ["settings.view", "setup.technical"],
+            },
+            {
+                subcategory: "Production Settings",
+                label: "Production Stages",
+                href: "/settings/production/stages",
+                icon: "layers",
+                permission: "production.configure_auto_assignees",
+            },
+            {
+                subcategory: "Production Settings",
+                label: "Auto-Assignees",
+                href: "/settings/production/auto-assignees",
+                icon: "auto-assign",
+                permission: "production.configure_auto_assignees",
+            },
+        ],
+    },
+    {
+        label: "Financial Controls",
+        items: [
+            {
+                subcategory: "Tax & Pricing Rules",
                 label: "Tax Rates",
                 href: "/settings/taxes",
                 icon: "taxes",
@@ -612,6 +607,7 @@ export const NAV: NavGroup[] = [
                 anyOfPermissions: ["settings.view", "settings.financial_propose"],
             },
             {
+                subcategory: "Tax & Pricing Rules",
                 label: "Discount limits",
                 href: "/settings/discount-limits",
                 icon: "discount",
@@ -619,6 +615,7 @@ export const NAV: NavGroup[] = [
                 superAdminOnly: true,
             },
             {
+                subcategory: "Payment & Till Settings",
                 label: "Payment Methods",
                 href: "/settings/payment-methods",
                 icon: "payments-setup",
@@ -626,33 +623,42 @@ export const NAV: NavGroup[] = [
                 anyOfPermissions: ["settings.view", "settings.financial_propose"],
             },
             {
-                label: "Shipping",
-                href: "/settings/shipping",
-                icon: "shipping",
-                anyOfPermissions: ["settings.view", "setup.technical"],
-            },
-            // Production configuration (moved from Production group)
-            {
-                label: "Production Stages",
-                href: "/settings/production/stages",
-                icon: "layers",
-                permission: "production.configure_auto_assignees",
+                subcategory: "Payment & Till Settings",
+                label: "EoD Settings",
+                href: "/pos/eod-settings",
+                icon: "eod-settings",
+                // The settings API sits inside the till group (pos.access)
+                // and saving is settings.edit.
+                allOfPermissions: ["pos.access", "settings.edit"],
             },
             {
-                label: "Auto-Assignees",
-                href: "/settings/production/auto-assignees",
-                icon: "auto-assign",
-                permission: "production.configure_auto_assignees",
+                subcategory: "Expense Configuration",
+                label: "Categories",
+                href: "/expenses/settings",
+                icon: "budget",
+                permission: "expenses.budgets",
             },
-            // Expense configuration (moved from Expenses group)
-            // {
-            //     label: "Expense Categories",
-            //     href: "/expenses/settings",
-            //     icon: "budget",
-            //     permission: "expenses.budgets",
-            // },
-            // Audit (always last)
+        ],
+    },
+    {
+        label: "System Administration",
+        items: [
             {
+                subcategory: "Users & Permissions",
+                label: "Roles",
+                href: "/settings/roles",
+                icon: "roles",
+                permission: "roles.view",
+            },
+            {
+                subcategory: "Users & Permissions",
+                label: "Users",
+                href: "/settings/users",
+                icon: "users",
+                permission: "users.view",
+            },
+            {
+                subcategory: "Audit & System Maintenance",
                 label: "Activity Logs",
                 href: "/settings/activity-logs",
                 icon: "activity-logs",
@@ -660,12 +666,14 @@ export const NAV: NavGroup[] = [
                 superAdminOnly: true,
             },
             {
+                subcategory: "Audit & System Maintenance",
                 label: "Recycle Bin",
                 href: "/settings/trash",
                 icon: "trash",
                 permission: "settings.manage",
             },
             {
+                subcategory: "Audit & System Maintenance",
                 label: "Database Management",
                 href: "/settings/database",
                 icon: "database",
@@ -1241,7 +1249,7 @@ export function Sidebar({ collapsed }: SidebarProps) {
     const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
         // Production stays open: for a worker it IS the app, and hiding their
         // whole world behind a collapsed tray was a daily annoyance.
-        Object.fromEntries(NAV.map((g) => [g.label, g.label === "Production"]))
+        Object.fromEntries(NAV.map((g) => [g.label, g.label === "Production & Fulfilment"]))
     );
 
     useEffect(() => {
@@ -1251,8 +1259,7 @@ export function Sidebar({ collapsed }: SidebarProps) {
         if (activeGroup) {
             setExpandedGroups((prev) => ({ ...prev, [activeGroup.label]: true }));
         }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [location.pathname]);
 
     const toggleGroup = (label: string) =>
         setExpandedGroups((prev) => ({ ...prev, [label]: !prev[label] }));
@@ -1304,12 +1311,13 @@ export function Sidebar({ collapsed }: SidebarProps) {
                             {!collapsed && (
                                 <button
                                     onClick={() => toggleGroup(group.label)}
-                                    className="w-full flex items-center justify-between px-4 py-1.5 text-xs font-semibold tracking-widest uppercase text-white/55 hover:text-white transition-colors"
+                                    aria-expanded={!!isExpanded}
+                                    className="w-full flex items-center justify-between gap-2 px-4 py-2 text-left text-xs font-semibold tracking-wide uppercase text-white/65 hover:text-white transition-colors"
                                 >
                                     {group.label}
                                     <svg
                                         className={clsx(
-                                            "w-3 h-3 transition-transform",
+                                            "w-3 h-3 shrink-0 transition-transform",
                                             isExpanded ? "" : "-rotate-90",
                                         )}
                                         fill="none"
@@ -1329,11 +1337,16 @@ export function Sidebar({ collapsed }: SidebarProps) {
                             {/* Items */}
                             {(collapsed || isExpanded) && (
                                 <ul className="mt-0.5">
-                                    {visibleItems.map((item) => {
+                                    {visibleItems.map((item, index) => {
                                         const isActive = isActiveHref(location.pathname, item.href);
 
                                         return (
                                             <li key={item.href}>
+                                                {!collapsed && (index === 0 || visibleItems[index - 1].subcategory !== item.subcategory) && (
+                                                    <div className="px-5 pt-2 pb-1 text-[11px] font-medium text-white/70">
+                                                        {item.subcategory}
+                                                    </div>
+                                                )}
                                                 <Link
                                                     to={item.href}
                                                     title={
