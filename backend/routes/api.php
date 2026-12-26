@@ -1242,6 +1242,10 @@ Route::prefix('v1')->group(function () {
                 // and balances from index/show for callers without insights.
                 Route::get('/',              [CustomerController::class, 'index'])
                     ->middleware('throttle:customer-search');
+                Route::get('/directory', [\App\Http\Controllers\Api\CustomerDirectoryController::class, 'index'])
+                    ->middleware(['permission:customers.insights,sanctum', 'permission:orders.view,sanctum', 'permission:quotations.view,sanctum', 'throttle:customer-search']);
+                Route::post('/directory/profile', [\App\Http\Controllers\Api\CustomerDirectoryController::class, 'createProfile'])
+                    ->middleware(['permission:customers.insights,sanctum', 'permission:orders.view,sanctum', 'permission:quotations.view,sanctum', 'permission:customers.create,sanctum']);
                 // The phone book for Google Contacts: the owner account only,
                 // password and two-step code typed each time (controller).
                 Route::post('/export/google-contacts', [CustomerController::class, 'exportGoogleContacts']);

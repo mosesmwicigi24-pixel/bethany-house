@@ -114,6 +114,35 @@ export interface CustomerFilters {
     page?: number | string;
 }
 
+export interface CustomerDirectoryRow {
+    directory_key: string;
+    phone: string | null;
+    name: string | null;
+    email: string | null;
+    country_code: string | null;
+    sources: string[];
+    first_seen: string | null;
+    last_seen: string | null;
+    customer_count: number;
+    neema_people: number;
+    shared_phone: boolean;
+    archived_phone: boolean;
+    customer_records: { id: number; name: string | null }[];
+    purchases: number;
+    last_order_id: number | null;
+    last_order_number: string | null;
+    last_purchase_at: string | null;
+}
+
+export interface CustomerDirectoryFilters {
+    search?: string;
+    source?: string;
+    purchase?: "purchased" | "enquiry";
+    sort?: "newest" | "oldest" | "name_asc" | "name_desc";
+    page: number;
+    per_page: number;
+}
+
 // ── API ───────────────────────────────────────────────────────────────────────
 
 export const customersApi = {
@@ -121,6 +150,7 @@ export const customersApi = {
         const result = await get<{
             data: Customer[];
             meta?: PaginationMeta;
+            directory_available?: boolean;
             summary?: {
                 total: number;
                 active: number;
@@ -130,6 +160,18 @@ export const customersApi = {
         } & Partial<PaginationMeta>>("/v1/admin/customers", { params: params as Record<string, string> });
         return { ...result, meta: paginationMeta(result) };
     },
+
+    directory: async (params: CustomerDirectoryFilters) => {
+        const result = await get<{
+            data: CustomerDirectoryRow[];
+            summary: { total: number; purchased: number; enquiry: number };
+            neema_sync: { synced_at: string; contact_count: number } | null;
+        } & Partial<PaginationMeta>>("/v1/admin/customers/directory", { params });
+        return { ...result, meta: paginationMeta(result) };
+    },
+
+    createDirectoryProfile: (data: { phone: string; first_name: string; last_name: string }) =>
+        post<{ customer_id: number; created: boolean }>("/v1/admin/customers/directory/profile", data),
 
     get: (id: number) =>
         get<{ customer: Customer; stats: CustomerStats }>(

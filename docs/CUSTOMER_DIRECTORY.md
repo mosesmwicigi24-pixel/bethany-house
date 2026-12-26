@@ -1,0 +1,11 @@
+# Unified customer directory
+
+The Customers tab offers the combined directory to staff who already have business-wide `customers.view`, `customers.insights`, `orders.view` and `quotations.view` plus full contact access. Outlet- or own-scoped users retain the scoped customer records list. The existing customer and picker endpoints remain compatible.
+
+One directory row represents a full international phone number; customer records with no usable phone have a separate row. Sources are customer, linked and unlinked customer portal phone fields, eligible orders, quotations, leads, interest carts, channel touchpoints and the latest complete Neema contact snapshot. Names are chosen from the strongest available source; shared numbers retain every associated customer reference and are marked for review. The directory never merges customer records or verifies ownership of a phone, and must never be used for payment matching or customer identity decisions.
+
+Purchased follows the existing recognised-order rule; confirmed sales and settled payments qualify, while cancelled, refunded, voided, deleted and unconfirmed unpaid orders do not. Quote and cart activity supplies source labels but no purchases. Customer/order IDs, revenue and payment accounting are not changed by the directory.
+
+The authenticated Hub scheduler fetches Neema `GET /api/admin/analytics/customer-directory` with a dedicated `X-Directory-Key`. Both sides must have the same randomly generated credential (Neema `CUSTOMER_DIRECTORY_KEY`, Hub `NEEMA_CUSTOMER_DIRECTORY_KEY`). The endpoint returns version 1, `generated_at`, `count`, and `contacts` (minimal source key, optional person UUID, canonical phone, name, channels and timestamps). An incomplete, invalid, failed or stale snapshot cannot replace current data. The ten-minute scheduled command `php artisan customers:sync-neema-directory` can be invoked once after deployment to populate the read-model cache. The UI displays the most recent successful sync.
+
+A staff member may explicitly create a phone-only customer profile from an unmatched contact. This operation rechecks all existing and archived records, refuses a shared or archived phone, and creates no portal account or marketing authorization. The existing customer profile remains the place for editing customer details and viewing purchase history.

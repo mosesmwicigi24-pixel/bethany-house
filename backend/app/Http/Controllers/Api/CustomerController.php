@@ -178,7 +178,9 @@ class CustomerController extends Controller
             );
         }
 
-        return response()->json($customers);
+        return response()->json([...$customers->toArray(),
+            'directory_available' => \App\Support\CustomerDirectory::availableTo($request->user()),
+        ]);
     }
 
     /**

@@ -18,6 +18,7 @@ x-laravel-env: &laravel-env
         APP_ENV: production
         NEEMA_API_URL: ${NEEMA_API_URL:-https://neema.bethanyhouse.co.ke}
         NEEMA_ANALYTICS_KEY: ${NEEMA_ANALYTICS_KEY:-}
+        NEEMA_CUSTOMER_DIRECTORY_KEY: ${NEEMA_CUSTOMER_DIRECTORY_KEY:-}
         NEEMA_CONTACT_SYNC_KEY: ${NEEMA_CONTACT_SYNC_KEY:-}
         # WhatsApp Business Account id — template management (whatsapp:*-template)
         WABA_ID: ${WABA_ID:-}
