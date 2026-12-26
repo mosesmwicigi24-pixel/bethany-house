@@ -66,7 +66,11 @@ WITH customer_keys AS (
     WHERE o.status NOT IN ('voided', 'deleted')
 ), linked_orders AS (
     SELECT o.*, c.directory_key, c.phone
-    FROM order_rows o JOIN customer_keys c ON c.id = o.customer_id OR (o.customer_id IS NULL AND c.user_id = o.user_id)
+    FROM order_rows o JOIN customer_keys c ON c.id = o.customer_id
+    UNION ALL
+    SELECT o.*, c.directory_key, c.phone
+    FROM order_rows o JOIN customer_keys c ON c.user_id = o.user_id
+    WHERE o.customer_id IS NULL
 ), source_rows AS (
     SELECT directory_key, phone, NULLIF(TRIM(CONCAT_WS(' ', first_name, last_name)), '') AS name,
            email, CASE WHEN user_id IS NULL THEN 'saved' ELSE 'registered' END AS source,

@@ -81,6 +81,19 @@ class UnifiedCustomerDirectoryTest extends TestCase
         $this->getJson(self::URL . '?search=name')->assertOk()->assertJsonPath('total', 0);
         $this->getJson(self::URL . '?search=%25%25%25')->assertUnprocessable();
         $this->getJson(self::URL . '?per_page=2&page=3')->assertOk()->assertJsonCount(1, 'data');
+        $this->getJson(self::URL . '?per_page=2&page=4')->assertOk()
+            ->assertJsonPath('total', 5)->assertJsonPath('last_page', 3)
+            ->assertJsonPath('current_page', 4)->assertJsonPath('summary.total', 5)->assertJsonCount(0, 'data');
+        $this->getJson(self::URL . '?source=instagram&purchase=purchased')->assertOk()
+            ->assertJsonPath('total', 0)->assertJsonPath('summary.total', 1)
+            ->assertJsonPath('summary.enquiry', 1)->assertJsonCount(0, 'data');
+        $this->getJson(self::URL . '?source=instagram&purchase=enquiry&sort=name_asc')->assertOk()
+            ->assertJsonPath('total', 1)->assertJsonPath('summary.purchased', 0)
+            ->assertJsonPath('data.0.phone', '+254711000003')
+            ->assertJsonMissingPath('data.0.summary_total');
+        $firstPage = $this->getJson(self::URL . '?sort=name_asc&per_page=2')->assertOk()->json('data');
+        $secondPage = $this->getJson(self::URL . '?sort=name_asc&per_page=2&page=2')->assertOk()->json('data');
+        $this->assertEmpty(array_intersect(array_column($firstPage, 'directory_key'), array_column($secondPage, 'directory_key')));
         $this->getJson('/api/v1/admin/customers')->assertOk()->assertJsonPath('directory_available', true)->assertJsonPath('total', 3);
         $this->acting('pos_clerk');
         $this->getJson(self::URL)->assertForbidden();
