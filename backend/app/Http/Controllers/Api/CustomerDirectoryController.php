@@ -9,6 +9,8 @@ use App\Support\CountryInference;
 use App\Support\CustomerDirectory;
 use App\Support\CustomerSearch;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\DB;
 
 final class CustomerDirectoryController extends Controller
@@ -34,7 +36,8 @@ final class CustomerDirectoryController extends Controller
                 // Limit the setting to this request's transaction.
                 DB::statement('SET LOCAL jit = off');
             }
-            $query = CustomerDirectory::query();
+            $directory = CustomerDirectory::query();
+            $query = DB::table('directory');
             $searching = $request->filled('search');
             if ($searching) {
                 $term = CustomerSearch::term($input['search'], 'search');
@@ -55,20 +58,56 @@ final class CustomerDirectoryController extends Controller
                     $query->whereRaw('sources @> ?::jsonb', [json_encode([$input['source']], JSON_THROW_ON_ERROR)]);
                 }
             }
-            $summary = (clone $query)->selectRaw('COUNT(*) AS total, COUNT(*) FILTER (WHERE purchases > 0) AS purchased, COUNT(*) FILTER (WHERE purchases = 0) AS enquiry')->first();
-            if (($input['purchase'] ?? null) === 'purchased') {
-                $query->where('purchases', '>', 0);
-            } elseif (($input['purchase'] ?? null) === 'enquiry') {
-                $query->where('purchases', 0);
-            }
-            match ($input['sort'] ?? 'newest') {
-                'oldest' => $query->orderByRaw('first_seen ASC NULLS LAST'),
-                'name_asc' => $query->orderByRaw('name ASC NULLS LAST'),
-                'name_desc' => $query->orderByRaw('name DESC NULLS LAST'),
-                default => $query->orderByRaw('last_seen DESC NULLS LAST'),
+            $purchase = $input['purchase'] ?? null;
+            $condition = match ($purchase) {
+                'purchased' => 'purchases > 0',
+                'enquiry' => 'purchases = 0',
+                default => 'TRUE',
             };
+            $order = match ($input['sort'] ?? 'newest') {
+                'oldest' => 'first_seen ASC NULLS LAST',
+                'name_asc' => 'name ASC NULLS LAST',
+                'name_desc' => 'name DESC NULLS LAST',
+                default => 'last_seen DESC NULLS LAST',
+            } . ', directory_key';
             $perPage = min($input['per_page'] ?? 25, $searching ? CustomerSearch::MAX_RESULTS : 100);
-            $page = $query->orderBy('directory_key')->paginate($perPage);
+            $currentPage = Paginator::resolveCurrentPage();
+            $offset = min($currentPage - 1, intdiv(PHP_INT_MAX, $perPage)) * $perPage;
+
+            // Compute the directory once; materializing before filtering prevents
+            // underestimated enquiry/source cardinalities from changing the join plan.
+            // The summary and page are derived from the same filtered snapshot.
+            $sql = <<<SQL
+WITH directory AS MATERIALIZED ({$directory->toSql()}),
+filtered AS MATERIALIZED ({$query->toSql()}),
+summary AS (
+    SELECT COUNT(*) AS summary_total,
+           COUNT(*) FILTER (WHERE purchases > 0) AS summary_purchased,
+           COUNT(*) FILTER (WHERE purchases = 0) AS summary_enquiry
+    FROM filtered
+)
+SELECT summary.*, page_rows.* FROM summary
+LEFT JOIN (
+    SELECT * FROM filtered WHERE {$condition}
+    ORDER BY {$order} LIMIT ? OFFSET ?
+) page_rows ON TRUE
+ORDER BY {$order}
+SQL;
+            $rows = DB::select($sql, [...$directory->getBindings(), ...$query->getBindings(), $perPage, $offset]);
+            $summary = [
+                'total' => (int) $rows[0]->summary_total,
+                'purchased' => (int) $rows[0]->summary_purchased,
+                'enquiry' => (int) $rows[0]->summary_enquiry,
+            ];
+            $total = $purchase === null ? $summary['total'] : $summary[$purchase];
+            $items = collect($rows)->filter(fn ($row) => $row->directory_key !== null)->values();
+            foreach ($items as $row) {
+                unset($row->summary_total, $row->summary_purchased, $row->summary_enquiry);
+            }
+            $page = new LengthAwarePaginator($items, $total, $perPage, $currentPage, [
+                'path' => Paginator::resolveCurrentPath(),
+                'pageName' => 'page',
+            ]);
             $page->getCollection()->transform(function ($row) {
                 $row->purchases = (int) $row->purchases;
                 $row->customer_count = (int) $row->customer_count;
@@ -88,7 +127,7 @@ final class CustomerDirectoryController extends Controller
                 return $row;
             });
             $sync = DB::table('neema_directory_sync_state')->where('id', 1)->first(['synced_at', 'contact_count']);
-            return response()->json([...$page->toArray(), 'summary' => array_map('intval', (array) $summary), 'neema_sync' => $sync])->header('Cache-Control', 'no-store');
+            return response()->json([...$page->toArray(), 'summary' => $summary, 'neema_sync' => $sync])->header('Cache-Control', 'no-store');
         });
     }
 
