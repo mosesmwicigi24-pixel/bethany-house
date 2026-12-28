@@ -125,6 +125,7 @@ function ActionModal({
     action,
     requireReason,
     reasonLabel,
+    requireReceipt = false,
     onConfirm,
     onClose,
     isPending,
@@ -133,11 +134,13 @@ function ActionModal({
     action: "approve" | "reject";
     requireReason: boolean;
     reasonLabel: string;
-    onConfirm: (notes: string) => void;
+    requireReceipt?: boolean;
+    onConfirm: (notes: string, receipt?: string) => void;
     onClose: () => void;
     isPending: boolean;
 }) {
     const [notes, setNotes] = useState("");
+    const [receipt, setReceipt] = useState("");
     const isApprove = action === "approve";
 
     return (
@@ -149,6 +152,14 @@ function ActionModal({
                             <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
                         </svg>
                         This action cannot be undone.
+                    </div>
+                )}
+                {requireReceipt && (
+                    <div>
+                        <label className="label" htmlFor="transfer-reference">Verified transfer reference <span className="text-danger">*</span></label>
+                        <input id="transfer-reference" className="input"
+                            value={receipt} onChange={e => setReceipt(e.target.value)}
+                            placeholder="MoneyGram or Western Union receipt number" autoComplete="off" />
                     </div>
                 )}
                 <div>
@@ -164,8 +175,8 @@ function ActionModal({
                 <div className="flex gap-3">
                     <button onClick={onClose} className="btn-secondary flex-1" disabled={isPending}>Cancel</button>
                     <button
-                        onClick={() => onConfirm(notes)}
-                        disabled={isPending || (requireReason && !notes.trim())}
+                        onClick={() => onConfirm(notes, requireReceipt ? receipt.trim() : undefined)}
+                        disabled={isPending || (requireReason && !notes.trim()) || (requireReceipt && !receipt.trim())}
                         className={clsx("flex-1 btn gap-2", isApprove ? "btn-primary" : "btn-danger")}>
                         {isPending && <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />}
                         {isApprove ? "Approve" : "Reject"}
@@ -773,8 +784,8 @@ function PaymentApprovalsPanel() {
     const payments = data?.data ?? [];
 
     const approveMut = useMutation({
-        mutationFn: ({ id, notes }: { id: number; notes: string }) =>
-            post(`/v1/admin/payments/${id}/approve`, { notes }),
+        mutationFn: ({ id, notes, receipt }: { id: number; notes: string; receipt?: string }) =>
+            post(`/v1/admin/payments/${id}/approve`, { notes, ...(receipt ? { receipt_reference: receipt } : {}) }),
         onSuccess: () => {
             toast.success("Payment approved - order advanced");
             qc.invalidateQueries({ queryKey: ["approvals-payments"] });
@@ -935,7 +946,8 @@ function PaymentApprovalsPanel() {
                     reasonLabel="Approval notes"
                     isPending={approveMut.isPending}
                     onClose={() => { setSelected(null); setAction(null); }}
-                    onConfirm={notes => approveMut.mutate({ id: selected.id, notes })}
+                    requireReceipt={selected.payment_method === "wu_moneygram"}
+                    onConfirm={(notes, receipt) => approveMut.mutate({ id: selected.id, notes, receipt })}
                 />
             )}
             {selected && action === "reject" && (

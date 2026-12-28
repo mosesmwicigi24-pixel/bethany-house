@@ -130,7 +130,7 @@ class PublicFreePromotionTest extends TestCase
                 $line = ['slug' => $product->slug, 'quantity' => 1];
                 if ($variantId !== null) $line['variant_id'] = $variantId;
                 $response = $this->postJson('/api/v1/storefront/orders', [
-                    'customer' => ['first_name' => 'Jane', 'last_name' => 'Mwangi', 'phone' => '+260971234567'],
+                    'customer' => ['first_name' => 'Jane', 'last_name' => 'Mwangi', 'phone' => $withPromotion ? '+260971234568' : '+260971234567'],
                     'delivery' => ['method' => 'pickup'], 'payment_method' => 'card',
                     'country_code' => 'ZM', 'items' => [$line],
                 ])->assertCreated()->assertJsonPath('order.currency_code', 'ZMW');

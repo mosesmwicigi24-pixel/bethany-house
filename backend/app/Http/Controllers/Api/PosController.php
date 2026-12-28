@@ -3725,6 +3725,7 @@ class PosController extends Controller
         $this->restoreMaskedContacts($request);
         $validated = $request->validate([
             'client_request_id'                    => 'nullable|string|max:64',
+            'duplicate_confirmation'              => 'nullable|string|max:100',
             'outlet_id'                            => 'required|exists:outlets,id',
             'customer_id'                          => 'nullable|exists:customers,id',
             'customer_first_name'                  => 'nullable|string|max:255',
@@ -3840,9 +3841,44 @@ class PosController extends Controller
 
         DB::beginTransaction();
         try {
+            $rawPhone = $validated['customer_phone'] ?? $validated['new_customer']['phone']
+                ?? (!empty($validated['customer_id']) ? \App\Models\Customer::find($validated['customer_id'])?->phone : null);
+            $duplicatePhone = \App\Support\OrderDuplicateGuard::phone($rawPhone);
+            \App\Support\OrderDuplicateGuard::lock($duplicatePhone);
+            if ($replay = $this->findReplayedOrder($validated['client_request_id'] ?? null)) {
+                DB::rollBack();
+                return $this->pendingOrderReplay($replay, $outletId, (int) $user->id);
+            }
             $profileItems = $validated['production_items'] ?? [];
             $this->resolveNewMeasurementProfiles($profileItems);
             $validated['production_items'] = $profileItems;
+            if ($duplicatePhone) {
+                $basket = [];
+                foreach (['items', 'production_items'] as $kind) {
+                    foreach ($validated[$kind] ?? [] as $line) {
+                        $variantId = $line['variant_id'] ?? null;
+                        $basket[] = [
+                            'product_id' => $variantId ? ProductVariant::find($variantId)?->product_id : ($line['product_id'] ?? null),
+                            'variant_id' => $variantId,
+                            'quantity' => $line['quantity'],
+                            'measurements' => $line['measurement_values'] ?? [],
+                            'profile' => $line['_measurement_profile_snapshot']['profile'] ?? null,
+                            'made_to_order' => $kind === 'production_items',
+                        ];
+                    }
+                }
+                $confirmationInput = $validated;
+                unset($confirmationInput['duplicate_confirmation']);
+                $duplicate = \App\Support\OrderDuplicateGuard::challenge(
+                    $duplicatePhone, $basket, $validated['client_request_id'] ?? '',
+                    hash('sha256', json_encode([$user->id, $confirmationInput], JSON_THROW_ON_ERROR)),
+                    $validated['duplicate_confirmation'] ?? null,
+                );
+                if ($duplicate) {
+                    DB::rollBack();
+                    return response()->json($duplicate, 409)->header('Cache-Control', 'no-store');
+                }
+            }
             $itemsData    = [];
             $itemSubtotal = 0;
             // Everything taken off this order, measured together (owner's 5%).
@@ -4162,7 +4198,7 @@ class PosController extends Controller
                 'customer_id'         => $customerId,
                 'customer_first_name' => $validated['customer_first_name'] ?? null,
                 'customer_last_name'  => $validated['customer_last_name']  ?? null,
-                'customer_phone'      => $validated['customer_phone']       ?? null,
+                'customer_phone'      => $validated['customer_phone']       ?? $duplicatePhone,
                 'customer_email'      => $validated['customer_email']       ?? null,
                 'deposit_amount'      => $depositAmt,
                 'notes'               => $validated['notes'] ?? null,

@@ -64,6 +64,19 @@ class PartialPaymentAmountTest extends TestCase
             'the customer was shown 6,000 — billing 10,000 is the defect this pins');
     }
 
+    public function test_repeated_manual_payment_requests_reuse_the_pending_balance_intent(): void
+    {
+        $order = $this->partPaidOrder();
+        $url = "/api/v1/pay/{$order->payment_token}/initiate";
+        $first = $this->postJson($url, ['method' => 'mpesa_manual'])->assertOk();
+        $second = $this->postJson($url, ['method' => 'mpesa_manual'])->assertOk()
+            ->assertJsonPath('payment_id', $first->json('payment_id'))
+            ->assertJsonPath('reused', true);
+        $this->assertSame(1, Payment::where('order_id', $order->id)->where('status', 'pending')->count());
+        $this->assertEquals(6000, Payment::findOrFail($second->json('payment_id'))->amount);
+        $this->assertEquals(4000, $order->fresh()->totalPaid());
+    }
+
     public function test_the_balance_is_what_remains_after_every_paid_payment(): void
     {
         $order = $this->partPaidOrder();

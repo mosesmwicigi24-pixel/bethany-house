@@ -288,6 +288,103 @@ class StorefrontGuestCheckoutTest extends TestCase
         $this->assertSame(1, Order::count());
     }
 
+    public function test_a_new_request_for_the_same_phone_and_basket_requires_deliberate_confirmation(): void
+    {
+        $p = $this->makeProduct();
+        $payload = $this->payload($p, ['client_request_id' => 'first-burst']);
+        $first = $this->postJson('/api/v1/storefront/orders', $payload)->assertCreated();
+        $payload['customer']['phone'] = '0712 345 678';
+        $payload['customer']['last_name'] = 'MWANGI';
+        $payload['client_request_id'] = 'second-burst';
+        $warning = $this->postJson('/api/v1/storefront/orders', $payload)
+            ->assertStatus(409)->assertJsonPath('code', 'POSSIBLE_DUPLICATE_ORDER')
+            ->assertJsonMissingPath('order')->assertJsonMissingPath('payment_link');
+        $this->assertSame(1, Order::count());
+        $confirmed = [...$payload, 'duplicate_confirmation' => $warning->json('confirmation_token')];
+        $second = $this->postJson('/api/v1/storefront/orders', $confirmed)->assertCreated();
+        $this->assertNotSame($first->json('order.order_number'), $second->json('order.order_number'));
+        $this->postJson('/api/v1/storefront/orders', $confirmed)->assertOk()
+            ->assertJsonPath('order.order_number', $second->json('order.order_number'));
+        $this->assertSame(2, Order::count());
+    }
+
+    public function test_reused_request_id_never_reveals_a_different_customers_order(): void
+    {
+        $p = $this->makeProduct();
+        $payload = $this->payload($p, ['client_request_id' => 'same-request']);
+        $this->postJson('/api/v1/storefront/orders', $payload)->assertCreated();
+        $payload['customer']['phone'] = '+254722534687';
+        $this->postJson('/api/v1/storefront/orders', $payload)->assertStatus(409)
+            ->assertJsonPath('code', 'REQUEST_ID_CONFLICT')->assertJsonMissingPath('order')
+            ->assertJsonMissingPath('payment_link');
+        $this->assertSame(1, Order::count());
+    }
+
+    public function test_a_confirmation_cannot_be_used_for_another_attempt_or_after_another_order(): void
+    {
+        $p = $this->makeProduct();
+        $payload = $this->payload($p, ['client_request_id' => 'original']);
+        $this->postJson('/api/v1/storefront/orders', $payload)->assertCreated();
+        $payload['client_request_id'] = 'intentional-repeat';
+        $warning = $this->postJson('/api/v1/storefront/orders', $payload)->assertStatus(409);
+        $token = $warning->json('confirmation_token');
+        $this->postJson('/api/v1/storefront/orders', [...$payload, 'client_request_id' => 'different-attempt',
+            'duplicate_confirmation' => $token])->assertStatus(409);
+        $this->postJson('/api/v1/storefront/orders', [...$payload, 'duplicate_confirmation' => $token])->assertCreated();
+        $this->postJson('/api/v1/storefront/orders', [...$payload, 'client_request_id' => 'third-attempt',
+            'duplicate_confirmation' => $token])->assertStatus(409);
+        $this->assertSame(2, Order::count());
+    }
+
+    public function test_different_quantity_phone_and_orders_outside_the_burst_are_allowed(): void
+    {
+        $p = $this->makeProduct();
+        $payload = $this->payload($p, ['client_request_id' => 'basket-a']);
+        $this->postJson('/api/v1/storefront/orders', $payload)->assertCreated();
+        $quantity = $payload;
+        $quantity['items'][0]['quantity'] = 3;
+        $this->postJson('/api/v1/storefront/orders', [...$quantity, 'client_request_id' => 'different-quantity'])->assertCreated();
+        $other = $payload;
+        $other['customer']['phone'] = '+254722345678';
+        $this->postJson('/api/v1/storefront/orders', [...$other, 'client_request_id' => 'different-phone'])->assertCreated();
+        Order::where('client_request_id', 'basket-a')->update(['created_at' => now()->subMinutes(31)]);
+        $this->postJson('/api/v1/storefront/orders', [...$payload, 'client_request_id' => 'later-order'])->assertCreated();
+        $this->assertSame(4, Order::count());
+    }
+
+    public function test_concurrent_connections_cannot_lock_the_same_phone_at_once(): void
+    {
+        $phone = '+254712534687';
+        \App\Support\OrderDuplicateGuard::lock($phone);
+        config(['database.connections.dedupe_parallel' => config('database.connections.pgsql')]);
+        $other = DB::connection('dedupe_parallel');
+        try {
+            $result = $other->selectOne('SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0)) AS acquired', ['order-phone:' . $phone]);
+            $this->assertFalse($result->acquired);
+        } finally {
+            DB::purge('dedupe_parallel');
+        }
+    }
+
+    public function test_recent_chat_order_also_blocks_a_duplicate_web_checkout(): void
+    {
+        $p = $this->makeProduct();
+        $existing = Order::factory()->create([
+            'customer_phone' => '+254712345678', 'status' => 'pending',
+            'payment_status' => 'pending', 'order_type' => 'whatsapp',
+            'sales_bucket' => 'chat', 'source_channel' => 'whatsapp',
+        ]);
+        OrderItem::create([
+            'order_id' => $existing->id, 'product_id' => $p->id,
+            'product_variant_id' => null, 'quantity' => 2, 'product_name' => 'Test product',
+            'sku' => $p->sku, 'unit_price' => 1500, 'total_price' => 3000,
+        ]);
+        $this->postJson('/api/v1/storefront/orders', $this->payload($p, ['client_request_id' => 'from-web']))
+            ->assertStatus(409)->assertJsonPath('code', 'POSSIBLE_DUPLICATE_ORDER')
+            ->assertJsonMissingPath('order');
+        $this->assertSame(1, Order::count());
+    }
+
     public function test_receipt_email_sent_when_email_provided(): void
     {
         Mail::fake();
@@ -517,6 +614,7 @@ class StorefrontGuestCheckoutTest extends TestCase
         foreach ([['KE', 'KES', 7500], ['US', 'USD', 75]] as [$country, $currency, $expected]) {
             $response = $this->postJson('/api/v1/storefront/orders', $this->payload($product, [
                 'country_code' => $country,
+                'customer' => ['phone' => $country === 'KE' ? '+254712345678' : '+12025550123'],
                 'items' => [['slug' => $product->slug, 'variant_id' => $variant->id, 'quantity' => 1]],
             ]));
             $response->assertCreated()->assertJsonPath('order.currency_code', $currency);
@@ -729,6 +827,7 @@ class StorefrontGuestCheckoutTest extends TestCase
         // The overall bucket has room; the independent submission bucket is
         // the reason the sixth direct order is stopped before any write.
         for ($i = 0; $i < 5; $i++) {
+            $payload['customer']['phone'] = '+25471234567' . $i;
             $this->postJson('/api/v1/storefront/orders', $payload)->assertCreated();
         }
         $beforeCustomers = DB::table('customers')->count();
@@ -744,11 +843,12 @@ class StorefrontGuestCheckoutTest extends TestCase
         $payload = $this->payload($product, ['country_code' => 'KE']);
         $tokens = [];
         for ($i = 0; $i < 5; $i++) {
-            $tokens[] = $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true])
-                ->assertOk()->json('quote_token');
+            $payload['customer']['phone'] = '+25471234567' . $i;
+            $tokens[] = [...$payload, 'quote_token' => $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true])
+                ->assertOk()->json('quote_token')];
         }
-        foreach ($tokens as $token) {
-            $this->postJson('/api/v1/storefront/orders', [...$payload, 'quote_token' => $token])->assertCreated();
+        foreach ($tokens as $submission) {
+            $this->postJson('/api/v1/storefront/orders', $submission)->assertCreated();
         }
         $this->assertSame(5, Order::count());
         $this->postJson('/api/v1/storefront/orders', [...$payload, 'preview' => true])

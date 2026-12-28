@@ -2809,9 +2809,23 @@ export default function PosPage() {
         };
     }, [cart, selectedOutletId, attachedCustomer, customerCountryCode, orderNote, cartDiscType, cartDiscVal, shippingAmount, shippingFeeFromMethod, selectedShippingId]);
 
+    const createPendingWithConfirmation = async (payload: Record<string, unknown>) => {
+        try {
+            return await posApi.createPendingOrder(payload);
+        } catch (error) {
+            const refusal = error as { reason?: string; detail?: Record<string, unknown> };
+            const token = refusal.detail?.confirmation_token;
+            if (refusal.reason !== "POSSIBLE_DUPLICATE_ORDER" || typeof token !== "string") throw error;
+            if (!window.confirm("A similar order may already exist for this customer. Check Sales History first. Create a separate new order anyway?")) {
+                throw error;
+            }
+            return posApi.createPendingOrder({ ...payload, duplicate_confirmation: token });
+        }
+    };
+
     // Step 1 mutation - create pending order
     const pendingOrderMutation = useMutation({
-        mutationFn: (payload: any) => posApi.createPendingOrder(payload),
+        mutationFn: createPendingWithConfirmation,
         onSuccess: (res) => {
             setPendingOrderId(res.order_id);
             setPendingOrderData(res);
@@ -2859,7 +2873,7 @@ export default function PosPage() {
     // React Query calls both a mutation-level onSuccess and a per-call onSuccess
     // if both are defined; defining the toast in both fired it twice on every save.
     const saveOrderMutation = useMutation({
-        mutationFn: (payload: any) => posApi.createPendingOrder(payload),
+        mutationFn: createPendingWithConfirmation,
         onError: (err: { message: string }) => toast.error(err.message),
     });
 

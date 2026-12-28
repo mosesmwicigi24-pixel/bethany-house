@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use App\Support\ServerError;
+use App\Support\OrderDuplicateGuard;
 
 /**
  * Guest checkout bridge for the customer-facing storefront.
@@ -85,6 +86,7 @@ class StorefrontCheckoutController extends Controller
 
         $validated = $request->validate([
             'client_request_id'      => 'nullable|string|max:100',
+            'duplicate_confirmation' => 'nullable|string|max:100',
             'preview'                => 'sometimes|boolean',
             'quote_token'            => 'nullable|string|max:96|regex:/^[0-9]{1,12}\.[a-f0-9]{64}$/',
             'country_code'           => 'nullable|string|size:2',
@@ -121,11 +123,7 @@ class StorefrontCheckoutController extends Controller
             $existing = Order::withoutViewerScope()->where('client_request_id', $validated['client_request_id'])->first();
             if ($existing) {
                 if ($legacyFinal) $this->observeLegacy('storefront_legacy_idempotent_replay');
-                return response()->json([
-                    'message'      => 'Order already placed',
-                    'order'        => $this->orderSummary($existing),
-                    'payment_link' => $existing->isPayable() ? $this->paymentLink($existing->payment_token) : null,
-                ], 200);
+                return $this->replayOrder($existing, $validated['customer']['phone']);
             }
         }
 
@@ -328,7 +326,7 @@ class StorefrontCheckoutController extends Controller
         // The request ID is reserved for idempotency at submission. All other
         // validated customer, delivery and item data is bound to the quote.
         $quoteInputs = $validated;
-        unset($quoteInputs['preview'], $quoteInputs['quote_token'], $quoteInputs['client_request_id']);
+        unset($quoteInputs['preview'], $quoteInputs['quote_token'], $quoteInputs['client_request_id'], $quoteInputs['duplicate_confirmation']);
         if (!empty($validated['preview'])) {
             $expires = now()->getTimestamp() + 300;
             $quote['expires_at'] = \Carbon\Carbon::createFromTimestampUTC($expires)->toIso8601String();
@@ -362,6 +360,35 @@ class StorefrontCheckoutController extends Controller
 
         DB::beginTransaction();
         try {
+            $phone = OrderDuplicateGuard::phone($cust['phone']);
+            OrderDuplicateGuard::lock($phone);
+            // Same-key retries that started at the same time meet again under
+            // the lock, before a second customer/order/production write.
+            if (!empty($validated['client_request_id'])) {
+                $replay = Order::withoutViewerScope()->where('client_request_id', $validated['client_request_id'])->first();
+                if ($replay) {
+                    DB::rollBack();
+                    return $this->replayOrder($replay, $cust['phone']);
+                }
+            }
+            $basket = array_map(fn ($line) => [
+                'product_id' => $line['product']->id,
+                'variant_id' => $line['variant']?->id,
+                'quantity' => $line['quantity'],
+                'size' => $line['size'],
+                'measurements' => $line['measurements'],
+                'profile' => $line['measurement_profile_snapshot']['profile'] ?? null,
+                'made_to_order' => !empty($line['measurements']),
+            ], $lines);
+            $duplicate = OrderDuplicateGuard::challenge(
+                $phone, $basket, $validated['client_request_id'] ?? '',
+                hash('sha256', json_encode($quoteInputs, JSON_THROW_ON_ERROR)),
+                $validated['duplicate_confirmation'] ?? null,
+            );
+            if ($duplicate) {
+                DB::rollBack();
+                return response()->json($duplicate, 409)->header('Cache-Control', 'no-store');
+            }
             // Recheck the exact selected sheets under row locks before any CRM
             // or order write. A product may have changed after quote validation.
             $profiledLines = collect($lines)->filter(fn ($line) => $line['measurement_profile_snapshot'] !== null);
@@ -523,6 +550,21 @@ class StorefrontCheckoutController extends Controller
             'order'        => $this->orderSummary($order),
             'payment_link' => $this->paymentLink($paymentToken),
         ], 201);
+    }
+
+    private function replayOrder(Order $order, string $phone)
+    {
+        $submitted = OrderDuplicateGuard::phone($phone) ?? trim($phone);
+        $stored = OrderDuplicateGuard::phone($order->customer_phone) ?? trim((string) $order->customer_phone);
+        if (!hash_equals($stored, $submitted)) {
+            return response()->json(['code' => 'REQUEST_ID_CONFLICT',
+                'message' => 'This checkout request cannot be reused.'], 409)->header('Cache-Control', 'no-store');
+        }
+        return response()->json([
+            'message' => 'Order already placed',
+            'order' => $this->orderSummary($order),
+            'payment_link' => $order->isPayable() ? $this->paymentLink($order->payment_token) : null,
+        ], 200)->header('Cache-Control', 'no-store');
     }
 
     /** Non-identifying rollout telemetry must never prevent a checkout. */

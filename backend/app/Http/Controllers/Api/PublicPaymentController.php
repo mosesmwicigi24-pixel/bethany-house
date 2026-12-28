@@ -479,31 +479,57 @@ class PublicPaymentController extends Controller
     // M-Pesa-to-number). No gateway call; the payment awaits admin approval.
     private function initiateManual(Order $order, string $methodCode): \Illuminate\Http\JsonResponse
     {
-        // Create a pending payment record that the customer will later attach proof to
-        $payment = Payment::create([
-            'recorded_by' => null,   // customer on the public pay page (4D)
-            'order_id'        => $order->id,
-            'payment_method'  => $methodCode,
-            'amount'          => self::amountDue($order),
-            'currency_code'   => $order->currency_code,
-            'status'          => 'pending',
-            'requires_approval'=> true,
-            'approval_status' => 'pending_review',
-            'tax_inclusive'   => $order->prices_include_tax ?? true,
-        ]);
+        return DB::transaction(function () use ($order, $methodCode) {
+            // Serialise all public manual attempts on this order. A retry or a
+            // second browser must see the first pending intent before creating
+            // another; settled balances are recalculated under the same lock.
+            $order = Order::withoutViewerScope()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+            $amount = self::amountDue($order);
+            if (!$order->isPayable() || $amount <= 0 || $order->payment_status === 'paid') {
+                return response()->json(['message' => 'This order is no longer payable.'], 422);
+            }
 
-        // Update order payment status to reflect pending-approval
-        $order->refresh();
-        $totalPending = Payment::where('order_id', $order->id)
-            ->whereIn('status', ['pending'])->sum(DB::raw(\App\Support\PaymentCredit::grossSql('payments')));
-        if ($totalPending > 0 && Payment::where('order_id', $order->id)->where('status', 'paid')->sum(DB::raw(\App\Support\PaymentCredit::grossSql('payments'))) == 0) {
-            $order->update(['payment_status' => 'pending_approval']);
-        }
+            $payment = Payment::where('order_id', $order->id)
+                ->where('payment_method', $methodCode)
+                ->where('currency_code', $order->currency_code)
+                ->where('amount', $amount)
+                ->where('status', 'pending')
+                ->where('requires_approval', true)
+                ->where('approval_status', 'pending_review')
+                ->orderByRaw('CASE WHEN proof_of_payment_path IS NULL THEN 1 ELSE 0 END')
+                ->orderBy('id')->first();
 
-        return response()->json([
-            'message'    => 'Payment recorded. Please upload your proof of payment.',
-            'payment_id' => $payment->id,
-        ]);
+            if ($payment) {
+                return response()->json([
+                    'message' => 'Your existing payment request is ready for proof.',
+                    'payment_id' => $payment->id,
+                    'reused' => true,
+                ]);
+            }
+
+            $payment = Payment::create([
+                'recorded_by' => null,
+                'order_id' => $order->id,
+                'payment_method' => $methodCode,
+                'amount' => $amount,
+                'currency_code' => $order->currency_code,
+                'status' => 'pending',
+                'requires_approval' => true,
+                'approval_status' => 'pending_review',
+                'tax_inclusive' => $order->prices_include_tax ?? true,
+            ]);
+
+            $totalPending = Payment::where('order_id', $order->id)
+                ->whereIn('status', ['pending'])->sum(DB::raw(\App\Support\PaymentCredit::grossSql('payments')));
+            if ($totalPending > 0 && Payment::where('order_id', $order->id)->where('status', 'paid')->sum(DB::raw(\App\Support\PaymentCredit::grossSql('payments'))) == 0) {
+                $order->update(['payment_status' => 'pending_approval']);
+            }
+
+            return response()->json([
+                'message' => 'Payment recorded. Please upload your proof of payment.',
+                'payment_id' => $payment->id,
+            ]);
+        });
     }
 
     // ── POST /api/v1/pay/{token}/upload-proof ─────────────────────────────────
