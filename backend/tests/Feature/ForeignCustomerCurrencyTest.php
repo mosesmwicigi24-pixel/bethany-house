@@ -220,7 +220,7 @@ class ForeignCustomerCurrencyTest extends TestCase
         DB::table('product_translations')->insert(['product_id' => $cope->id, 'language_code' => 'en', 'name' => 'Cope', 'created_at' => now(), 'updated_at' => now()]);
         $slug = $cope->fresh()->slug;
         $order = fn (string $country) => $this->postJson('/api/v1/storefront/orders', [
-            'customer' => ['first_name' => 'Kairos', 'last_name' => 'M', 'phone' => '+26772247160'],
+            'customer' => ['first_name' => 'Kairos', 'last_name' => 'M', 'phone' => $country === 'BW' ? '+26772247160' : '+260977123456'],
             'delivery' => ['method' => 'delivery', 'address' => 'Main Mall', 'city' => 'Gaborone'],
             'payment_method' => 'card', 'country_code' => $country,
             'items' => [['slug' => $slug, 'quantity' => 1]],

@@ -110,6 +110,34 @@ class PaymentRecordedByTest extends TestCase
         $this->assertSame('pending_review', $payment->fresh()->approval_status);
     }
 
+    public function test_moneygram_approval_requires_and_uniquely_credits_the_verified_reference(): void
+    {
+        $finance = $this->user('finance_manager');
+        $first = $this->pending(['payment_method' => 'wu_moneygram', 'recorded_by' => null]);
+        $second = $this->pending(['payment_method' => 'wu_moneygram', 'recorded_by' => null]);
+        Sanctum::actingAs($finance);
+
+        $this->postJson("/api/v1/admin/payments/{$first->id}/approve", [])
+            ->assertStatus(422)->assertJsonPath('code', 'TRANSFER_REFERENCE_REQUIRED');
+        $this->assertSame('pending_review', $first->fresh()->approval_status);
+        $this->postJson("/api/v1/admin/payments/{$first->id}/approve", ['receipt_reference' => 'MG 001234'])
+            ->assertSuccessful();
+        $this->assertSame('MG001234', $first->fresh()->provider_reference);
+        try {
+            DB::transaction(fn () => DB::table('payments')->where('id', $second->id)
+                ->update(['status' => 'paid', 'provider_reference' => 'mg-001234']));
+            $this->fail('The database must reject a second settled copy even outside the approval controller.');
+        } catch (\Illuminate\Database\QueryException $error) {
+            $this->assertSame('23505', $error->errorInfo[0]);
+        }
+        $this->postJson("/api/v1/admin/payments/{$second->id}/approve", ['receipt_reference' => 'mg-001234'])
+            ->assertStatus(409)->assertJsonPath('code', 'DUPLICATE_TRANSFER_RECEIPT');
+        $this->assertSame('pending_review', $second->fresh()->approval_status);
+        $this->postJson("/api/v1/admin/payments/{$second->id}/approve", ['receipt_reference' => 'MG005678'])
+            ->assertSuccessful();
+        $this->assertSame('paid', $second->fresh()->status);
+    }
+
     public function test_the_backfill_fills_only_nulls_from_the_audit_trail_and_records_its_counts(): void
     {
         // The backfill writes production data and ships separately, only on the

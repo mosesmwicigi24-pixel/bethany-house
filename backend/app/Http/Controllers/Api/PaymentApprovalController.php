@@ -262,6 +262,7 @@ class PaymentApprovalController extends Controller
     {
         $validated = $request->validate([
             'notes' => 'nullable|string|max:1000',
+            'receipt_reference' => 'nullable|string|max:100',
         ]);
 
         $payment = Payment::with('order')->findOrFail($id);
@@ -298,7 +299,37 @@ class PaymentApprovalController extends Controller
 
         DB::beginTransaction();
         try {
-            $payment->update([
+            // Match public manual initiation's order lock. No credit can race
+            // a retry into a second pending payment for the same balance.
+            Order::withoutViewerScope()->whereKey($payment->order_id)->lockForUpdate()->firstOrFail();
+            $payment = Payment::with('order')->whereKey($payment->id)->lockForUpdate()->firstOrFail();
+            if ($payment->approval_status === 'approved') {
+                DB::rollBack();
+                return response()->json(['message' => 'Payment is already approved.'], 422);
+            }
+            $receiptUpdate = [];
+            if ($payment->payment_method === 'wu_moneygram') {
+                $stored = \App\Support\MoneyGramReceipt::normalize(
+                    $payment->provider_reference) ?: \App\Support\MoneyGramReceipt::normalize($payment->provider_transaction_id);
+                $given = \App\Support\MoneyGramReceipt::normalize($validated['receipt_reference'] ?? null);
+                $receipt = $given ?: $stored;
+                if (!\App\Support\MoneyGramReceipt::valid($receipt)) {
+                    DB::rollBack();
+                    return response()->json(['message' => 'Enter the verified MoneyGram or Western Union transfer reference.',
+                        'code' => 'TRANSFER_REFERENCE_REQUIRED'], 422);
+                }
+                if ($stored && $given && $stored !== $given) {
+                    DB::rollBack();
+                    return response()->json(['message' => 'The reference differs from the recorded transfer. Review the payment before approval.'], 422);
+                }
+                if (\App\Support\MoneyGramReceipt::alreadySettled($receipt, $payment->id)) {
+                    DB::rollBack();
+                    return response()->json(['message' => 'This transfer reference has already been credited. Check the original payment before proceeding.',
+                        'code' => 'DUPLICATE_TRANSFER_RECEIPT'], 409);
+                }
+                $receiptUpdate['provider_reference'] = $receipt;
+            }
+            $payment->update($receiptUpdate + [
                 'approval_status' => 'approved',
                 'approved_by'     => $request->user()->id,
                 'approved_at'     => now(),

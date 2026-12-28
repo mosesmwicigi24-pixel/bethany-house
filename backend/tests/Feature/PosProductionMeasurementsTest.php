@@ -55,6 +55,31 @@ class PosProductionMeasurementsTest extends TestCase
         ]);
     }
 
+    public function test_pending_pos_and_chat_share_the_existing_order_safeguard(): void
+    {
+        $user = $this->actor();
+        $outlet = Outlet::factory()->create();
+        $this->openRegister($outlet, $user);
+        $product = Product::factory()->create();
+        $existing = \App\Models\Order::factory()->create([
+            'customer_phone' => '+254712534687', 'status' => 'pending', 'order_type' => 'online',
+        ]);
+        OrderItem::create([
+            'order_id' => $existing->id, 'product_id' => $product->id,
+            'product_name' => 'Test product', 'sku' => $product->sku,
+            'quantity' => 2, 'unit_price' => 1500, 'total_price' => 3000,
+        ]);
+        foreach (['pos', 'whatsapp'] as $channel) {
+            $this->postJson('/api/v1/admin/pos/pending-order', [
+                'outlet_id' => $outlet->id, 'customer_phone' => '0712534687',
+                'channel' => $channel, 'client_request_id' => 'duplicate-' . $channel,
+                'items' => [['product_id' => $product->id, 'quantity' => 2, 'unit_price' => 1500]],
+            ])->assertStatus(409)->assertJsonPath('code', 'POSSIBLE_DUPLICATE_ORDER')
+                ->assertJsonMissingPath('order');
+        }
+        $this->assertSame(1, \App\Models\Order::withoutViewerScope()->count());
+    }
+
     public function test_pos_mto_measurements_land_on_the_production_order(): void
     {
         $user   = $this->actor();
