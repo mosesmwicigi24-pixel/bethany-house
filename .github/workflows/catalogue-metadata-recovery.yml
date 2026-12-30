@@ -1,0 +1,61 @@
+name: Reviewed catalogue metadata recovery
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Preview or apply the exact reviewed manifest'
+        type: choice
+        options: [preview, apply]
+        default: preview
+      manifest_b64:
+        description: 'Base64 encoded reviewed JSON manifest'
+        required: true
+      sha256:
+        description: 'Exact SHA-256 of the decoded manifest'
+        required: true
+      confirm:
+        description: 'For apply, type the same reviewed SHA-256'
+        required: false
+
+concurrency:
+  group: catalogue-metadata-recovery
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: Guarded catalogue maintenance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate manifest and execute on the pinned Hub host
+        env:
+          MANIFEST_B64: ${{ inputs.manifest_b64 }}
+          MANIFEST_SHA: ${{ inputs.sha256 }}
+          CONFIRM: ${{ inputs.confirm }}
+          MODE: ${{ inputs.mode }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$MANIFEST_SHA" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$MODE" == preview || "$MODE" == apply ]]
+          [[ "$MODE" != apply || "$CONFIRM" == "$MANIFEST_SHA" ]]
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.:-]+$ && -n "$VPS_KEY" && -n "$VPS_KNOWN_HOSTS" ]]
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          printf '%s' "$MANIFEST_B64" | base64 --decode > "$work/manifest.json"
+          printf '%s  %s\n' "$MANIFEST_SHA" "$work/manifest.json" | sha256sum --check --status
+          printf '%s\n' "$VPS_KEY" > "$work/key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$work/known_hosts"
+          args="--manifest=- --sha256=$MANIFEST_SHA"
+          if [[ "$MODE" == apply ]]; then args="$args --apply"; fi
+          ssh -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$work/known_hosts" -i "$work/key" "root@$VPS_HOST" \
+            "cd /opt/bethany-house && docker compose exec -T laravel php artisan catalog:recover-metadata $args" < "$work/manifest.json"
+        timeout-minutes: 10

@@ -3004,7 +3004,7 @@ export default function ProductFormPage() {
         getValues,
         reset,
         control,
-        formState: { errors },
+        formState: { errors, dirtyFields },
     } = form;
     const transArr = useFieldArray({ control, name: "translations" });
     const priceArr = useFieldArray({ control, name: "prices" });
@@ -3247,9 +3247,29 @@ export default function ProductFormPage() {
                 })),
             };
 
+            const changedFields = Object.keys(dirtyFields);
+            const existingTaxRateIds = [...(product?.tax_rate_ids ?? [])].sort((a, b) => a - b);
+            const selectedTaxRateIds = [...taxRateIds].sort((a, b) => a - b);
+            const taxRatesUnchanged = JSON.stringify(existingTaxRateIds) === JSON.stringify(selectedTaxRateIds);
+            if (isEditing && changedFields.length === 1 && changedFields[0] === "catalog_metadata" && taxRatesUnchanged) {
+                // The product API supports a narrow metadata update. Do not
+                // resubmit prices, stage templates, aliases, or tax pivots.
+                return productsApi.update(Number(id), {
+                    catalog_metadata: normalizedPayload.catalog_metadata,
+                });
+            }
+
+            const updatePayload = {
+                ...normalizedPayload,
+                // Untouched price fields can contain display conversions
+                // or defaults. Only an actual price edit may resubmit them.
+                prices: dirtyFields.prices ? normalizedPayload.prices : undefined,
+                production_stage_ids: dirtyFields.production_stage_ids ? normalizedPayload.production_stage_ids : undefined,
+                aliases: dirtyFields.aliases ? normalizedPayload.aliases : undefined,
+            };
             const res = isEditing
-                ? await productsApi.update(Number(id), normalizedPayload)
-                : await productsApi.create(normalizedPayload as any);
+                ? await productsApi.update(Number(id), updatePayload)
+                : await productsApi.create({ ...normalizedPayload, seo: normalizedPayload.seo ?? [] });
 
             // Phase 2 - sync tax rate assignments (separate pivot call)
             const productId = res.product.id;
@@ -3530,7 +3550,7 @@ export default function ProductFormPage() {
                         title={canPublish ? undefined : "You save drafts. Someone who may publish products puts them on sale."}
                         value={watch("status")}
                         onChange={(e) =>
-                            setValue("status", e.target.value as any)
+                            setValue("status", e.target.value as FormValues["status"], { shouldDirty: true })
                         }
                     >
                         <option value="draft">Draft</option>
@@ -3653,6 +3673,7 @@ export default function ProductFormPage() {
                                                                       .value,
                                                               )
                                                             : null,
+                                                        { shouldDirty: true },
                                                     )
                                                 }
                                             >
@@ -4396,6 +4417,7 @@ export default function ProductFormPage() {
                                                 setValue(
                                                     "product_type",
                                                     "variable",
+                                                    { shouldDirty: true },
                                                 )
                                             }
                                             className="btn-secondary btn-sm text-xs"
@@ -4860,7 +4882,7 @@ export default function ProductFormPage() {
                                 className="accent-brand-500"
                                 checked={watch("is_featured")}
                                 onChange={(e) =>
-                                    setValue("is_featured", e.target.checked)
+                                    setValue("is_featured", e.target.checked, { shouldDirty: true })
                                 }
                             />
                             <span className="text-sm text-surface-700">
@@ -4873,7 +4895,7 @@ export default function ProductFormPage() {
                                 className="accent-brand-500"
                                 checked={watch("is_producible")}
                                 onChange={(e) => {
-                                    setValue("is_producible", e.target.checked);
+                                    setValue("is_producible", e.target.checked, { shouldDirty: true });
                                     // If turning off production, jump back to content tab
                                     if (!e.target.checked) setActiveTab("content");
                                 }}
