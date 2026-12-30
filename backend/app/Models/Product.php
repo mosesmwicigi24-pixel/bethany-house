@@ -39,6 +39,7 @@ class Product extends Model
         'sort_order',
         'measurements',
         'features',
+        'catalog_metadata',
         'production_stage_ids',
         'aliases',
         'video_url',
@@ -65,6 +66,7 @@ class Product extends Model
         'measurements' => 'array',
         'measurement_profiles' => 'array',
         'features' => 'array',
+        'catalog_metadata' => 'array',
         'production_stage_ids' => 'array',
         'aliases' => 'array',
     ];

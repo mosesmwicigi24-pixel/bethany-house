@@ -70,6 +70,16 @@ export interface ProductTaxRate {
     is_active: boolean;
 }
 
+export interface ProductCatalogMetadata {
+    family_key?: string | null;
+    family_name?: string | null;
+    family_aliases?: string[] | null;
+    selling_unit?: string | null;
+    units_per_sale?: number | null;
+    included_items?: { product_id: number; quantity: number }[] | null;
+    related_products?: { product_id: number; relationship: "companion" | "alternative" | "upgrade" }[] | null;
+}
+
 export interface Product {
     id: number;
     /** What the signed-in person may do with this product (server: ProductEditGate). */
@@ -96,6 +106,8 @@ export interface Product {
     updated_at: string;
     measurements: { name: string; unit?: string; required: boolean }[];
     features?: { icon?: string; text: string }[];
+    aliases?: string[];
+    catalog_metadata?: ProductCatalogMetadata | null;
     /** Short product clip (hover-to-play on storefront cards); null when none. */
     video_url?: string | null;
     /** 'processing' while the queue converts the clip, 'failed', or null when settled. */
@@ -385,6 +397,8 @@ export interface ProductCreatePayload {
         icon?: string;
         text: string;
     }[];
+    aliases?: string[];
+    catalog_metadata?: ProductCatalogMetadata | null;
     // Phase 2 - tax rate IDs (optional; synced after save)
     tax_rate_ids?: number[];
 }

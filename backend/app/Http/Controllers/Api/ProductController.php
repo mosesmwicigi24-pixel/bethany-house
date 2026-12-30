@@ -24,6 +24,38 @@ use App\Support\ServerError;
 
 class ProductController extends Controller
 {
+    /**
+     * Optional catalogue facts used by every sales channel. Existing clients
+     * may omit this field when updating a product.
+     */
+    private function catalogMetadataRules(?int $productId = null): array
+    {
+        $reference = ['required', 'integer', 'exists:products,id', 'distinct'];
+        if ($productId !== null) {
+            $reference[] = Rule::notIn([$productId]);
+        }
+
+        return [
+            'aliases' => 'sometimes|nullable|array|max:100',
+            'aliases.*' => 'string|max:150|distinct',
+            'catalog_metadata' => 'sometimes|nullable|array:family_key,family_name,family_aliases,selling_unit,units_per_sale,included_items,related_products',
+            'catalog_metadata.family_key' => 'nullable|string|max:100',
+            'catalog_metadata.family_name' => 'nullable|string|max:150',
+            'catalog_metadata.family_aliases' => 'nullable|array|max:30',
+            'catalog_metadata.family_aliases.*' => 'string|max:150|distinct',
+            'catalog_metadata.selling_unit' => 'nullable|string|max:50',
+            'catalog_metadata.units_per_sale' => 'nullable|integer|min:1|max:1000000',
+            'catalog_metadata.included_items' => 'nullable|array|max:30',
+            'catalog_metadata.included_items.*' => 'array:product_id,quantity',
+            'catalog_metadata.included_items.*.product_id' => $reference,
+            'catalog_metadata.included_items.*.quantity' => 'required|integer|min:1|max:1000000',
+            'catalog_metadata.related_products' => 'nullable|array|max:30',
+            'catalog_metadata.related_products.*' => 'array:product_id,relationship',
+            'catalog_metadata.related_products.*.product_id' => $reference,
+            'catalog_metadata.related_products.*.relationship' => 'required|in:companion,alternative,upgrade',
+        ];
+    }
+
     // =========================================================================
     // PUBLIC ENDPOINTS
     // =========================================================================
@@ -443,7 +475,7 @@ class ProductController extends Controller
     public function adminShow($id)
     {
         $product = Product::with([
-            'category:id,name_en,slug',
+            'category:id,name_en,slug,icon,color',
             'translations',
             'prices',
             'variants.prices',
@@ -584,7 +616,7 @@ class ProductController extends Controller
             // Phase 2 - tax rate IDs
             'tax_rate_ids'                          => 'nullable|array',
             'tax_rate_ids.*'                        => 'integer|exists:tax_rates,id',
-        ]);
+        ] + $this->catalogMetadataRules());
 
         DB::beginTransaction();
         try {
@@ -622,6 +654,8 @@ class ProductController extends Controller
                 'published_at'        => $validated['status'] === 'active' ? now() : null,
                 'measurements'        => !empty($validated['measurements']) ? $validated['measurements'] : null,
                 'features'            => !empty($validated['features']) ? array_values($validated['features']) : null,
+                'catalog_metadata'    => $validated['catalog_metadata'] ?? null,
+                'aliases'             => $validated['aliases'] ?? null,
                 'production_stage_ids' => !empty($validated['production_stage_ids']) ? array_values(array_unique(array_map('intval', $validated['production_stage_ids']))) : null,
             ]);
 
@@ -755,7 +789,7 @@ class ProductController extends Controller
             // Phase 2 - tax rate IDs
             'tax_rate_ids'                     => 'sometimes|nullable|array',
             'tax_rate_ids.*'                   => 'integer|exists:tax_rates,id',
-        ]);
+        ] + $this->catalogMetadataRules($product->id));
 
         // Putting a product on sale, taking it off or archiving it is
         // products.publish (App\Support\ProductEditGate). The form resends the
@@ -788,6 +822,13 @@ class ProductController extends Controller
                 $update['features'] = !empty($validated['features'])
                     ? array_values($validated['features'])
                     : null;
+            }
+
+            if (array_key_exists('aliases', $validated)) {
+                $update['aliases'] = $validated['aliases'];
+            }
+            if (array_key_exists('catalog_metadata', $validated)) {
+                $update['catalog_metadata'] = $validated['catalog_metadata'];
             }
 
             if (array_key_exists('production_stage_ids', $validated)) {
@@ -1694,7 +1735,7 @@ class ProductController extends Controller
             'published_at'        => $product->published_at,
             'created_at'          => $product->created_at,
             'updated_at'          => $product->updated_at,
-            'category'            => $product->category ? ['id' => $product->category->id, 'name_en' => $product->category->name_en, 'slug' => $product->category->slug] : null,
+            'category'            => $product->category ? ['id' => $product->category->id, 'name_en' => $product->category->name_en, 'slug' => $product->category->slug, 'icon' => $product->category->icon, 'color' => $product->category->color] : null,
             'translations'        => $product->translations->values(),
             'prices'              => $product->prices->whereNull('product_variant_id')->values(),
             'variants'            => $product->variants->map(fn ($v) => [
@@ -1720,6 +1761,7 @@ class ProductController extends Controller
             // Features tab loaded an empty list (and a Save from that state
             // would have wiped the stored values).
             'features'            => $product->features ?? [],
+            'catalog_metadata'    => $product->catalog_metadata,
             'aliases'             => $product->aliases ?? [],
             // tax_rate_ids and tax_rates are added in adminShow/store/update
             'tax_rate_ids'        => [],

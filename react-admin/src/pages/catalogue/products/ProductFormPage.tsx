@@ -53,6 +53,24 @@ import { hasProductPrice, hasVariantPriceSale, usesLegacyVariantPrices, variantP
 
 // ── Schema ────────────────────────────────────────────────────────────────────
 
+const catalogMetadataSchema = z.object({
+    family_key: z.string().max(100).nullish(),
+    family_name: z.string().max(150).nullish(),
+    family_aliases: z.array(z.string().max(150)).max(30).nullish(),
+    selling_unit: z.string().max(50).nullish(),
+    units_per_sale: z.number().int().min(1).max(1000000).nullish(),
+    included_items: z.array(z.object({
+        product_id: z.number().int().positive(),
+        quantity: z.number().int().min(1).max(1000000),
+    })).max(30).nullish(),
+    related_products: z.array(z.object({
+        product_id: z.number().int().positive(),
+        relationship: z.enum(["companion", "alternative", "upgrade"]),
+    })).max(30).nullish(),
+});
+
+type CatalogMetadata = z.infer<typeof catalogMetadataSchema>;
+
 const schema = z.object({
     sku: z.string().min(1, "SKU required"),
     slug: z.string().optional(),
@@ -129,6 +147,8 @@ const schema = z.object({
             }),
         )
         .optional(),
+    catalog_metadata: catalogMetadataSchema.nullish(),
+    aliases: z.array(z.string().max(150)).max(100).optional(),
     tax_rate_ids: z.array(z.number()).optional().default([]),
     production_stage_ids: z.array(z.number()).optional().default([]),
 });
@@ -2600,6 +2620,73 @@ interface Feature { icon?: string; text: string; }
 
 const FEATURE_ICON_SUGGESTIONS = ["✨", "🪙", "🎁", "📏", "🛡️", "✂️", "🚚", "♻️", "⭐", "💎", "🧵", "✦"];
 
+function CatalogMetadataEditor({ value, onChange }: {
+    value: CatalogMetadata;
+    onChange: (value: CatalogMetadata) => void;
+}) {
+    const fieldClass = "w-full rounded-lg border border-surface-200 px-3 py-2";
+    return (
+        <section className="mt-6 space-y-4 rounded-xl border border-surface-200 p-5">
+            <h3 className="font-semibold">Catalogue and sales details</h3>
+            <p className="text-sm text-surface-500">Shared by sales channels. Leave unknown details empty.</p>
+            <div className="grid gap-4 md:grid-cols-2">
+                {(["family_key", "family_name", "selling_unit"] as const).map((key) => (
+                    <label key={key} className="space-y-1 text-sm">
+                        <span>{{family_key: "Family identifier", family_name: "Family name", selling_unit: "Selling unit"}[key]}</span>
+                        <input className={fieldClass} value={value[key] ?? ""} maxLength={key === "selling_unit" ? 50 : key === "family_key" ? 100 : 150}
+                            onChange={(e) => onChange({ ...value, [key]: e.target.value || null })} />
+                    </label>
+                ))}
+                <label className="space-y-1 text-sm">
+                    <span>Pieces per selling unit</span>
+                    <input className={fieldClass} type="number" min={1} max={1000000}
+                        value={value.units_per_sale ?? ""}
+                        onChange={(e) => onChange({ ...value, units_per_sale: e.target.value ? Number(e.target.value) : null })} />
+                </label>
+            </div>
+            <label className="block space-y-1 text-sm">
+                <span>Family search aliases (one per line)</span>
+                <textarea className={fieldClass} rows={3} value={(value.family_aliases ?? []).join("\n")}
+                    onChange={(e) => onChange({ ...value, family_aliases: e.target.value.split("\n") })} />
+            </label>
+            <div className="space-y-2">
+                <h4 className="text-sm font-medium">Included products</h4>
+                <div className="grid grid-cols-[1fr_1fr_auto] gap-2 text-xs text-surface-500">
+                    <span>Product ID</span><span>Quantity included</span><span className="invisible">Remove</span>
+                </div>
+                {(value.included_items ?? []).map((item, index) => (
+                    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2" key={index}>
+                        <input className={fieldClass} aria-label="Included product ID" type="number" min={1} value={item.product_id || ""}
+                            onChange={(e) => onChange({ ...value, included_items: value.included_items!.map((row, i) => i === index ? { ...row, product_id: Number(e.target.value) } : row) })} />
+                        <input className={fieldClass} aria-label="Included quantity" type="number" min={1} value={item.quantity}
+                            onChange={(e) => onChange({ ...value, included_items: value.included_items!.map((row, i) => i === index ? { ...row, quantity: Number(e.target.value) } : row) })} />
+                        <button type="button" onClick={() => onChange({ ...value, included_items: value.included_items!.filter((_, i) => i !== index) })}>Remove</button>
+                    </div>
+                ))}
+                <button type="button" className="text-sm underline" onClick={() => onChange({ ...value, included_items: [...(value.included_items ?? []), { product_id: 0, quantity: 1 }] })}>Add included product ID</button>
+            </div>
+            <div className="space-y-2">
+                <h4 className="text-sm font-medium">Related products</h4>
+                <div className="grid grid-cols-[1fr_1fr_auto] gap-2 text-xs text-surface-500">
+                    <span>Product ID</span><span>Relationship</span><span className="invisible">Remove</span>
+                </div>
+                {(value.related_products ?? []).map((item, index) => (
+                    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2" key={index}>
+                        <input className={fieldClass} aria-label="Related product ID" type="number" min={1} value={item.product_id || ""}
+                            onChange={(e) => onChange({ ...value, related_products: value.related_products!.map((row, i) => i === index ? { ...row, product_id: Number(e.target.value) } : row) })} />
+                        <select className={fieldClass} aria-label="Relationship" value={item.relationship}
+                            onChange={(e) => onChange({ ...value, related_products: value.related_products!.map((row, i) => i === index ? { ...row, relationship: e.target.value as typeof item.relationship } : row) })}>
+                            <option value="companion">Companion</option><option value="alternative">Alternative</option><option value="upgrade">Upgrade</option>
+                        </select>
+                        <button type="button" onClick={() => onChange({ ...value, related_products: value.related_products!.filter((_, i) => i !== index) })}>Remove</button>
+                    </div>
+                ))}
+                <button type="button" className="text-sm underline" onClick={() => onChange({ ...value, related_products: [...(value.related_products ?? []), { product_id: 0, relationship: "companion" }] })}>Add related product ID</button>
+            </div>
+        </section>
+    );
+}
+
 function FeaturesTab({ features, onChange }: { features: Feature[]; onChange: (f: Feature[]) => void }) {
     const update = (i: number, patch: Partial<Feature>) =>
         onChange(features.map((f, idx) => (idx === i ? { ...f, ...patch } : f)));
@@ -2903,6 +2990,8 @@ export default function ProductFormPage() {
             ],
             measurements: [],
             features: [],
+            catalog_metadata: null,
+            aliases: [],
             production_stage_ids: [],
         },
     });
@@ -3037,6 +3126,8 @@ export default function ProductFormPage() {
                     ? product.measurements
                     : [],
                 features: Array.isArray((product as any).features) ? (product as any).features : [],
+                catalog_metadata: catalogMetadataSchema.nullish().parse(product.catalog_metadata),
+                aliases: product.aliases ?? [],
                 production_stage_ids: Array.isArray((product as any).production_stage_ids) ? (product as any).production_stage_ids : [],
             });
             setImages(
@@ -3096,6 +3187,8 @@ export default function ProductFormPage() {
                 ],
                 measurements: [],
                 features: [],
+                catalog_metadata: null,
+                aliases: [],
             production_stage_ids: [],
             });
         }
@@ -3138,6 +3231,11 @@ export default function ProductFormPage() {
                 // didn't trigger a re-render cycle before handleSubmit fired
                 measurements: getValues("measurements") ?? values.measurements ?? [],
                 features: (getValues("features") ?? values.features ?? []).filter((f) => f.text?.trim()),
+                aliases: values.aliases ? [...new Set(values.aliases.map((alias) => alias.trim()).filter(Boolean))] : undefined,
+                catalog_metadata: values.catalog_metadata ? {
+                    ...values.catalog_metadata,
+                    family_aliases: [...new Set((values.catalog_metadata.family_aliases ?? []).map((alias) => alias.trim()).filter(Boolean))],
+                } : values.catalog_metadata,
                 production_stage_ids: getValues("production_stage_ids") ?? values.production_stage_ids ?? [],
             };
             const normalizedPayload = {
@@ -4625,10 +4723,22 @@ export default function ProductFormPage() {
 
                     {/* ── MEASUREMENTS TAB ───────────────────────────────────────── */}
                     {activeTab === "features" && (
-                        <FeaturesTab
-                            features={watch("features") ?? []}
-                            onChange={(f) => setValue("features", f, { shouldDirty: true })}
-                        />
+                        <>
+                            <FeaturesTab
+                                features={watch("features") ?? []}
+                                onChange={(f) => setValue("features", f, { shouldDirty: true })}
+                            />
+                            <label className="mt-4 block space-y-1 text-sm">
+                                <span>Product search aliases (one per line)</span>
+                                <textarea className="w-full rounded-lg border border-surface-200 px-3 py-2"
+                                    rows={3} value={(watch("aliases") ?? []).join("\n")}
+                                    onChange={(e) => setValue("aliases", e.target.value.split("\n"), { shouldDirty: true })} />
+                            </label>
+                            <CatalogMetadataEditor
+                                value={watch("catalog_metadata") ?? {}}
+                                onChange={(value) => setValue("catalog_metadata", value, { shouldDirty: true })}
+                            />
+                        </>
                     )}
 
                     {/* Keep both profile drafts mounted while navigating between product tabs. */}
