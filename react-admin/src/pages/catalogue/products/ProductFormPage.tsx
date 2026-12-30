@@ -3004,7 +3004,7 @@ export default function ProductFormPage() {
         getValues,
         reset,
         control,
-        formState: { errors },
+        formState: { errors, dirtyFields },
     } = form;
     const transArr = useFieldArray({ control, name: "translations" });
     const priceArr = useFieldArray({ control, name: "prices" });
@@ -3247,8 +3247,28 @@ export default function ProductFormPage() {
                 })),
             };
 
+            const changedFields = Object.keys(dirtyFields);
+            const existingTaxRateIds = [...(product?.tax_rate_ids ?? [])].sort((a, b) => a - b);
+            const selectedTaxRateIds = [...taxRateIds].sort((a, b) => a - b);
+            const taxRatesUnchanged = JSON.stringify(existingTaxRateIds) === JSON.stringify(selectedTaxRateIds);
+            if (isEditing && changedFields.length === 1 && changedFields[0] === "catalog_metadata" && taxRatesUnchanged) {
+                // The product API supports a narrow metadata update. Do not
+                // resubmit prices, stage templates, aliases, or tax pivots.
+                return productsApi.update(Number(id), {
+                    catalog_metadata: normalizedPayload.catalog_metadata,
+                });
+            }
+
+            const updatePayload = {
+                ...normalizedPayload,
+                // Untouched price fields can contain display conversions
+                // or defaults. Only an actual price edit may resubmit them.
+                prices: dirtyFields.prices ? normalizedPayload.prices : undefined,
+                production_stage_ids: dirtyFields.production_stage_ids ? normalizedPayload.production_stage_ids : undefined,
+                aliases: dirtyFields.aliases ? normalizedPayload.aliases : undefined,
+            };
             const res = isEditing
-                ? await productsApi.update(Number(id), normalizedPayload)
+                ? await productsApi.update(Number(id), updatePayload)
                 : await productsApi.create(normalizedPayload as any);
 
             // Phase 2 - sync tax rate assignments (separate pivot call)

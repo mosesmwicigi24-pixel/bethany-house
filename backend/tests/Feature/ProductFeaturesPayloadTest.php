@@ -90,6 +90,24 @@ class ProductFeaturesPayloadTest extends TestCase
         $this->assertEquals($metadata, $product->fresh()->catalog_metadata);
     }
 
+    public function test_admin_detail_exposes_existing_production_stage_selection(): void
+    {
+        \Illuminate\Support\Facades\Artisan::call('permission:sync');
+        $user = \App\Models\User::factory()->create();
+        $user->assignRole(\Spatie\Permission\Models\Role::findByName('super_admin', 'sanctum'));
+        \Laravel\Sanctum\Sanctum::actingAs($user->fresh());
+        $product = $this->makeProduct('META-STAGES', 'fixture-stages', [
+            'production_stage_ids' => [1, 2],
+        ]);
+        $path = "/api/v1/admin/products/{$product->id}";
+        $this->getJson($path)->assertOk()->assertJsonPath('product.production_stage_ids', [1, 2]);
+        $this->putJson($path, ['catalog_metadata' => [
+            'family_key' => 'fixture-family', 'family_name' => 'Fixture family',
+            'family_aliases' => ['fixture alternatives'],
+        ]])->assertOk();
+        $this->assertSame([1, 2], $product->fresh()->production_stage_ids);
+    }
+
     public function test_standard_chalice_archived_with_redirect_to_survivor(): void
     {
         $survivor = $this->makeProduct('7IM6K8KA4', 'golden-chalice-cup-medium');

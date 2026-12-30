@@ -485,6 +485,8 @@ class ProductController extends Controller
         ])->findOrFail($id);
 
         $detail = $this->formatDetail($product);
+        // The editor needs the existing explicit template before a product is saved.
+        $detail['production_stage_ids'] = $product->production_stage_ids ?? [];
 
         // Phase 2 - attach tax rate assignments
         $detail['tax_rate_ids'] = DB::table('product_tax_rates')
