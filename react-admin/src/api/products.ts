@@ -108,6 +108,7 @@ export interface Product {
     features?: { icon?: string; text: string }[];
     aliases?: string[];
     catalog_metadata?: ProductCatalogMetadata | null;
+    production_stage_ids?: number[] | null;
     /** Short product clip (hover-to-play on storefront cards); null when none. */
     video_url?: string | null;
     /** 'processing' while the queue converts the clip, 'failed', or null when settled. */

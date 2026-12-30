@@ -3125,10 +3125,10 @@ export default function ProductFormPage() {
                 measurements: Array.isArray(product.measurements)
                     ? product.measurements
                     : [],
-                features: Array.isArray((product as any).features) ? (product as any).features : [],
+                features: product.features ?? [],
                 catalog_metadata: catalogMetadataSchema.nullish().parse(product.catalog_metadata),
                 aliases: product.aliases ?? [],
-                production_stage_ids: Array.isArray((product as any).production_stage_ids) ? (product as any).production_stage_ids : [],
+                production_stage_ids: product.production_stage_ids ?? [],
             });
             setImages(
                 product.images
