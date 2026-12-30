@@ -3269,7 +3269,7 @@ export default function ProductFormPage() {
             };
             const res = isEditing
                 ? await productsApi.update(Number(id), updatePayload)
-                : await productsApi.create(normalizedPayload as any);
+                : await productsApi.create({ ...normalizedPayload, seo: normalizedPayload.seo ?? [] });
 
             // Phase 2 - sync tax rate assignments (separate pivot call)
             const productId = res.product.id;
@@ -3550,7 +3550,7 @@ export default function ProductFormPage() {
                         title={canPublish ? undefined : "You save drafts. Someone who may publish products puts them on sale."}
                         value={watch("status")}
                         onChange={(e) =>
-                            setValue("status", e.target.value as any)
+                            setValue("status", e.target.value as FormValues["status"], { shouldDirty: true })
                         }
                     >
                         <option value="draft">Draft</option>
@@ -3673,6 +3673,7 @@ export default function ProductFormPage() {
                                                                       .value,
                                                               )
                                                             : null,
+                                                        { shouldDirty: true },
                                                     )
                                                 }
                                             >
@@ -4416,6 +4417,7 @@ export default function ProductFormPage() {
                                                 setValue(
                                                     "product_type",
                                                     "variable",
+                                                    { shouldDirty: true },
                                                 )
                                             }
                                             className="btn-secondary btn-sm text-xs"
@@ -4880,7 +4882,7 @@ export default function ProductFormPage() {
                                 className="accent-brand-500"
                                 checked={watch("is_featured")}
                                 onChange={(e) =>
-                                    setValue("is_featured", e.target.checked)
+                                    setValue("is_featured", e.target.checked, { shouldDirty: true })
                                 }
                             />
                             <span className="text-sm text-surface-700">
@@ -4893,7 +4895,7 @@ export default function ProductFormPage() {
                                 className="accent-brand-500"
                                 checked={watch("is_producible")}
                                 onChange={(e) => {
-                                    setValue("is_producible", e.target.checked);
+                                    setValue("is_producible", e.target.checked, { shouldDirty: true });
                                     // If turning off production, jump back to content tab
                                     if (!e.target.checked) setActiveTab("content");
                                 }}

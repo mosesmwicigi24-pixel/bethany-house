@@ -17,7 +17,7 @@ class RecoverCatalogueMetadata extends Command
         {--sha256= : Exact SHA-256 of the reviewed manifest}
         {--apply : Apply only the verified changes instead of previewing}';
 
-    protected $description = 'Preview or recover exact unintended zero variant-price rows and save reviewed catalogue metadata';
+    protected $description = 'Preview or recover exact unintended zero price rows and save reviewed catalogue metadata';
 
     public function handle(): int
     {
@@ -32,7 +32,11 @@ class RecoverCatalogueMetadata extends Command
                 'recovery_price_rows' => 'present|array|max:500',
                 'recovery_price_rows.*.id' => 'required|integer|min:1|distinct',
                 'recovery_price_rows.*.product_id' => 'required|integer|min:1',
-                'recovery_price_rows.*.product_variant_id' => 'required|integer|min:1',
+                'recovery_price_rows.*.product_variant_id' => 'present|nullable|integer|min:1',
+                'audit_product_ids' => 'sometimes|array|max:500',
+                'audit_product_ids.*' => 'required|integer|min:1|distinct',
+                'audit_from' => 'required_with:audit_product_ids|date',
+                'audit_until' => 'required_with:audit_product_ids|date|after_or_equal:audit_from',
                 'recovery_price_rows.*.currency_code' => 'required|string|size:3',
                 'recovery_price_rows.*.regular_price' => 'required|numeric|in:0,0.00',
                 'recovery_price_rows.*.created_at' => 'required|date',
@@ -60,6 +64,40 @@ class RecoverCatalogueMetadata extends Command
         }
     }
 
+    // Public product responses may replace stored base prices with calculated
+    // currency prices. Inspect the underlying rows and their request audit.
+    private function auditNewZeroPrices(array $data): array
+    {
+        if (empty($data['audit_product_ids'])) {
+            return [];
+        }
+        $from = \Illuminate\Support\Carbon::parse($data['audit_from'])->setTimezone(config('app.timezone'));
+        $until = \Illuminate\Support\Carbon::parse($data['audit_until'])->setTimezone(config('app.timezone'));
+        $rows = ProductPrice::whereIn('product_id', $data['audit_product_ids'])
+            ->where('regular_price', 0)
+            ->whereBetween('created_at', [$from, $until])
+            ->orderBy('id')->get();
+
+        return $rows->map(function (ProductPrice $price) {
+            $creation = DB::table('activity_log')->where('subject_type', ProductPrice::class)
+                ->where('subject_id', $price->id)->where('event', 'created')->where('log_name', 'model')
+                ->orderBy('id')->first(['id', 'request_id']);
+            $productUpdate = $creation?->request_id ? DB::table('activity_log')->where('subject_type', Product::class)
+                ->where('subject_id', $price->product_id)->where('event', 'updated')
+                ->where('request_id', $creation->request_id)->orderBy('id')->first(['id']) : null;
+
+            return [
+                'id' => $price->id, 'product_id' => $price->product_id,
+                'product_variant_id' => $price->product_variant_id, 'currency_code' => $price->currency_code,
+                'regular_price' => $price->regular_price,
+                'created_at' => $price->created_at->toISOString(), 'updated_at' => $price->updated_at->toISOString(),
+                'other_price_fields_empty' => $price->sale_price === null && $price->cost_price === null
+                    && $price->sale_start_date === null && $price->sale_end_date === null,
+                'creation_audit_id' => $creation?->id, 'same_request_product_update_audit_id' => $productUpdate?->id,
+            ];
+        })->all();
+    }
+
     private function recover(array $data, bool $apply): array
     {
         $prices = [];
@@ -68,11 +106,24 @@ class RecoverCatalogueMetadata extends Command
         // Lock parent products first, matching the order of variant price sync.
         $parentIds = array_unique(array_merge(
             array_column($data['recovery_price_rows'], 'product_id'),
-            array_column($data['metadata_records'], 'hub_product_id')
+            array_column($data['metadata_records'], 'hub_product_id'),
+            $data['audit_product_ids'] ?? []
         ));
         $locked = Product::whereIn('id', $parentIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
         if ($locked->count() !== count($parentIds)) {
             throw new RuntimeException('A reviewed product is missing.');
+        }
+
+        $candidates = $this->auditNewZeroPrices($data);
+        $unreviewed = array_diff(array_column($candidates, 'id'), array_column($data['recovery_price_rows'], 'id'));
+        if (!$apply && !empty($data['audit_product_ids'])) {
+            $this->info(json_encode([
+                'audit_zero_prices' => $candidates,
+                'additional_zero_price_rows' => array_values($unreviewed),
+            ], JSON_THROW_ON_ERROR));
+        }
+        if ($apply && $unreviewed) {
+            throw new RuntimeException('Additional zero price rows require review before applying.');
         }
 
         foreach ($data['recovery_price_rows'] as $expected) {
@@ -88,6 +139,7 @@ class RecoverCatalogueMetadata extends Command
                 continue;
             }
             if ((int) $price->product_id !== (int) $expected['product_id']
+                || ($price->product_variant_id === null) !== ($expected['product_variant_id'] === null)
                 || (int) $price->product_variant_id !== (int) $expected['product_variant_id']
                 || $price->currency_code !== $expected['currency_code']
                 || (float) $price->regular_price !== 0.0
@@ -103,7 +155,8 @@ class RecoverCatalogueMetadata extends Command
             foreach (['orders' => 'order_items', 'quotations' => 'quotation_items'] as $parent => $items) {
                 $foreignKey = $parent === 'orders' ? 'order_id' : 'quotation_id';
                 if (DB::table($items)->join($parent, "$items.$foreignKey", '=', "$parent.id")
-                    ->where("$items.product_variant_id", $price->product_variant_id)
+                    ->where("$items.product_id", $price->product_id)
+                    ->when($price->product_variant_id !== null, fn ($query) => $query->where("$items.product_variant_id", $price->product_variant_id))
                     ->where("$parent.currency_code", $price->currency_code)
                     ->where("$items.created_at", '>=', $price->created_at)
                     ->exists()) {
@@ -134,7 +187,7 @@ class RecoverCatalogueMetadata extends Command
                 ActivityLogService::log('catalogue_zero_price_recovered', $price, [
                     'manifest_sha256' => $this->option('sha256'),
                     'before' => $price->getAttributes(),
-                ], 'Approved recovery of unintended zero variant-price row', required: true);
+                ], 'Approved recovery of unintended zero price row', required: true);
                 $price->delete();
             }
             foreach ($products as [$product, $metadata]) {
@@ -152,6 +205,7 @@ class RecoverCatalogueMetadata extends Command
             'zero_price_rows_to_remove' => count($prices),
             'metadata_records_reviewed' => count($data['metadata_records']),
             'metadata_records_to_save' => count($products),
+            'additional_zero_price_rows' => count($unreviewed),
         ];
     }
 }

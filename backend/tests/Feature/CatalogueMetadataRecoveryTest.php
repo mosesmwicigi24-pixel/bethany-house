@@ -114,4 +114,36 @@ class CatalogueMetadataRecoveryTest extends TestCase
         $this->assertDatabaseHas('product_prices', ['id' => $original, 'regular_price' => 1500]);
         $this->assertNull($product->fresh()->catalog_metadata);
     }
+
+    public function test_raw_audit_detects_unreviewed_parent_zero_and_requires_exact_manifest(): void
+    {
+        [$product, $zero, $original, $metadata, $manifest] = $this->fixture();
+        $baseId = DB::table('product_prices')->insertGetId([
+            'product_id' => $product->id, 'product_variant_id' => null,
+            'currency_code' => 'ZAR', 'regular_price' => 0,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $base = ProductPrice::findOrFail($baseId);
+        $manifest['audit_product_ids'] = [$product->id];
+        $manifest['audit_from'] = now()->subMinute()->toISOString();
+        $manifest['audit_until'] = now()->addMinute()->toISOString();
+
+        $this->assertSame(0, $this->runManifest($manifest, false));
+        $this->assertStringContainsString('"additional_zero_price_rows":[' . $base->id, Artisan::output());
+        $this->assertNotSame(0, $this->runManifest($manifest, true));
+        $this->assertDatabaseHas('product_prices', ['id' => $base->id]);
+        $this->assertNull($product->fresh()->catalog_metadata);
+
+        $manifest['recovery_price_rows'][] = [
+            'id' => $base->id, 'product_id' => $product->id, 'product_variant_id' => null,
+            'currency_code' => 'ZAR', 'regular_price' => '0.00',
+            'created_at' => $base->fresh()->created_at->toISOString(),
+            'updated_at' => $base->fresh()->updated_at->toISOString(),
+        ];
+        $this->assertSame(0, $this->runManifest($manifest, true), Artisan::output());
+        $this->assertDatabaseMissing('product_prices', ['id' => $base->id]);
+        $this->assertDatabaseHas('product_prices', ['id' => $original, 'regular_price' => 1500]);
+        $this->assertEquals($metadata, $product->fresh()->catalog_metadata);
+    }
+
 }
