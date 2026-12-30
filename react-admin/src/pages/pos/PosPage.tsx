@@ -850,7 +850,7 @@ aria-label="Close" title="Remove customer">
                 </div>
                 <input
                     type="search"
-                    placeholder="Search customer by name, phone, email…"
+                    placeholder="Name, phone or email…"
                     value={q}
                     onChange={(e) => handleInput(e.target.value)}
                     onFocus={() => q.trim().length >= 2 && setOpen(true)}
@@ -1443,18 +1443,19 @@ function CartRow({
                 onPointerMove={onSwipePointerMove}
                 onPointerUp={onSwipePointerUp}
                 className={clsx(
-                    "px-3 py-2 bg-white transition-colors",
+                    "px-3 py-3 sm:py-2 bg-white transition-colors",
                     hasMto ? "bg-accent-50/40" : "",
                 )}
                 style={{ touchAction: "pan-y" } as React.CSSProperties}
             >
             {/* Row 1: name + qty controls + subtotal */}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-2">
                 {/* Qty stepper */}
-                <div className="flex items-center border border-surface-200 rounded-lg overflow-hidden bg-white shrink-0">
+                <div className="order-2 sm:order-none flex items-center border border-surface-200 rounded-lg overflow-hidden bg-white shrink-0">
                     <button
                         onClick={() => item.quantity > 1 && onQty(index, item.quantity - 1)}
-                        className="w-8 h-8 sm:w-6 sm:h-6 flex items-center justify-center text-surface-400 hover:bg-surface-100 active:bg-surface-200 transition-colors"
+                        aria-label={`Decrease quantity of ${item.product_name}`}
+                        className="w-10 h-10 sm:w-6 sm:h-6 flex items-center justify-center text-surface-400 hover:bg-surface-100 active:bg-surface-200 transition-colors"
                     >
                         <svg className="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 12h-15"/></svg>
                     </button>
@@ -1471,28 +1472,28 @@ function CartRow({
                         }}
                         onFocus={(e) => e.target.select()}
                         aria-label="Quantity"
-                        className="w-10 h-8 sm:h-6 text-center text-xs font-bold text-surface-900 tabular-nums bg-transparent outline-none border-x border-surface-200 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        className="w-12 h-10 sm:w-10 sm:h-6 text-center text-xs font-bold text-surface-900 tabular-nums bg-transparent outline-none border-x border-surface-200 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     />
                     <button
                         onClick={() => onQty(index, item.quantity + 1)}
-                        className="w-8 h-8 sm:w-6 sm:h-6 flex items-center justify-center text-surface-400 hover:bg-surface-100 active:bg-surface-200 transition-colors"
-                        aria-label="Add"
+                        className="w-10 h-10 sm:w-6 sm:h-6 flex items-center justify-center text-surface-400 hover:bg-surface-100 active:bg-surface-200 transition-colors"
+                        aria-label={`Increase quantity of ${item.product_name}`}
                     >
                         <svg className="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}><path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
                     </button>
                 </div>
 
                 {/* Product name */}
-                <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1">
-                        <p className="text-xs font-semibold text-surface-900 truncate leading-tight">{item.product_name}</p>
+                <div className="order-1 sm:order-none w-full basis-full sm:w-auto sm:basis-auto sm:flex-1 min-w-0">
+                    <div className="flex items-start gap-1">
+                        <p className="text-sm sm:text-xs font-semibold text-surface-900 break-words sm:truncate leading-tight">{item.product_name}</p>
                         {hasMto && (
                             <span className="shrink-0 text-2xs font-bold text-accent-600 bg-accent-100 px-1 py-0.5 rounded leading-none">MTO</span>
                         )}
                     </div>
                     <div className="flex items-center gap-1 min-w-0">
-                        <p className="text-2xs text-surface-400 truncate leading-tight">
-                            {item.variant_name} · @ {fmt(item.price)}
+                        <p className="text-xs sm:text-2xs text-surface-500 break-words sm:truncate leading-tight">
+                            {item.variant_name} · @ <span className="sm:hidden">{currency} </span>{fmt(item.price)}
                         </p>
                         {item.price_adjusted && (
                             <span className="shrink-0 text-2xs font-bold text-brand-600 bg-brand-100 px-1 py-0.5 rounded leading-none" title={`Original: ${fmt(cataloguePrice)}`}>
@@ -1503,13 +1504,14 @@ function CartRow({
                 </div>
 
                 {/* Subtotal + desktop delete */}
-                <div className="flex items-center gap-1 shrink-0">
-                    <span className="text-xs font-bold text-surface-900 tabular-nums">{fmt(sub)}</span>
-                    {/* Desktop-only remove button — hidden on touch devices (swipe handles it) */}
+                <div className="order-3 sm:order-none flex items-center gap-2 shrink-0 ml-auto">
+                    <span className="text-right text-sm sm:text-xs font-bold text-surface-900 tabular-nums"><span className="sm:hidden text-xs font-medium text-surface-500 block">Line total</span><span className="sm:hidden">{currency} </span>{fmt(sub)}</span>
+                    {/* Explicit remove action is also available on touch. */}
                     <button
                         onClick={() => onRemove(index)}
                         title="Remove item"
-                        className="hidden sm:flex w-6 h-6 items-center justify-center rounded text-surface-500 hover:text-danger hover:bg-danger-light transition-colors ml-0.5"
+                        aria-label={`Remove ${item.product_name}`}
+                        className="flex w-10 h-10 sm:w-6 sm:h-6 items-center justify-center rounded-lg text-surface-500 hover:text-danger hover:bg-danger-light transition-colors ml-0.5"
                     >
                         <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                             <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/>
@@ -1519,27 +1521,29 @@ function CartRow({
             </div>
 
             {/* Row 2: action pills - only shown on hover via group, always visible when active */}
-            <div className="flex items-center gap-1 mt-1 pl-[52px]">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-1 mt-2 sm:mt-1 sm:pl-[52px]">
                 {/* Discount toggle */}
                 <button
                     onClick={() => setShowDisc(v => !v)}
+                    aria-expanded={showDisc}
                     className={clsx(
-                        "text-2xs px-1.5 py-0.5 rounded font-medium transition-colors leading-none",
+                        "min-h-10 sm:min-h-0 text-xs sm:text-2xs px-2.5 sm:px-1.5 py-2 sm:py-0.5 rounded-lg sm:rounded border border-surface-200 sm:border-transparent font-medium transition-colors leading-none",
                         item.discount_type !== "none"
                             ? "bg-warning-light text-warning-dark"
                             : "text-surface-500 hover:text-surface-600 hover:bg-surface-100",
                     )}
                 >
                     {item.discount_type === "percent" ? `-${item.discount_value}%` :
-                     item.discount_type === "flat"    ? `-${fmt(item.discount_value)}` : "% disc"}
+                     item.discount_type === "flat"    ? `-${fmt(item.discount_value)}` : "Discount"}
                 </button>
 
                 {/* Price override */}
                 <button
                     onClick={() => { setShowPriceEdit(v => !v); setPriceInput(String(item.price)); }}
                     title="Adjust unit price (upward only)"
+                    aria-expanded={showPriceEdit}
                     className={clsx(
-                        "flex items-center gap-0.5 text-2xs px-1.5 py-0.5 rounded font-medium transition-colors leading-none",
+                        "flex items-center gap-0.5 min-h-10 sm:min-h-0 text-xs sm:text-2xs px-2.5 sm:px-1.5 py-2 sm:py-0.5 rounded-lg sm:rounded border border-surface-200 sm:border-transparent font-medium transition-colors leading-none",
                         item.price_adjusted
                             ? "bg-brand-100 text-brand-700"
                             : "text-surface-500 hover:text-brand-600 hover:bg-brand-50",
@@ -1548,15 +1552,16 @@ function CartRow({
                     <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                         <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487z" />
                     </svg>
-                    {item.price_adjusted ? fmt(item.price) : "price"}
+                    {item.price_adjusted ? fmt(item.price) : "Price"}
                 </button>
 
                 {/* MTO toggle */}
                 <button
                     onClick={() => onProduction(index, !hasMto)}
                     title={hasMto ? "Remove MTO flag" : "Mark as Made-to-Order"}
+                    aria-pressed={!!hasMto}
                     className={clsx(
-                        "flex items-center gap-0.5 text-2xs px-1.5 py-0.5 rounded font-medium transition-colors leading-none",
+                        "flex items-center gap-0.5 min-h-10 sm:min-h-0 text-xs sm:text-2xs px-2.5 sm:px-1.5 py-2 sm:py-0.5 rounded-lg sm:rounded border border-surface-200 sm:border-transparent font-medium transition-colors leading-none",
                         hasMto
                             ? "bg-accent-100 text-accent-700"
                             : "text-surface-500 hover:text-accent-600 hover:bg-accent-50",
@@ -1571,14 +1576,14 @@ function CartRow({
                     <button
                         onClick={() => onOpenMeasurements(index)}
                         className={clsx(
-                            "flex items-center gap-0.5 text-2xs px-1.5 py-0.5 rounded font-medium transition-colors leading-none",
+                            "flex items-center gap-0.5 min-h-10 sm:min-h-0 text-xs sm:text-2xs px-2.5 sm:px-1.5 py-2 sm:py-0.5 rounded-lg sm:rounded border border-surface-200 sm:border-transparent font-medium transition-colors leading-none",
                             (measurementsFilled || hasNotes)
                                 ? "bg-accent-100 text-accent-700"
                                 : "bg-accent-50 text-accent-500 border border-accent-200",
                         )}
                     >
                         <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125"/></svg>
-                        {(measurementsFilled || hasNotes) ? "edited" : "add details"}
+                        {(measurementsFilled || hasNotes) ? "Edit details" : "Measurements"}
                     </button>
                 )}
 
@@ -1586,11 +1591,11 @@ function CartRow({
 
             {/* Inline discount editor */}
             {showDisc && (
-                <div className="flex items-center gap-1.5 mt-1 pl-[52px]">
+                <div className="flex flex-wrap items-center gap-2 mt-2 sm:mt-1 sm:pl-[52px] rounded-lg bg-surface-50 p-2 sm:p-0 sm:bg-transparent">
                     <select
                         value={item.discount_type}
                         onChange={(e) => onDiscount(index, e.target.value as "none"|"flat"|"percent", item.discount_value)}
-                        className="text-2xs border border-surface-200 rounded px-1.5 py-1 bg-white focus:outline-none focus:border-brand-400"
+                        className="text-sm sm:text-2xs border border-surface-200 rounded px-2 py-2 sm:py-1 bg-white focus:outline-none focus:border-brand-400"
                     >
                         <option value="none">None</option>
                         <option value="flat">Flat {currency}</option>
@@ -1602,7 +1607,7 @@ function CartRow({
                             max={item.discount_type === "percent" && discountCap !== null ? discountCap : undefined}
                             value={item.discount_value}
                             onChange={(e) => onDiscount(index, item.discount_type, parseFloat(e.target.value) || 0)}
-                            className="w-16 text-2xs border border-surface-200 rounded px-2 py-1 focus:outline-none focus:border-brand-400"
+                            className="w-20 sm:w-16 text-sm sm:text-2xs border border-surface-200 rounded px-2 py-2 sm:py-1 focus:outline-none focus:border-brand-400"
                         />
                     )}
                     {item.discount_type !== "none" && discountCap !== null && (
@@ -1615,7 +1620,7 @@ function CartRow({
 
             {/* Inline price override editor */}
             {showPriceEdit && (
-                <div className="flex items-center gap-1.5 mt-1 pl-[52px]">
+                <div className="flex flex-wrap items-center gap-2 mt-2 sm:mt-1 sm:pl-[52px] rounded-lg bg-surface-50 p-2 sm:p-0 sm:bg-transparent">
                     <span className="text-2xs text-surface-400 shrink-0">Price ({currency})</span>
                     <input
                         type="number"
@@ -1631,7 +1636,7 @@ function CartRow({
                             if (e.key === "Escape") setShowPriceEdit(false);
                         }}
                         autoFocus
-                        className="w-20 text-2xs border border-brand-300 rounded px-2 py-1 focus:outline-none focus:border-brand-500 bg-brand-50"
+                        className="w-28 sm:w-20 text-sm sm:text-2xs border border-brand-300 rounded px-2 py-2 sm:py-1 focus:outline-none focus:border-brand-500 bg-brand-50"
                     />
                     <button
                         onClick={() => {
@@ -2063,8 +2068,8 @@ export default function PosPage() {
     // the receipt collapses the picker to just its search row and hands the rest
     // of the screen to the order; touching search brings the grid back. Desktop
     // is side-by-side and never uses this.
-    const [receiptFocused, setReceiptFocused] = useState(false);
-    const receiptMode = isMobile && receiptFocused;
+    const [receiptFocused, setReceiptFocused] = useState(() => (_draft?.cart?.length ?? 0) > 0);
+    const receiptMode = isMobile && receiptFocused && cart.length > 0;
 
     // Leaving the phone (rotate / resize to desktop) must not strand the flag.
     useEffect(() => {
@@ -2094,6 +2099,8 @@ export default function PosPage() {
     const [lastCompletedSale, setLastCompletedSale] = useState<string | null>(null);
 
     const searchRef = useRef<HTMLInputElement>(null);
+    const orderPanelRef = useRef<HTMLDivElement>(null);
+    const checkoutRef = useRef<HTMLDivElement>(null);
     const searchTimer = useRef<ReturnType<typeof setTimeout>>();
 
     // ── Data ───────────────────────────────────────────────────────────────────
@@ -2372,6 +2379,7 @@ export default function PosPage() {
                 ];
             });
             setMobilePanel("cart");
+            setReceiptFocused(true);
             setLastCompletedSale(null); // clear previous sale banner when new order begins
         },
         [toast],
@@ -2557,6 +2565,7 @@ export default function PosPage() {
         setOrderNote("");
         setPendingOrderNote("");
         setMobilePanel("products");
+        setReceiptFocused(false);
         setRaisedProdOrders([]);
         setPendingOrderId(null);
         setPendingOrderData(null);
@@ -3216,8 +3225,7 @@ export default function PosPage() {
     // ── POS Terminal ───────────────────────────────────────────────────────────
     return (
         <div
-            className="flex flex-col h-full animate-fade-in"
-            style={{ height: "calc(var(--vh, 1vh) * 100 - 120px)" }}
+            className="flex flex-col min-w-0 animate-fade-in sm:h-[calc(var(--vh,1vh)*100-120px)]"
         >
             {/* ── Top bar ────────────────────────────────────────────────────── */}
             <div className="flex items-center gap-2 px-1 pb-3 shrink-0 flex-wrap">
@@ -3344,10 +3352,7 @@ export default function PosPage() {
             {/* ── Main layout: side-by-side on desktop, STACKED on phone
                    (items on top → cart/receipt below, one scrolling column) ──── */}
             <div className={clsx(
-                "flex flex-col sm:flex-row gap-4 flex-1 min-h-0 sm:overflow-hidden",
-                // Receipt mode owns the height and scrolls inside itself, so the
-                // page must not also scroll — otherwise the two fight.
-                receiptMode ? "overflow-hidden" : "overflow-y-auto",
+                "flex flex-col sm:flex-row gap-3 sm:gap-4 sm:flex-1 sm:min-h-0 sm:overflow-hidden",
             )}>
                 {/* TOP (phone) / LEFT (desktop): Products */}
                 <div className="flex flex-col card overflow-hidden shrink-0 sm:flex-1">
@@ -3395,7 +3400,7 @@ export default function PosPage() {
                             <input
                                 ref={searchRef}
                                 type="search"
-                                placeholder="Search by name, SKU or scan barcode…"
+                                placeholder={isMobile ? "Search products or scan SKU…" : "Search by name, SKU or scan barcode…"}
                                 value={searchInput}
                                 onChange={(e) => handleSearch(e.target.value)}
                                 // Reaching for search means you want to add items —
@@ -3466,6 +3471,20 @@ export default function PosPage() {
                             </div>
                         )}
                     </div>
+
+                    {isMobile && !receiptMode && cart.length > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setReceiptFocused(true);
+                                requestAnimationFrame(() => orderPanelRef.current?.scrollIntoView({ block: "start" }));
+                            }}
+                            className="mx-3 mt-2 mb-1 flex items-center justify-between gap-2 rounded-xl bg-brand-50 border border-brand-200 px-3 py-3 text-sm font-semibold text-brand-700"
+                        >
+                            <span>Review order · {cartQty} items</span>
+                            <span className="tabular-nums">{effectiveCurrency} {fmt(totals.total)} ›</span>
+                        </button>
+                    )}
 
                     {/* Product grid — on phone this is search-first (see below) and
                         capped so the cart below stays reachable; fills on desktop. */}
@@ -3538,24 +3557,18 @@ export default function PosPage() {
                 {/* BELOW (phone) / RIGHT (desktop): Cart — 3-zone layout: header,
                     scroll-items, fixed-footer. On phone it stacks under the items. */}
                 <div
-                    onClick={() => { if (isMobile && !receiptFocused) setReceiptFocused(true); }}
+                    ref={orderPanelRef}
                     className={clsx(
-                        "flex flex-col overflow-hidden bg-white rounded-xl border border-surface-200 shadow-sm",
-                        "w-full sm:w-[300px] xl:w-[320px] sm:shrink-0",
-                        // THE TRUNCATION FIX. In the phone's column this panel used to
-                        // keep flex-shrink:1 while the picker above was shrink-0 — so it
-                        // was squeezed into whatever was left and, being overflow-hidden,
-                        // silently CUT everything past the subtotal. Line items, totals
-                        // and Pay weren't below the fold; they were gone.
-                        //   browse mode  → shrink-0: take natural height, page scrolls to it.
-                        //   receipt mode → flex-1 + min-h-0: own the screen, scroll inside.
-                        receiptMode ? "flex-1 min-h-0 sm:flex-none" : "shrink-0",
-                        isMobile && !receiptFocused && cartQty > 0 && "cursor-pointer",
+                        "flex flex-col bg-white rounded-xl border border-surface-200 shadow-sm sm:overflow-hidden",
+                        "w-full min-w-0 sm:w-[300px] xl:w-[320px] sm:shrink-0",
+                        // Mobile uses the application's outer scrolling area. A
+                        // fixed-height receipt with fixed headers and totals can
+                        // consume the entire viewport and collapse its items.
+                        "shrink-0",
                     )}
                 >
-                    {/* ZONE 1 - Header: order title + customer search (fixed, never scrolls) */}
-                    <div className="shrink-0 border-b border-line">
-                        {/* Title row */}
+                    {/* Order title is always above the products. */}
+                    <div className="shrink-0 border-b border-line order-1">
                         <div className="px-3 py-2.5 flex items-center justify-between">
                             <div className="flex items-center gap-1.5">
                                 <span className="font-bold text-surface-900 text-sm">Order</span>
@@ -3578,11 +3591,14 @@ export default function PosPage() {
                                 hidden gesture). Hidden on desktop — both panels are up. */}
                             {isMobile && cartQty > 0 && (
                                 <button
-                                    onClick={(e) => { e.stopPropagation(); setReceiptFocused(v => !v); }}
+                                    onClick={() => {
+                                        setReceiptFocused(v => !v);
+                                        if (receiptFocused) searchRef.current?.scrollIntoView({ block: "center" });
+                                    }}
                                     className="flex items-center gap-1 text-2xs font-bold text-brand-600 bg-brand-50 border border-brand-200 rounded-full pl-2 pr-1.5 py-1 ml-auto mr-2 tap-target"
                                     aria-expanded={receiptFocused}
                                 >
-                                    {receiptFocused ? "Add items" : "Open receipt"}
+                                    {receiptFocused ? "Add items" : "Review order"}
                                     <svg className={clsx("w-3 h-3 transition-transform", receiptFocused && "rotate-180")}
                                         fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                                         <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7"/>
@@ -3593,6 +3609,10 @@ export default function PosPage() {
                                 <button onClick={(e) => { e.stopPropagation(); clearCart(); }} className="text-2xs text-surface-400 hover:text-danger transition-colors shrink-0">Clear</button>
                             )}
                         </div>
+                    </div>
+                    {/* On phones, customer details follow the editable items. */}
+                    <div className="shrink-0 border-b border-line pt-3 order-3 sm:order-2">
+                        <p className="sm:hidden px-3 pb-2 text-xs font-semibold text-surface-600">Customer &amp; order details</p>
                         {/* Customer search - compact */}
                         <div className="px-3 pb-2">
                             <CustomerSearchPanel
@@ -3678,17 +3698,19 @@ export default function PosPage() {
                         </div>
                     </div>
 
-                    {/* ZONE 2 - Items scroll area (all overflow lands here) */}
-                    <div className={clsx(
-                        "overflow-y-auto",
-                        // Must track the panel's sizing. Where the panel has a definite
-                        // height (desktop, or phone receipt mode) this takes the leftover
-                        // and scrolls inside. In phone browse mode the panel is shrink-0
-                        // and therefore content-height — and `flex-1` means flex-basis:0,
-                        // whose hypothetical size is 0, so the list would collapse to
-                        // nothing. Natural height there; the page does the scrolling.
-                        receiptMode ? "flex-1 min-h-0" : "sm:flex-1 sm:min-h-0",
-                    )}>
+                    {/* Let the item list take its natural height on phones.
+                        Desktop retains the independently scrolling cart. */}
+                    <div className="order-2 sm:order-3 sm:overflow-y-auto sm:flex-1 sm:min-h-0">
+                        {cart.length > 0 && (
+                            <div className="sm:hidden flex items-center justify-between px-3 py-2 bg-surface-50 border-b border-line text-xs font-semibold text-surface-600">
+                                <span>Products · {cart.length} {cart.length === 1 ? "line" : "lines"}</span>
+                                <button
+                                    type="button"
+                                    onClick={() => checkoutRef.current?.scrollIntoView({ block: "start", behavior: "smooth" })}
+                                    className="px-2 py-2 rounded-md text-brand-700 font-semibold tabular-nums"
+                                >Review total ›</button>
+                            </div>
+                        )}
                         {cart.length === 0 ? (
                             <div className="flex flex-col items-center justify-center h-full gap-3 text-surface-500 p-6">
                                 <svg className="w-12 h-12" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={0.75}>
@@ -3745,9 +3767,9 @@ export default function PosPage() {
                         )}
                     </div>
 
-                    {/* ZONE 3 - Totals + charge (fixed footer, never scrolls, always visible) */}
+                    {/* Checkout summary flows below all items on phones. */}
                     {cart.length > 0 && (
-                        <div className="shrink-0 border-t border-line bg-white">
+                        <div ref={checkoutRef} className="order-4 shrink-0 border-t border-line bg-white rounded-b-xl">
                             {/* Compact totals row */}
                             <div className="px-3 pt-2.5 pb-1 space-y-1">
                                 {/* Cart-level discount control */}
@@ -4111,6 +4133,7 @@ export default function PosPage() {
                         });
 
                         setCart(restoredCart);
+                        setReceiptFocused(true);
 
                         // ── 2. Async rehydration from the product catalogue ────────────
                         // Restores measurement_fields schema (for MTO sheet) and image_url.
