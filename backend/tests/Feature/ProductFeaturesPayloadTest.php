@@ -54,6 +54,42 @@ class ProductFeaturesPayloadTest extends TestCase
         $this->assertSame([], $res->json('product.aliases'));
     }
 
+    public function test_catalogue_metadata_round_trips_and_existing_clients_preserve_it(): void
+    {
+        \Illuminate\Support\Facades\Artisan::call('permission:sync');
+        $user = \App\Models\User::factory()->create();
+        $user->assignRole(\Spatie\Permission\Models\Role::findByName('super_admin', 'sanctum'));
+        \Laravel\Sanctum\Sanctum::actingAs($user->fresh());
+
+        $piece = $this->makeProduct('META-PART', 'fixture-part');
+        $product = $this->makeProduct('META-PACK', 'fixture-pack');
+        $metadata = [
+            'family_key' => 'fixture-family',
+            'family_name' => 'Fixture family',
+            'family_aliases' => ['fixture alternatives'],
+            'selling_unit' => 'pack',
+            'units_per_sale' => 12,
+            'included_items' => [['product_id' => $piece->id, 'quantity' => 12]],
+            'related_products' => [['product_id' => $piece->id, 'relationship' => 'companion']],
+        ];
+        $path = "/api/v1/admin/products/{$product->id}";
+        $this->putJson($path, ['catalog_metadata' => $metadata, 'aliases' => ['fixture bundle']])
+            ->assertOk();
+        $this->assertEquals($metadata, $product->fresh()->catalog_metadata);
+        $this->getJson('/api/v1/products/fixture-pack')->assertOk()
+            ->assertJsonPath('product.catalog_metadata.units_per_sale', 12)
+            ->assertJsonPath('product.aliases.0', 'fixture bundle');
+        $this->putJson($path, ['is_featured' => true])->assertOk();
+        $this->assertEquals($metadata, $product->fresh()->catalog_metadata);
+
+        $this->putJson($path, ['catalog_metadata' => [
+            'included_items' => [['product_id' => $product->id, 'quantity' => 1]],
+        ]])->assertUnprocessable();
+        $this->putJson($path, ['catalog_metadata' => ['units_per_sale' => 0]])
+            ->assertUnprocessable();
+        $this->assertEquals($metadata, $product->fresh()->catalog_metadata);
+    }
+
     public function test_standard_chalice_archived_with_redirect_to_survivor(): void
     {
         $survivor = $this->makeProduct('7IM6K8KA4', 'golden-chalice-cup-medium');
