@@ -73,8 +73,12 @@ final class OrderWorkspaceController extends Controller
         $viewer = $request->user();
         $order = Order::with(['user:id,first_name,last_name,email,phone', 'creator:id,first_name,last_name,email,avatar_url'])->findOrFail($id);
         [$revision, $billing] = $this->billing($order);
+        $event = 'COALESCE(log.event, log.action)';
         $logs = $this->activity($id, $order->payments()->select('payments.id'))
-            ->whereIn(DB::raw('COALESCE(log.event, log.action)'), array_keys(self::TIMELINE_EVENTS))
+            ->whereIn(DB::raw($event), array_keys(self::TIMELINE_EVENTS))
+            // Payment-specific events describe the business action. Only an order's
+            // own model creation should appear as "Created the order".
+            ->whereRaw("($event <> ? OR log.subject_type = ?)", ['created', Order::class])
             ->limit(100)->get();
         $served = $this->activity($id)->whereIn('log.event', self::SERVICE_EVENTS)->whereNotNull('actor.id')->first();
         $servedActor = $served

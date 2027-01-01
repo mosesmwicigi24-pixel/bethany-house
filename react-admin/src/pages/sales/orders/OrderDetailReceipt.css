@@ -239,9 +239,67 @@ button.receipt-toolbar-tab[data-tone="document"]:not(:disabled):hover { backgrou
 /* The menu is anchored to the toolbar, outside the row's scrolling box. */
 .receipt-toolbar-menu {
   position: absolute;
+  z-index: 50;
   right: var(--toolbar-inset);
   top: calc(100% - .25rem);
+  width: min(17.5rem, calc(100% - 2 * var(--toolbar-inset)));
+  max-height: min(34rem, calc(100dvh - 12rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: .4rem;
+  border: 1px solid var(--receipt-border);
+  border-radius: .8rem;
+  background: #fff;
+  box-shadow: 0 12px 32px rgb(23 43 67 / 16%);
 }
+@container (max-width: 44rem) {
+  .receipt-toolbar-menu { max-height: clamp(8rem, calc(100dvh - 24rem), 26rem); }
+}
+.receipt-order-action-group {
+  --action-ink: #274766;
+  --action-tint: #eef4fa;
+  padding: .4rem .15rem;
+}
+.receipt-order-action-group + .receipt-order-action-group { border-top: 1px solid #ebeeeb; }
+.receipt-order-action-group[data-tone="status"] { --action-ink: #225777; --action-tint: #eaf4fc; }
+.receipt-order-action-group[data-tone="payments"] { --action-ink: #246143; --action-tint: #e9f6ed; }
+.receipt-order-action-group[data-tone="customer"] { --action-ink: #873b13; --action-tint: #fff1e3; }
+.receipt-order-action-group[data-tone="audit"] { --action-ink: #5e4581; --action-tint: #f3eef9; }
+.receipt-order-action-group[data-tone="reversal"] { --action-ink: #8a273a; --action-tint: #fbeef1; }
+.receipt-order-action-heading {
+  padding: .18rem .45rem;
+  color: var(--action-ink);
+  font-size: .625rem;
+  font-weight: 750;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.receipt-order-action {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  width: 100%;
+  min-height: 2.25rem;
+  padding: .25rem .45rem;
+  border-radius: .4rem;
+  color: var(--action-ink);
+  font-size: .75rem;
+  font-weight: 600;
+  text-align: left;
+}
+.receipt-order-action:not(:disabled):hover { background: var(--action-tint); }
+.receipt-order-action:focus-visible { outline: 2px solid var(--action-ink); outline-offset: -2px; }
+.receipt-order-action:disabled { opacity: .55; }
+.receipt-order-action-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: .35rem;
+  background: var(--action-tint);
+}
+.receipt-order-action-icon svg { width: .85rem; height: .85rem; }
 .receipt-hero-metadata:not(:empty) { margin-top: .75rem; }
 .receipt-body {
   display: grid;
