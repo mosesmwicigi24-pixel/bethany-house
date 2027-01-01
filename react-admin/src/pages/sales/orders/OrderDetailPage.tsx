@@ -4216,8 +4216,6 @@ export default function OrderDetailPage() {
     const servedAt = workspace.data?.last_served_at;
     const servedDate = servedAt ? new Date(servedAt) : null;
     const hasServedDate = servedDate !== null && !Number.isNaN(servedDate.getTime());
-    const orderUpdatedDate = order.updated_at ? new Date(order.updated_at) : null;
-    const hasOrderUpdatedDate = orderUpdatedDate !== null && !Number.isNaN(orderUpdatedDate.getTime());
     const chatUrl   = neemaChatUrl(billingPhone, order.order_number);
     const chatLabel = chatChannelLabel(order.source_channel);
     const callsUrl  = neemaCallsUrl(billingPhone);
@@ -4578,20 +4576,19 @@ export default function OrderDetailPage() {
                     </div>
                     <div className="receipt-service">
                         <p className="receipt-party-label">Last served by</p>
-                        {servedBy ? <div className="receipt-service-identity">
-                            <span aria-hidden="true"><OrderActorAvatar name={servedBy} profile={workspace.data?.last_served_actor} /></span>
-                            <p>{servedBy}</p>
-                        </div> : <p className="text-surface-500">No staff recorded</p>}
-                        {servedAt && servedDate && hasServedDate && <time className="receipt-service-date" dateTime={servedAt}>
-                            <span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}>
-                                <rect x="2" y="6" width="20" height="15" rx="2" /><path d="M2 10h20M7 3v5m10-5v5" />
-                            </svg></span>
-                            Served {receiptServiceDate.format(servedDate)}
-                        </time>}
-                        {servedBy && !hasServedDate && <p className="receipt-service-date">Service time not recorded</p>}
-                        {hasOrderUpdatedDate && orderUpdatedDate && <p className="receipt-service-date">
-                            Order updated <time dateTime={order.updated_at}>{receiptServiceDate.format(orderUpdatedDate)}</time>
-                        </p>}
+                        <div className="receipt-service-row">
+                            {servedBy ? <div className="receipt-service-identity">
+                                <span aria-hidden="true"><OrderActorAvatar name={servedBy} profile={workspace.data?.last_served_actor} /></span>
+                                <p>{servedBy}</p>
+                            </div> : <p className="text-surface-500">No staff recorded</p>}
+                            {servedAt && servedDate && hasServedDate && <time className="receipt-service-date" dateTime={servedAt} aria-label={`Served ${receiptServiceDate.format(servedDate)}`}>
+                                <span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}>
+                                    <rect x="2" y="6" width="20" height="15" rx="2" /><path d="M2 10h20M7 3v5m10-5v5" />
+                                </svg></span>
+                                {receiptServiceDate.format(servedDate)}
+                            </time>}
+                            {servedBy && !hasServedDate && <p className="receipt-service-date">Service time not recorded</p>}
+                        </div>
                     </div>
                 </section>
 

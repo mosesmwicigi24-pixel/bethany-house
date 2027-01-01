@@ -203,7 +203,7 @@
   border-radius: .5rem;
   background: var(--tab-bg);
   color: var(--tab-ink);
-  font-size: .72rem;
+  font-size: .66rem;
   line-height: .95rem;
   font-weight: 650;
   text-align: center;
@@ -260,7 +260,7 @@ button.receipt-toolbar-tab[data-tone="document"]:not(:disabled):hover { backgrou
   border-bottom: 1px solid var(--receipt-border);
   background: #fff;
 }
-.receipt-order-summary > div { min-width: 0; display: flex; gap: .35rem .55rem; align-items: baseline; flex-wrap: wrap; }
+.receipt-order-summary > div { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: .2rem; }
 .receipt-order-summary dt { color: #61716a; font-size: .66rem; font-weight: 600; }
 .receipt-order-summary dd { color: #223748; font-size: .72rem; font-weight: 650; min-width: 0; overflow-wrap: anywhere; }
 .receipt-party-header {
@@ -338,11 +338,12 @@ button.receipt-toolbar-tab[data-tone="document"]:not(:disabled):hover { backgrou
 .receipt-contact-tab svg, .receipt-service-date svg { width: .85rem; height: .85rem; flex: none; }
 .receipt-billing-outlet { display: flex; gap: .35rem; color: #53675e; align-items: center; margin-top: .5rem; }
 .receipt-service { padding-top: .65rem; border-top: 1px solid var(--receipt-border); min-width: 0; }
-.receipt-service-identity { display: flex; gap: .45rem; align-items: center; color: #33463f; font-weight: 700; }
+.receipt-service-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .45rem .75rem; }
+.receipt-service-identity { display: flex; flex: 1 1 5.75rem; min-width: 0; gap: .45rem; align-items: center; color: #33463f; font-weight: 700; }
 .receipt-service-identity span { display: grid; place-items: center; flex: none; width: 1.7rem; height: 1.7rem; border-radius: 50%; background: #fbeee5; color: #873d21; }
 .receipt-service-identity p { font-size: 12px; overflow-wrap: anywhere; }
-.receipt-service-date { display: flex; align-items: center; gap: .45rem; margin-top: .35rem; color: #53675e; }
-.receipt-service-date span { display: flex; flex: 0 0 1.7rem; }
+.receipt-service-date { display: flex; align-items: center; gap: .35rem; margin-left: auto; color: #53675e; white-space: nowrap; }
+.receipt-service-date span { display: flex; flex: none; }
 .receipt-balance-card { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .65rem; padding-block: .8rem; }
 .receipt-balance-value { font-size: clamp(1.32rem, 2.2cqi, 1.85rem); line-height: 1.2; font-weight: 750; font-variant-numeric: tabular-nums; margin-top: .18rem; }
 .receipt-details-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .55rem; padding-top: .65rem; border-top: 1px solid var(--receipt-border); }
