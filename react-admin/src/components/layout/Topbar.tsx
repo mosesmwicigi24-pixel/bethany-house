@@ -1,5 +1,5 @@
-import { useState, useRef, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useState, useRef, useEffect, useCallback, useSyncExternalStore } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { clsx } from "clsx";
 import { get, post, del } from "@/api/client";
@@ -516,6 +516,26 @@ function MessagesButton() {
 
 // ── Main Topbar ───────────────────────────────────────────────────────────────
 
+/** Read the order already loaded by the detail page; never start another request. */
+function useCurrentOrderReference(): string | null {
+    const { pathname } = useLocation();
+    const qc = useQueryClient();
+    const orderId = /^\/sales\/orders\/(\d+)\/?$/.exec(pathname)?.[1];
+    const subscribe = useCallback(
+        (notify: () => void) => qc.getQueryCache().subscribe(notify),
+        [qc],
+    );
+    const getSnapshot = useCallback(() => {
+        if (!orderId) return null;
+        const response = qc.getQueryData<{ order?: { id?: number | string; order_number?: string }; id?: number | string; order_number?: string }>(["order", orderId]);
+        const order = response?.order ?? response;
+        return String(order?.id) === orderId && typeof order?.order_number === "string"
+            ? order.order_number
+            : null;
+    }, [qc, orderId]);
+    return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
 export function Topbar({
     collapsed,
     onToggleCollapse,
@@ -525,6 +545,7 @@ export function Topbar({
     const navigate = useNavigate();
     const { user, logout } = useAuthStore();
     const toast = useToastStore();
+    const orderReference = useCurrentOrderReference();
     const [userMenuOpen, setUserMenuOpen] = useState(false);
     const [isLoggingOut, setIsLoggingOut] = useState(false);
     const menuRef = useRef<HTMLDivElement>(null);
@@ -602,7 +623,7 @@ export function Topbar({
             {breadcrumbs && breadcrumbs.length > 0 && (
                 <nav
                     aria-label="Breadcrumb"
-                    className="flex items-center gap-1.5 text-sm min-w-0"
+                    className="flex min-w-0 flex-col items-start justify-center gap-0.5 text-sm lg:flex-row lg:items-center lg:gap-1.5"
                 >
                     {/* Below lg only the page you are on, on one line: the
                         full trail wrapped "Sales / & / Orders" onto three on a
@@ -635,6 +656,11 @@ export function Topbar({
                             )}
                         </span>
                     ))}
+                    {orderReference && (
+                        <span className="max-w-full truncate text-[10px] font-semibold leading-none tracking-wide text-surface-500 lg:hidden" title={orderReference}>
+                            {orderReference}
+                        </span>
+                    )}
                 </nav>
             )}
 

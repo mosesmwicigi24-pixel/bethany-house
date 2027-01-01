@@ -4214,9 +4214,11 @@ export default function OrderDetailPage() {
         : order.payment_status?.replace(/_/g, " ") || "Status unavailable";
     const servedBy = workspace.data?.last_served_by ?? order.cashier_name;
     const servedAt = workspace.data?.last_served_at;
-    const chatUrl   = neemaChatUrl(order.customer_phone, order.order_number);
+    const servedDate = servedAt ? new Date(servedAt) : null;
+    const hasServedDate = servedDate !== null && !Number.isNaN(servedDate.getTime());
+    const chatUrl   = neemaChatUrl(billingPhone, order.order_number);
     const chatLabel = chatChannelLabel(order.source_channel);
-    const callsUrl  = neemaCallsUrl(order.customer_phone);
+    const callsUrl  = neemaCallsUrl(billingPhone);
     const isWhatsApp = chatLabel === "WhatsApp" || (!order.source_channel && String(order.order_type) === "whatsapp");
 
     const nextStatuses   = STATUS_FLOW[order.status]?.next ?? [];
@@ -4350,27 +4352,6 @@ export default function OrderDetailPage() {
     return (
         <div className="receipt-redesign animate-fade-in max-w-[1600px] mx-auto pb-24 sm:pb-12 space-y-4">
 
-            {/* ── Dispatch authorization ────────────────────────────────────── */}
-            {awaitingDispatch && (
-                <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-info-50 border border-info-200 rounded-2xl px-5 py-4">
-                    <div className="flex-1">
-                        <p className="font-semibold text-info-900 text-sm">Awaiting dispatch authorization</p>
-                        <p className="text-xs text-info-700 mt-0.5">
-                            An authorized person must check the goods against this receipt before hand-over.
-                            {!canAuthorizeDispatch && " You are not authorized to release goods — please get it confirmed."}
-                        </p>
-                    </div>
-                    {canAuthorizeDispatch && (
-                        <button
-                            onClick={() => dispatchMutation.mutate()}
-                            disabled={dispatchMutation.isPending}
-                            className="btn-primary shrink-0 disabled:opacity-50"
-                        >
-                            {dispatchMutation.isPending ? "Authorizing…" : "✓ Confirm Dispatch"}
-                        </button>
-                    )}
-                </div>
-            )}
             {isDispatched && (
                 <div className="flex items-center gap-2 bg-success-50 border border-success-200 rounded-2xl px-5 py-3">
                     <span className="text-success-700 font-semibold text-sm">✓ Dispatched</span>
@@ -4413,6 +4394,15 @@ export default function OrderDetailPage() {
                             </svg>
                             All Orders
                         </button>
+                        {awaitingDispatch && (canAuthorizeDispatch ? (
+                            <button type="button" onClick={() => dispatchMutation.mutate()}
+                                disabled={dispatchMutation.isPending} aria-describedby="receipt-dispatch-help"
+                                className="receipt-toolbar-tab" data-tone="dispatch">
+                                {dispatchMutation.isPending ? "Authorizing…" : "Confirm dispatch"}
+                            </button>
+                        ) : (
+                            <span className="receipt-toolbar-tab" data-tone="dispatch-pending">Dispatch pending</span>
+                        ))}
                         {canChangeCurrency ? (
                             <button type="button" className="receipt-toolbar-tab" data-tone="country" onClick={() => setShowCurrencyModal(true)}
                                 title={countryName && !order.customer_country_code ? "Suggested from the phone’s country calling code" : "Change country or currency"}>
@@ -4478,6 +4468,13 @@ export default function OrderDetailPage() {
                             canVoid && { icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>, id: "void", label: "Void Order", group: "Order management", onClick: () => setShowVoidModal(true), danger: true },
                         ].filter(Boolean) as MoreActionItem[]} />
                     </div>
+                    {awaitingDispatch && (
+                        <p id="receipt-dispatch-help" className="receipt-dispatch-note" role="status">
+                            {canAuthorizeDispatch
+                                ? "Check the goods against this receipt before hand-over."
+                                : "Awaiting dispatch authorization. Ask an authorized person to check and release the goods."}
+                        </p>
+                    )}
                 </div>
 
                 <dl className="receipt-order-summary" aria-label="Order and payment summary">
@@ -4532,7 +4529,7 @@ export default function OrderDetailPage() {
                                             className="receipt-contact-tab receipt-contact-tab-profile">View profile <span aria-hidden="true">→</span></button>
                                     )}
                                     {customerCaptured && workspace.data?.can_edit_billing && (
-                                        <button type="button" onClick={() => setShowBillingEdit(true)} className="receipt-contact-tab">Edit profile</button>
+                                        <button type="button" onClick={() => setShowBillingEdit(true)} className="receipt-contact-tab receipt-contact-tab-edit">Edit profile</button>
                                     )}
                                     {callsUrl && (
                                         <a href={callsUrl} target="_blank" rel="noopener noreferrer" className="receipt-contact-tab receipt-contact-tab-call"
@@ -4543,11 +4540,11 @@ export default function OrderDetailPage() {
                                             Call
                                         </a>
                                     )}
-                                    {billingName && chatUrl && !(billingPhone && isWhatsApp) && (
-                                        <a href={chatUrl} target="_blank" rel="noopener noreferrer" className="receipt-contact-tab"
+                                    {billingName && chatUrl && (
+                                        <a href={chatUrl} target="_blank" rel="noopener noreferrer" className="receipt-contact-tab receipt-contact-tab-chat"
                                             title={`Open this customer's ${chatLabel} conversation in Neema`}>
                                             <ReceiptChannelIcon kind={isWhatsApp ? "whatsapp" : "chat"} />
-                                            {isWhatsApp ? "WhatsApp" : chatLabel}
+                                            {isWhatsApp ? "Chat" : chatLabel}
                                         </a>
                                     )}
                                     {!billingName && canAttachCustomer && (
@@ -4579,16 +4576,19 @@ export default function OrderDetailPage() {
                     </div>
                     <div className="receipt-service">
                         <p className="receipt-party-label">Last served by</p>
-                        {servedBy ? <div className="receipt-service-identity">
-                            <span aria-hidden="true"><OrderActorAvatar name={servedBy} profile={workspace.data?.last_served_actor} /></span>
-                            <p>{servedBy}</p>
-                        </div> : <p className="text-surface-500">No staff recorded</p>}
-                        {servedAt && <time className="receipt-service-date" dateTime={servedAt}>
-                            <span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}>
-                                <rect x="2" y="6" width="20" height="15" rx="2" /><path d="M2 10h20M7 3v5m10-5v5" />
-                            </svg></span>
-                            {receiptServiceDate.format(new Date(servedAt))}
-                        </time>}
+                        <div className="receipt-service-row">
+                            {servedBy ? <div className="receipt-service-identity">
+                                <span aria-hidden="true"><OrderActorAvatar name={servedBy} profile={workspace.data?.last_served_actor} /></span>
+                                <p>{servedBy}</p>
+                            </div> : <p className="text-surface-500">No staff recorded</p>}
+                            {servedAt && servedDate && hasServedDate && <time className="receipt-service-date" dateTime={servedAt} aria-label={`Served ${receiptServiceDate.format(servedDate)}`}>
+                                <span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}>
+                                    <rect x="2" y="6" width="20" height="15" rx="2" /><path d="M2 10h20M7 3v5m10-5v5" />
+                                </svg></span>
+                                {receiptServiceDate.format(servedDate)}
+                            </time>}
+                            {servedBy && !hasServedDate && <p className="receipt-service-date">Service time not recorded</p>}
+                        </div>
                     </div>
                 </section>
 

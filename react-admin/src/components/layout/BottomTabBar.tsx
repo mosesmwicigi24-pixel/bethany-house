@@ -110,6 +110,17 @@ const MORE_ICON = (
     </>
 )
 
+// Restrained colour makes each destination easier to recognise while the
+// orange background remains reserved for the selected page.
+const TAB_COLOURS: Record<string, string> = {
+    Home: 'text-[#315d80] bg-[#eaf2f9]',
+    'My Tasks': 'text-[#315d80] bg-[#eaf2f9]',
+    Messages: 'text-[#236e5a] bg-[#e7f5ef]',
+    Me: 'text-[#695294] bg-[#f1edf9]',
+    Production: 'text-[#8a5a25] bg-[#fbf1e2]',
+    Orders: 'text-[#a23c20] bg-[#fff0e9]',
+}
+
 /**
  * Home follows the user's own home page (lib/homePath) instead of a fixed
  * /dashboard some roles cannot open. A floor worker's home IS My Tasks, so
@@ -154,35 +165,30 @@ export function BottomTabBar({ onOpenMenu }: { onOpenMenu: () => void }) {
     return (
         <nav
             aria-label="Primary"
-            className="md:hidden shrink-0 bg-white border-t border-line
-                       pb-[env(safe-area-inset-bottom)] shadow-tabbar"
+            className="md:hidden shrink-0 border-t border-white/80 bg-[#f4f5f2] px-2 pt-1.5
+                       pb-[max(0.375rem,env(safe-area-inset-bottom))]"
         >
-            <ul className="flex items-stretch">
+            <ul className="flex items-stretch overflow-x-auto rounded-[20px] border border-white bg-white p-0.5 shadow-[0_4px_20px_rgba(26,36,30,0.08)]">
                 {visible.map((tab) => {
                     const active = tab.match.some(
                         (m) => pathname === m || pathname.startsWith(`${m}/`),
                     )
                     return (
-                        <li key={tab.href} className="flex-1">
+                        <li key={tab.href} className={clsx('flex-1', tab.label === 'Production' ? 'min-w-[54px]' : 'min-w-[44px]')}>
                             <Link
                                 to={tab.href}
                                 aria-current={active ? 'page' : undefined}
                                 className={clsx(
                                     // 56px of tappable height before the safe-area inset —
                                     // comfortably past the 44px minimum target.
-                                    'flex flex-col items-center justify-center gap-1 h-14 px-1',
+                                    'flex h-14 flex-col items-center justify-center gap-0.5 rounded-2xl px-0.5',
                                     'transition-colors',
-                                    active ? 'text-brand-700' : 'text-surface-500',
+                                    active ? 'bg-brand-50 text-brand-700' : 'text-surface-600 hover:bg-surface-50',
                                 )}
                             >
-                                <span className="relative">
+                                <span className={clsx('relative flex h-7 w-9 items-center justify-center rounded-xl', active ? 'bg-brand-100 text-brand-700' : TAB_COLOURS[tab.label])}>
                                 <svg
-                                    className={clsx(
-                                        'w-[22px] h-[22px] transition-colors',
-                                        // brand-700 on a brand-50 pill = 5.20:1, and keeps the
-                                        // #d98a2a family visibly present in the active state.
-                                        active && 'rounded-full bg-brand-50 px-3 py-0.5 w-11 box-content',
-                                    )}
+                                    className="h-5 w-5 transition-colors"
                                     fill="none"
                                     viewBox="0 0 24 24"
                                     stroke="currentColor"
@@ -207,7 +213,7 @@ export function BottomTabBar({ onOpenMenu }: { onOpenMenu: () => void }) {
                                 </span>
                                 <span
                                     className={clsx(
-                                        'text-[10px] leading-none tracking-tight',
+                                        'whitespace-nowrap text-[10px] leading-none tracking-tight',
                                         active ? 'font-bold' : 'font-medium',
                                     )}
                                 >
@@ -219,16 +225,17 @@ export function BottomTabBar({ onOpenMenu }: { onOpenMenu: () => void }) {
                 })}
 
                 {/* "More" opens the existing drawer — one navigation tree, not two. */}
-                <li className="flex-1">
+                <li className="min-w-[44px] flex-1">
                     <button
                         type="button"
                         onClick={onOpenMenu}
                         aria-haspopup="menu"
-                        className="w-full flex flex-col items-center justify-center gap-1 h-14 px-1
-                                   text-surface-500 transition-colors"
+                        className="flex h-14 w-full flex-col items-center justify-center gap-0.5 rounded-2xl px-0.5
+                                   text-surface-600 transition-colors hover:bg-surface-50"
                     >
+                        <span className="flex h-7 w-9 items-center justify-center rounded-xl bg-[#edf1f2] text-[#4d6169]">
                         <svg
-                            className="w-[22px] h-[22px]"
+                            className="h-5 w-5"
                             fill="none"
                             viewBox="0 0 24 24"
                             stroke="currentColor"
@@ -239,6 +246,7 @@ export function BottomTabBar({ onOpenMenu }: { onOpenMenu: () => void }) {
                         >
                             {MORE_ICON}
                         </svg>
+                        </span>
                         <span className="text-[10px] leading-none tracking-tight font-medium">More</span>
                     </button>
                 </li>
